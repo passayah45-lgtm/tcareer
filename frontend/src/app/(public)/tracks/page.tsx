@@ -1,28 +1,9 @@
 import { Navbar } from "@/components/layout/Navbar";
 import { TrackCard } from "@/components/tracks/TrackCard";
-import type { CareerTrack } from "@/types/track.types";
+import { discoverTracks } from "@/lib/api/public-discovery";
+import { DiscoveryNotice } from "@/components/shared/DiscoveryNotice";
 
 export const dynamic = "force-dynamic";
-
-async function fetchTracks(): Promise<CareerTrack[]> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (!apiUrl) return [];
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(
-      `${apiUrl}/tracks/`,
-      { next: { revalidate: 300 }, signal: controller.signal }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : (data.data as CareerTrack[]) || [];
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 
 const categoryGroups: Record<string, string> = {
   tech: "Tech and Engineering",
@@ -32,7 +13,9 @@ const categoryGroups: Record<string, string> = {
 };
 
 export default async function TracksPage() {
-  const tracks = await fetchTracks();
+  const result = await discoverTracks();
+  if (result.kind !== "available") return <><Navbar/><main><DiscoveryNotice restricted={result.kind === "restricted"} message="We couldn't load career tracks right now." retry="/tracks" back="/" label="Home" /></main></>;
+  const { tracks } = result;
 
   const grouped = Object.entries(categoryGroups).map(([key, label]) => ({
     key,

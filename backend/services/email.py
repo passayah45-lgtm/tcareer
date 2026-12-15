@@ -20,10 +20,10 @@ def send_html_email(subject, template, context, to, attachments=None):
             for filename, content, mimetype in attachments:
                 msg.attach(filename, content, mimetype)
         msg.send()
-        logger.info("Email sent: subject=%s to=%s", subject, to)
+        logger.info("Email sent: template=%s", template)
         return True
     except Exception as exc:
-        logger.error("Email send failed: subject=%s to=%s error=%s", subject, to, exc)
+        logger.error("Email send failed: template=%s error=%s", template, type(exc).__name__)
         return False
 
 

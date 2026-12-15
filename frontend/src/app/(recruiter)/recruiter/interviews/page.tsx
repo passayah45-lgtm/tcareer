@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
 import {
@@ -105,13 +108,13 @@ function InterviewsContent() {
                   <p className="text-sm mt-2">{new Date(interview.scheduled_start).toLocaleString()} - {interview.timezone}</p>
                   {interview.meeting_link && <a href={interview.meeting_link} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline">Meeting link</a>}
                 </div>
-                <select className="input max-w-48" value={interview.status} onChange={(event) => setStatus(interview, event.target.value as Interview["status"])}>
+                <FormField label="Interview status" className="max-w-48"><select aria-required={false} className="input max-w-48" value={interview.status} onChange={(event) => setStatus(interview, event.target.value as Interview["status"])}>
                   <option value="scheduled">Scheduled</option>
                   <option value="rescheduled">Rescheduled</option>
                   <option value="completed">Completed</option>
                   <option value="cancelled">Cancelled</option>
                   <option value="no_show">No show</option>
-                </select>
+                </select></FormField>
               </div>
               <div className="flex gap-2 mt-4">
                 <button onClick={() => feedback(interview)} className="btn-sm btn-secondary">Add feedback</button>
@@ -124,17 +127,17 @@ function InterviewsContent() {
 
       <aside className="border border-border rounded-xl bg-card p-5 h-fit">
         <h2 className="font-semibold mb-4">Schedule interview</h2>
-        <form onSubmit={submitSchedule} className="space-y-3">
-          <select className="input" value={selectedApplication} onChange={(event) => setSelectedApplication(event.target.value)} required>
+        <form onSubmit={submitSchedule} className="space-y-3"><RequiredFieldsKey/>
+          <FormField label="Candidate application"><select className="input" value={selectedApplication} onChange={(event) => setSelectedApplication(event.target.value)} required>
             <option value="">Choose application</option>
             {applications.map((application) => (
               <option key={application.id} value={application.id}>
                 {application.candidate_name} - {application.job_title}
               </option>
             ))}
-          </select>
-          <input className="input" type="datetime-local" value={scheduledStart} onChange={(event) => setScheduledStart(event.target.value)} required />
-          <input className="input" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" />
+          </select></FormField>
+          <FormField label="Interview start (local time)"><input className="input" type="datetime-local" value={scheduledStart} onChange={(event) => setScheduledStart(event.target.value)} required /></FormField>
+          <FormField label="Meeting link"><input aria-required={false} className="input" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" /></FormField>
           <button className="btn-base btn-primary w-full" type="submit">Schedule</button>
         </form>
       </aside>

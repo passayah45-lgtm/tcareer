@@ -1,4 +1,10 @@
+"use client";
 import Link from "next/link";
+import {useAuthStore} from "@/stores/auth.store";
+import {usePathname} from "next/navigation";
+import {activeWorkspace} from "@/lib/auth/workspace-contract";
+import {useWorkspaces} from "@/lib/auth/workspaces";
+import {hasPersonalCareer,personalCareerPath} from "@/lib/auth/catalogue-access";
 
 const FOOTER_GROUPS = [
   {
@@ -51,6 +57,16 @@ const FOOTER_GROUPS = [
 ];
 
 export function Footer() {
+  const user=useAuthStore(s=>s.user);
+  const spaces=useWorkspaces();
+  const path=usePathname();
+  if(user && activeWorkspace(path))return null;
+  function visible(href:string) {
+    if(personalCareerPath(href))return hasPersonalCareer(user);
+    if(href==="/certificates" || href==="/ai")return !!user && user.role!=="internal";
+    if(href==="/organization" || href==="/organization/dashboard")return !!spaces.data?.Organization;
+    return true;
+  }
   return (
     <footer className="border-t border-primary/30 bg-[#6366f1] text-white">
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
@@ -68,7 +84,7 @@ export function Footer() {
             <div key={group.title}>
               <h2 className="text-xs font-semibold text-white">{group.title}</h2>
               <div className="mt-3 space-y-2">
-                {group.links.map((link) => (
+                {group.links.filter(link=>visible(link.href)).map((link) => (
                   <Link key={link.href + link.label} href={link.href} className="block text-xs text-white/85 transition-colors hover:text-white">
                     {link.label}
                   </Link>

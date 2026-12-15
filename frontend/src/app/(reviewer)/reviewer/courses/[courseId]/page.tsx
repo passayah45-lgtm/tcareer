@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {ReviewResult,useReviewSubmission} from "@/components/shared/ReviewSubmission";
+import {FormField} from "@/components/shared/FormField";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
@@ -15,6 +17,8 @@ export default function ReviewerCoursePage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const [notes,setNotes]=useState("");
+  const result=useReviewSubmission();
   const load = useCallback(async () => {
     try {
       const [q, b, l] = await Promise.all([
@@ -39,8 +43,7 @@ export default function ReviewerCoursePage() {
   }, [load]);
 
   async function decide(status: "approved" | "changes_requested" | "rejected") {
-    await decideCourseReview(params.courseId, { status, comments: `Reviewer decision: ${status}` });
-    await load();
+    await result.run(async()=>{await decideCourseReview(params.courseId,{status,comments:notes});await load();},"Course review submitted.");
   }
 
   return (
@@ -74,11 +77,13 @@ export default function ReviewerCoursePage() {
                 ))}
               </div>
             </section>
-            <div className="flex flex-wrap gap-2">
+            <FormField label="Decision notes"><textarea aria-required={false} className="input min-h-24" value={notes} onChange={e=>setNotes(e.target.value)}/></FormField>
+            <ReviewResult result={result}/>
+            <fieldset disabled={result.status==="saving" || result.status==="done"} className="flex flex-wrap gap-2">
               <button className="btn-base btn-primary" onClick={() => void decide("approved")} type="button">Approve course</button>
               <button className="btn-base btn-secondary" onClick={() => void decide("changes_requested")} type="button">Request changes</button>
               <button className="btn-base btn-secondary" onClick={() => void decide("rejected")} type="button">Reject</button>
-            </div>
+            </fieldset>
           </>
         )}
       </main>

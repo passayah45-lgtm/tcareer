@@ -80,7 +80,7 @@ from apps.ai_platform.models import (
     VectorCollection,
     VectorDocument,
 )
-from apps.ai_platform.providers import PROVIDER_CLASSES, deterministic_embedding, estimate_cost
+from apps.ai_platform.providers import AIUnavailable, PROVIDER_CLASSES, deterministic_embedding, estimate_cost
 from apps.analytics.services import AnalyticsService
 from apps.organizations.models import Organization
 from common.audit import AuditService
@@ -299,9 +299,9 @@ class AICacheService:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def get(*, feature: str, redacted_input: str, organization=None, model_name=""):
+    def get(*, feature: str, redacted_input: str, provider, organization=None, model_name=""):
         cache_key = AICacheService.key(feature=feature, redacted_input=redacted_input, organization=organization, model_name=model_name)
-        item = AIResponseCache.objects.filter(cache_key=cache_key).filter(models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=timezone.now())).select_related("provider").first()
+        item = AIResponseCache.objects.filter(cache_key=cache_key, provider=provider).filter(models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=timezone.now())).first()
         if item:
             item.hit_count += 1
             item.last_hit_at = timezone.now()
@@ -493,6 +493,7 @@ class AIEvaluationOpsService:
     def assign_review(*, actor, result: AIEvaluationResult, reviewer) -> AIEvaluationReview:
         if not AIEvaluationOpsService.is_ai_reviewer(actor):
             raise PermissionError("AI reviewer access is required.")
+        AIEvaluationOpsService._require_eligible_assignee(reviewer)
         review, _ = AIEvaluationReview.objects.update_or_create(
             result=result,
             defaults={"assigned_to": reviewer, "status": "pending", "assigned_at": timezone.now()},
@@ -551,16 +552,22 @@ class AIEvaluationOpsService:
         assigned = reviews.filter(assigned_to=actor)
         unassigned = reviews.filter(assigned_to__isnull=True)
         workload = list(
-            AIEvaluationReview.objects.values("assigned_to__email")
+            reviews.values("assigned_to__email")
             .annotate(total=Count("id"), pending=Count("id", filter=models.Q(status="pending")))
             .order_by("assigned_to__email")
         )
         return {"assigned": assigned[:100], "unassigned": unassigned[:100], "workload": workload}
 
     @staticmethod
+    def _require_eligible_assignee(reviewer):
+        if not getattr(reviewer, "is_active", False) or not AIEvaluationOpsService.is_ai_reviewer(reviewer):
+            raise PermissionError("Choose an active, authorized AI reviewer.")
+
+    @staticmethod
     def bulk_assign_reviews(*, actor, review_ids, reviewer):
         if not PermissionService.is_platform_admin(actor):
             raise PermissionError("Only platform admins can bulk assign AI reviews.")
+        AIEvaluationOpsService._require_eligible_assignee(reviewer)
         reviews = list(AIEvaluationReview.objects.filter(id__in=review_ids))
         for review in reviews:
             review.assigned_to = reviewer
@@ -1544,6 +1551,28 @@ class AIRecruiterCopilotService:
 
 class AILearningTutorService:
     @staticmethod
+    def provider_mode():
+        kinds = set(settings.AI_AUTHORIZED_PROVIDER_TYPES)
+        real = kinds - {AIProviderType.MOCK}
+        active = AIModelConfiguration.objects.filter(is_active=True, provider__is_active=True)
+        mode = "unavailable"
+        if real and active.filter(provider__provider_type__in=real).exists():
+            mode = "available"
+        elif kinds == {AIProviderType.MOCK}:
+            # Match select_model's lazy creation of the default development fixture without writing on GET.
+            default = AIProvider.objects.filter(provider_type=AIProviderType.MOCK, name="Mock Provider").first()
+            if (active.filter(provider__provider_type=AIProviderType.MOCK).exists() or default is None
+                or (default.is_active and not AIModelConfiguration.objects.filter(provider=default, model_name="mock-fast").exists())):
+                mode = "simulation"
+        return mode
+
+    @staticmethod
+    def availability(user):
+        mode = AILearningTutorService.provider_mode()
+        return {key: mode if AIFeatureFlagService.is_enabled(feature, user=user) else "unavailable"
+                for key, feature in (("tutor", AIFeature.COURSE_TUTOR), ("plans", AIFeature.LEARNING_RECOMMENDATIONS))}
+
+    @staticmethod
     def _model_name(result: dict) -> str:
         request = result.get("request")
         model = getattr(request, "model_configuration", None)
@@ -1561,12 +1590,12 @@ class AILearningTutorService:
             input_text=prompt,
             organization=organization,
             course=course,
-            metadata={**(metadata or {}), "learning_tutor": True},
+            metadata={**(metadata or {}), "learning_tutor": True, "disable_cache": True},
         )
 
     @staticmethod
     def _course_context(course) -> dict:
-        lessons = list(course.lessons.filter(deleted_at=None).order_by("position").values("id", "title", "lesson_type", "position", "is_published")[:50])
+        lessons = list(course.lessons.filter(deleted_at=None, is_published=True).order_by("position").values("id", "title", "lesson_type", "position", "is_published")[:50])
         return {
             "id": str(course.id),
             "title": course.title,
@@ -1601,7 +1630,7 @@ class AILearningTutorService:
     def _ensure_course_access(user, course):
         if PermissionService.is_platform_admin(user) or PermissionService.can_publish_course(user, course):
             return
-        if course.enrollments.filter(user=user, status__in=["active", "completed"]).exists():
+        if course.status == "published" and course.deleted_at is None and course.enrollments.filter(user=user, status__in=["active", "completed"]).exists():
             return
         raise PermissionError("Enroll in this course to use AI learning tutor.")
 
@@ -1617,9 +1646,14 @@ class AILearningTutorService:
 
     @staticmethod
     def tutor(*, user, course, lesson=None, question="", mode="question"):
-        AILearningTutorService._ensure_course_access(user, course)
-        if lesson:
-            AILearningTutorService._ensure_lesson_access(user, lesson)
+        from common.entitlements import EntitlementService
+
+        if not PermissionService.can_participate_as_learner(user) or course.status != "published" or course.deleted_at:
+            raise PermissionError("This course is not available for tutoring.")
+        if lesson and (lesson.course_id != course.pk or not EntitlementService.can_tutor_lesson(user, lesson)):
+            raise PermissionError("This lesson is not available for tutoring.")
+        if not lesson and not course.enrollments.filter(user=user, status__in=("active", "completed")).exists():
+            raise PermissionError("Enroll in this course to use the tutor.")
         question = question or {
             "explain": "Explain the main concept clearly.",
             "summarize": "Summarize this lesson.",
@@ -1655,7 +1689,8 @@ class AILearningTutorService:
     @staticmethod
     def lesson_intelligence(*, user, lesson, regenerate=False):
         course = lesson.course
-        if not (PermissionService.can_publish_course(user, course) or PermissionService.can_access_lesson(user, lesson)):
+        from common.entitlements import EntitlementService
+        if not (PermissionService.can_publish_course(user, course) or EntitlementService.can_tutor_lesson(user, lesson)):
             raise PermissionError("You cannot generate lesson intelligence for this lesson.")
         content_hash = AILearningTutorService._content_hash(lesson)
         existing = AILessonIntelligence.objects.filter(lesson=lesson, content_hash=content_hash, is_current=True).order_by("-created_at").first()
@@ -1689,11 +1724,16 @@ class AILearningTutorService:
     @staticmethod
     def study_plan(*, user, cadence="weekly", pace="balanced", available_minutes_per_day=60, deadline=None, career_goal=None):
         from apps.assessments.models import QuizAttempt
-        from apps.courses.models import Enrollment, LessonProgress
+        from apps.courses.models import Enrollment, Lesson, LessonProgress
 
-        enrollments = Enrollment.objects.filter(user=user).select_related("course").prefetch_related("lesson_progress__lesson")
+        enrollments = Enrollment.objects.filter(user=user, course__status="published", course__deleted_at=None, status__in=("active", "completed")).select_related("course").order_by("-created_at")
         completed_lessons = LessonProgress.objects.filter(enrollment__user=user, is_completed=True).count()
         quiz_results = list(QuizAttempt.objects.filter(enrollment__user=user).values("percentage", "passed", "created_at", "enrollment__course__title").order_by("-created_at")[:10])
+        for row in quiz_results:
+            row["created_at"] = row["created_at"].isoformat()
+        remaining = Lesson.objects.filter(
+            course_id__in=enrollments.filter(status="active").values("course_id"), is_published=True, deleted_at=None,
+        ).exclude(pk__in=LessonProgress.objects.filter(enrollment__user=user, is_completed=True).values("lesson_id")).select_related("course").order_by("course__title", "position", "id")[:5]
         context = {
             "enrolled_courses": [{"id": str(enrollment.course_id), "title": enrollment.course.title, "status": enrollment.status} for enrollment in enrollments[:20]],
             "completed_lessons": completed_lessons,
@@ -1721,7 +1761,7 @@ class AILearningTutorService:
             plan={"summary": result["text"], "context": context},
             milestones=milestones,
             weak_concepts=["quiz review"] if quiz_results else [],
-            recommended_lessons=context["enrolled_courses"][:5],
+            recommended_lessons=[{"id": str(item.pk), "title": item.title, "course_slug": item.course.slug} for item in remaining],
             confidence_score=Decimal("80.00"),
             model_name=AILearningTutorService._model_name(result),
             estimated_cost=AILearningTutorService._cost(result),
@@ -1770,12 +1810,12 @@ class AILearningTutorService:
 
     @staticmethod
     def quiz_feedback(*, user, course, attempt=None):
+        AILearningTutorService._ensure_course_access(user, course)
         if attempt:
             if attempt.enrollment.user_id != user.id and not PermissionService.can_publish_course(user, course) and not PermissionService.is_platform_admin(user):
                 raise PermissionError("You cannot access quiz feedback for this attempt.")
-            answers_context = {"percentage": attempt.percentage, "passed": attempt.passed, "answers": attempt.answers}
+            answers_context = {"percentage": attempt.percentage, "passed": attempt.passed}
         else:
-            AILearningTutorService._ensure_course_access(user, course)
             answers_context = {}
         prompt = "Provide AI quiz feedback: explanation, correct reasoning, weak topics, recommended lessons, confidence, and next actions.\n" + json.dumps({"course": AILearningTutorService._course_context(course), "attempt": answers_context}, default=str)
         result = AILearningTutorService._ai_call(user=user, prompt=prompt, metadata={"operation": "learning_quiz_feedback", "course_id": str(course.id)})
@@ -1821,9 +1861,9 @@ class AILearningTutorService:
     @staticmethod
     def history(*, user):
         return {
-            "tutor_sessions": AILearningTutorSession.objects.filter(user=user).select_related("course", "lesson").order_by("-created_at")[:50],
-            "study_plans": AIStudyPlan.objects.filter(user=user).order_by("-created_at")[:20],
-            "quiz_feedback": AIQuizFeedback.objects.filter(user=user).select_related("course").order_by("-created_at")[:20],
+            "tutor_sessions": AILearningTutorSession.objects.filter(user=user).select_related("course", "lesson", "request__provider").order_by("-created_at")[:50],
+            "study_plans": AIStudyPlan.objects.filter(user=user).select_related("request__provider").order_by("-created_at")[:20],
+            "quiz_feedback": AIQuizFeedback.objects.filter(user=user).select_related("course", "request__provider").order_by("-created_at")[:20],
         }
 
     @staticmethod
@@ -1842,11 +1882,12 @@ class AILearningTutorService:
         return {
             "tutor_sessions": tutor_sessions.count(),
             "questions_asked": tutor_sessions.exclude(question="").count(),
-            "concepts_mastered": completed.count(),
+            "lessons_completed": completed.count(),
             "weak_concepts": list(feedback.values_list("weak_topics", flat=True)[:10]),
             "learning_streak": completed.dates("created_at", "day").count(),
             "study_time_minutes": completed.count() * 30,
-            "quiz_improvement": str(attempts.aggregate(avg=Avg("percentage"))["avg"] or 0),
+            "quiz_average": attempts.aggregate(avg=Avg("percentage"))["avg"],
+            "quiz_attempts": attempts.count(),
             "ai_usage": tutor_sessions.count() + plans.count() + feedback.count(),
             "cost": str(cost),
             "confidence": str(tutor_sessions.aggregate(avg=Avg("confidence_score"))["avg"] or Decimal("0.00")),
@@ -2246,6 +2287,60 @@ class KnowledgeIndexingService:
 
 
 class RetrievalService:
+    @staticmethod
+    def learning_source(user, document):
+        """Resolve learning citations against current learner entitlements, not author privileges."""
+        from apps.courses.models import Course, Lesson
+        from common.entitlements import EntitlementService
+        from django.core.exceptions import ValidationError
+        if not PermissionService.can_participate_as_learner(user):
+            return None
+        try:
+            if document.source_type == "lesson":
+                lesson = Lesson.objects.select_related("course").filter(pk=document.source_id, deleted_at=None).first()
+                if lesson and EntitlementService.can_tutor_lesson(user, lesson):
+                    return lesson.course.title, lesson.title
+            elif document.source_type == "course":
+                course = Course.objects.filter(pk=document.source_id, deleted_at=None).first()
+                if course and course.status == "published" and course.enrollments.filter(user=user, status__in=("active", "completed")).exists():
+                    return course.title, ""
+        except (ValueError, ValidationError):
+            pass
+        return None
+
+    @staticmethod
+    def learner_citations(user, citations):
+        from uuid import UUID
+        if not getattr(user, "is_authenticated", False):
+            return []
+        ids = []
+        for citation in citations:
+            try:
+                ids.append(UUID(str(citation["chunk_id"])))
+            except (TypeError, KeyError, ValueError):
+                continue
+        chunks = KnowledgeChunk.objects.filter(pk__in=ids, document__index_status=KnowledgeIndexStatus.INDEXED,
+                                               document__collection__is_active=True).select_related("document").in_bulk()
+        sources = {}
+        seen_passages = set()
+        for pk in dict.fromkeys(ids):
+            chunk = chunks.get(pk)
+            if not chunk or not RetrievalService._can_use_document(user, chunk.document):
+                continue
+            doc = chunk.document
+            if not (titles := RetrievalService.learning_source(user, doc)):
+                continue
+            identity = (doc.source_type, doc.source_id, " ".join(chunk.text.split()))
+            if identity in seen_passages:
+                continue
+            seen_passages.add(identity)
+            source = sources.setdefault((doc.source_type, doc.source_id),
+                {"course_title": titles[0], "lesson_title": titles[1], "passages": []})
+            number = chunk.chunk_index + 1
+            if number not in source["passages"]:
+                source["passages"].append(number)
+        return list(sources.values())
+
     DEFAULT_TIMEOUT_MS = int(getattr(settings, "AI_RETRIEVAL_TIMEOUT_MS", 750))
 
     @staticmethod
@@ -2332,7 +2427,9 @@ class RetrievalService:
         metadata = metadata or {}
         cache_key = "ai_retrieval:" + hashlib.sha256(json.dumps({"u": str(getattr(user, "id", "")), "o": str(getattr(organization, "id", "")), "q": query, "f": feature, "c": collection_types, "s": search_type, "l": limit, "p": include_private}, sort_keys=True).encode("utf-8")).hexdigest()
         cached = cache.get(cache_key)
-        if cached and not metadata.get("disable_retrieval_cache"):
+        tutor = feature == AIFeature.COURSE_TUTOR
+        lesson_tutor = tutor and bool(metadata.get("learning_tutor"))
+        if cached and not tutor and not metadata.get("disable_retrieval_cache"):
             cached["cache_hit"] = True
             return cached
         query_embedding = VectorBackendRegistry.get_backend().embed(query, dimensions=KnowledgeIndexingService.DEFAULT_DIMENSIONS)
@@ -2346,6 +2443,9 @@ class RetrievalService:
                 break
             if not RetrievalService._can_use_document(user, document, organization=organization, include_private=include_private):
                 continue
+            if lesson_tutor or (tutor and document.source_type in {"lesson", "course"}):
+                if not RetrievalService.learning_source(user, document):
+                    continue
             backend = VectorBackendRegistry.get_backend(document.collection.vector_backend)
             for chunk in document.chunks.all():
                 chunk_count += 1
@@ -2407,7 +2507,8 @@ class RetrievalService:
             "missing_knowledge": missing_knowledge,
             "event_id": str(event.id),
         }
-        cache.set(cache_key, result, timeout=int(getattr(settings, "AI_RETRIEVAL_CACHE_SECONDS", 300)))
+        if not tutor:
+            cache.set(cache_key, result, timeout=int(getattr(settings, "AI_RETRIEVAL_CACHE_SECONDS", 300)))
         return result
 
 
@@ -2703,25 +2804,28 @@ class AIService:
 
     @staticmethod
     def select_model(provider_type: str = "", model_name: str = ""):
-        AIService.ensure_defaults()
-        if model_name:
-            model_queryset = AIModelConfiguration.objects.filter(is_active=True, model_name=model_name, provider__is_active=True)
-            if provider_type:
-                model_queryset = model_queryset.filter(provider__provider_type=provider_type)
-            model = model_queryset.select_related("provider").order_by("provider__priority").first()
-            if model:
-                return model.provider, model
-        providers = AIProvider.objects.filter(is_active=True)
+        if not settings.AI_AUTHORIZED_PROVIDER_TYPES or (provider_type and provider_type not in settings.AI_AUTHORIZED_PROVIDER_TYPES):
+            raise AIUnavailable()
+        if AIProviderType.MOCK in settings.AI_AUTHORIZED_PROVIDER_TYPES:
+            AIService.ensure_defaults()
+        models = AIModelConfiguration.objects.select_related("provider").filter(
+            is_active=True, provider__is_active=True,
+            provider__provider_type__in=settings.AI_AUTHORIZED_PROVIDER_TYPES,
+        )
         if provider_type:
-            providers = providers.filter(provider_type=provider_type)
-        provider = providers.filter(is_default=True).order_by("priority").first() or providers.order_by("priority").first()
-        configs = AIModelConfiguration.objects.filter(provider=provider, is_active=True)
+            models = models.filter(provider__provider_type=provider_type)
+        elif any(kind != AIProviderType.MOCK for kind in settings.AI_AUTHORIZED_PROVIDER_TYPES):
+            models = models.exclude(provider__provider_type=AIProviderType.MOCK)
         if model_name:
-            configs = configs.filter(model_name=model_name)
-        model = configs.filter(is_default=True).first() or configs.first()
-        if provider is None or model is None:
-            raise RuntimeError("No active AI provider/model configuration is available.")
-        return provider, model
+            models = models.filter(model_name=model_name)
+        default = AIProvider.objects.filter(is_active=True, is_default=True).order_by("priority", "pk").first()
+        order = ["provider__priority", "provider_id", "-is_default", "pk"]
+        if default and default.provider_type in settings.AI_AUTHORIZED_PROVIDER_TYPES:
+            order.insert(0, "-provider__is_default")
+        model = models.order_by(*order).first()
+        if not model:
+            raise AIUnavailable()
+        return model.provider, model
 
     @staticmethod
     def _provider_instance(provider, model):
@@ -2829,9 +2933,8 @@ class AIService:
             raise PermissionError("Prompt blocked by safety policy.")
 
         if not (metadata or {}).get("disable_cache"):
-            cached = AICacheService.get(feature=feature, redacted_input=redacted_input, organization=organization, model_name=model.model_name)
+            cached = AICacheService.get(feature=feature, redacted_input=redacted_input, organization=organization, model_name=model.model_name, provider=provider)
             if cached:
-                request.provider = cached.provider or provider
                 request.model_configuration = model
                 request.status = AIRequestStatus.COMPLETED
                 request.metadata = {**request.metadata, "cache_hit": True, "cache_key": cached.cache_key}
@@ -2855,81 +2958,70 @@ class AIService:
                 }
 
         started = time.monotonic()
-        last_error = None
-        providers_to_try = [(provider, model)]
-        fallback = AIProvider.objects.filter(is_active=True, provider_type=AIProviderType.MOCK).exclude(id=provider.id).first()
-        if fallback:
-            fallback_model = AIModelConfiguration.objects.filter(provider=fallback, is_active=True).first()
-            if fallback_model:
-                providers_to_try.append((fallback, fallback_model))
-        for candidate_provider, candidate_model in providers_to_try:
-            try:
-                request.provider = candidate_provider
-                request.model_configuration = candidate_model
-                request.save(update_fields=["provider", "model_configuration", "updated_at"])
-                provider_instance = AIService._provider_instance(candidate_provider, candidate_model)
-                result = provider_instance.generate_text(
-                    messages=AIService._messages(rendered_prompt),
-                    max_tokens=candidate_model.max_tokens,
-                    temperature=candidate_model.temperature,
-                )
-                latency_ms = int((time.monotonic() - started) * 1000)
-                response = AIResponse.objects.create(
-                    request=request,
-                    output_text=result.text,
-                    raw_response=result.raw or {},
-                    finish_reason=result.finish_reason,
-                )
-                output_moderation = AIModerationService.moderate_text(text=result.text, stage="output", user=user, organization=organization, request=request, provider=candidate_provider)
-                response.safety_flags = output_moderation.categories + output_moderation.injection_findings + output_moderation.pii_findings
-                response.save(update_fields=["safety_flags", "updated_at"])
-                if not output_moderation.is_allowed:
-                    request.status = AIRequestStatus.BLOCKED
-                    request.error_message = "AI response blocked by moderation policy."
-                    request.save(update_fields=["status", "error_message", "updated_at"])
-                    raise PermissionError("AI response blocked by moderation policy.")
-                AIFairnessService.evaluate_text(text=result.text, feature=feature, request=request, organization=organization)
-                request.status = AIRequestStatus.COMPLETED
-                request.latency_ms = latency_ms
-                request.save(update_fields=["status", "latency_ms", "provider", "model_configuration", "updated_at"])
-                estimated_cost = AIService._track_usage(request=request, result=result, model=candidate_model, success=True, latency_ms=latency_ms)
-                if not (metadata or {}).get("disable_cache"):
-                    AICacheService.set(
-                        feature=feature,
-                        redacted_input=redacted_input,
-                        response_text=result.text,
-                        organization=organization,
-                        user=user,
-                        provider=candidate_provider,
-                        model_name=candidate_model.model_name,
-                        usage={"input_tokens": result.input_tokens, "output_tokens": result.output_tokens, "estimated_cost": str(estimated_cost)},
-                        metadata={"request_id": str(request.id)},
-                    )
-                AnalyticsService.track(name=f"ai_{feature}_used", user=user, organization=organization, target=request, metadata={"provider": candidate_provider.provider_type, "model": candidate_model.model_name})
-                AuditService.record(actor=user, action="ai_request_completed", target=request, organization=organization, metadata={"feature": feature, "provider": candidate_provider.provider_type})
-                return {
-                    "request": request,
-                    "response": response,
-                    "text": result.text,
-                    "retrieval": request.metadata.get("retrieval", {}),
-                    "usage": {
-                        "input_tokens": result.input_tokens,
-                        "output_tokens": result.output_tokens,
-                        "total_tokens": result.input_tokens + result.output_tokens,
-                        "estimated_cost": str(estimated_cost),
-                        "latency_ms": latency_ms,
-                    },
-                }
-            except Exception as exc:
-                last_error = exc
-                logger.warning("ai_provider_failed", extra={"provider": candidate_provider.provider_type, "feature": feature, "error": str(exc)})
+        try:
+            provider_instance = AIService._provider_instance(provider, model)
+            result = provider_instance.generate_text(
+                messages=AIService._messages(rendered_prompt),
+                max_tokens=model.max_tokens,
+                temperature=model.temperature,
+            )
+        except Exception as exc:
+            logger.warning("ai_provider_failed", extra={"provider": provider.provider_type, "feature": feature, "request_id": str(request.pk), "error_type": type(exc).__name__})
+            latency_ms = int((time.monotonic() - started) * 1000)
+            request.status = AIRequestStatus.FAILED
+            request.latency_ms = latency_ms
+            request.error_message = str(AIUnavailable.default_detail)
+            request.save(update_fields=["status", "latency_ms", "error_message", "updated_at"])
+            AuditService.record(actor=user, action="ai_request_failed", target=request, organization=organization, metadata={"feature": feature, "error": request.error_message})
+            raise AIUnavailable() from exc
+
         latency_ms = int((time.monotonic() - started) * 1000)
-        request.status = AIRequestStatus.FAILED
+        response = AIResponse.objects.create(
+            request=request,
+            output_text=result.text,
+            raw_response=result.raw or {},
+            finish_reason=result.finish_reason,
+        )
+        output_moderation = AIModerationService.moderate_text(text=result.text, stage="output", user=user, organization=organization, request=request, provider=provider)
+        response.safety_flags = output_moderation.categories + output_moderation.injection_findings + output_moderation.pii_findings
+        response.save(update_fields=["safety_flags", "updated_at"])
+        if not output_moderation.is_allowed:
+            request.status = AIRequestStatus.BLOCKED
+            request.error_message = "AI response blocked by moderation policy."
+            request.save(update_fields=["status", "error_message", "updated_at"])
+            raise PermissionError("AI response blocked by moderation policy.")
+        AIFairnessService.evaluate_text(text=result.text, feature=feature, request=request, organization=organization)
+        request.status = AIRequestStatus.COMPLETED
         request.latency_ms = latency_ms
-        request.error_message = str(last_error)[:1000]
-        request.save(update_fields=["status", "latency_ms", "error_message", "updated_at"])
-        AuditService.record(actor=user, action="ai_request_failed", target=request, organization=organization, metadata={"feature": feature, "error": request.error_message})
-        raise RuntimeError("AI provider unavailable.") from last_error
+        request.save(update_fields=["status", "latency_ms", "provider", "model_configuration", "updated_at"])
+        estimated_cost = AIService._track_usage(request=request, result=result, model=model, success=True, latency_ms=latency_ms)
+        if not (metadata or {}).get("disable_cache"):
+            AICacheService.set(
+                feature=feature,
+                redacted_input=redacted_input,
+                response_text=result.text,
+                organization=organization,
+                user=user,
+                provider=provider,
+                model_name=model.model_name,
+                usage={"input_tokens": result.input_tokens, "output_tokens": result.output_tokens, "estimated_cost": str(estimated_cost)},
+                metadata={"request_id": str(request.id)},
+            )
+        AnalyticsService.track(name=f"ai_{feature}_used", user=user, organization=organization, target=request, metadata={"provider": provider.provider_type, "model": model.model_name})
+        AuditService.record(actor=user, action="ai_request_completed", target=request, organization=organization, metadata={"feature": feature, "provider": provider.provider_type})
+        return {
+            "request": request,
+            "response": response,
+            "text": result.text,
+            "retrieval": request.metadata.get("retrieval", {}),
+            "usage": {
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "total_tokens": result.input_tokens + result.output_tokens,
+                "estimated_cost": str(estimated_cost),
+                "latency_ms": latency_ms,
+            },
+        }
 
     @staticmethod
     def stream_text(**kwargs):

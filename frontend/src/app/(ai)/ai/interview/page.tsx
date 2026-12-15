@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark} from "@/components/shared/FieldMark";
+
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -65,7 +67,6 @@ export default function AIInterviewPage() {
           <div className="stat-card"><span className="stat-value">{analytics?.sessions ?? 0}</span><span className="stat-label">Sessions</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.completed ?? 0}</span><span className="stat-label">Completed</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.average_score ?? 0}</span><span className="stat-label">Average score</span></div>
-          <div className="stat-card"><span className="stat-value">${analytics?.ai_cost ?? "0.000000"}</span><span className="stat-label">AI cost</span></div>
         </section>
 
         <section className="grid gap-6 lg:grid-cols-[1fr_0.8fr]">
@@ -73,24 +74,24 @@ export default function AIInterviewPage() {
             <h2 className="font-semibold">Start practice</h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="text-sm">
-                <span className="mb-1 block text-muted-foreground">Interview type</span>
-                <select value={sessionType} onChange={(event) => setSessionType(event.target.value as AIInterviewSessionType)} className="input w-full">
+                <span className="mb-1 block text-muted-foreground">Interview type<FieldMark required={false}/></span>
+                <select aria-required={false} value={sessionType} onChange={(event) => setSessionType(event.target.value as AIInterviewSessionType)} className="input w-full">
                   {sessionTypes.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
                 </select>
               </label>
               <label className="text-sm">
-                <span className="mb-1 block text-muted-foreground">Difficulty</span>
-                <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as AIInterviewDifficulty)} className="input w-full">
+                <span className="mb-1 block text-muted-foreground">Difficulty<FieldMark required={false}/></span>
+                <select aria-required={false} value={difficulty} onChange={(event) => setDifficulty(event.target.value as AIInterviewDifficulty)} className="input w-full">
                   {difficulties.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
               <label className="text-sm">
-                <span className="mb-1 block text-muted-foreground">Target role</span>
-                <input value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} className="input w-full" />
+                <span className="mb-1 block text-muted-foreground">Target role<FieldMark required={false}/></span>
+                <input aria-required={false} value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} className="input w-full" />
               </label>
               <label className="text-sm">
-                <span className="mb-1 block text-muted-foreground">Skills</span>
-                <input value={skills} onChange={(event) => setSkills(event.target.value)} className="input w-full" />
+                <span className="mb-1 block text-muted-foreground">Skills<FieldMark required={false}/></span>
+                <input aria-required={false} value={skills} onChange={(event) => setSkills(event.target.value)} className="input w-full" />
               </label>
             </div>
             <button disabled={busy} onClick={() => void startSession()} className="btn-base btn-primary mt-4">

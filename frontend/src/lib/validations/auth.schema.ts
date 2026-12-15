@@ -32,4 +32,5 @@ export const registerSchema = z
   });
 
 export type LoginFormValues = z.infer<typeof loginSchema>;
+export type RegisterFormInput = z.input<typeof registerSchema>;
 export type RegisterFormValues = z.infer<typeof registerSchema>;

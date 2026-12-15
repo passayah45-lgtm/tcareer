@@ -1,5 +1,8 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -7,12 +10,14 @@ import { Navbar } from "@/components/layout/Navbar";
 import { applyToJob, browseJobs, getJob, previewApplication, saveApplicationDraft, saveJob } from "@/lib/api/student-career.api";
 import { getCareerResumes, getMyPortfolio } from "@/lib/api/careers.api";
 import { useAuthStore } from "@/stores/auth.store";
+import {hasPersonalCareer} from "@/lib/auth/catalogue-access";
 import type { ApplicationPreview, StudentApplication, StudentJob } from "@/types/student-career.types";
 import type { CareerResume, Portfolio } from "@/types/careers.types";
 
 export default function JobDetailPage() {
   const params = useParams<{ jobId: string }>();
-  const { isAuthenticated } = useAuthStore();
+  const {user,isAuthenticated,isLoading:checkingSession} = useAuthStore();
+  const canApply=hasPersonalCareer(user);
   const [job, setJob] = useState<StudentJob | null>(null);
   const [related, setRelated] = useState<StudentJob[]>([]);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
@@ -33,7 +38,7 @@ export default function JobDetailPage() {
       setJob(jobData);
       const relatedData = await browseJobs({ skills: jobData.required_skills.slice(0, 2).join(","), page_size: 3 });
       setRelated(relatedData.results.filter((item) => item.id !== jobData.id).slice(0, 3));
-      if (isAuthenticated) {
+      if (canApply) {
         await Promise.all([
           getMyPortfolio().then(setPortfolio).catch(() => undefined),
           getCareerResumes().then((items) => {
@@ -49,7 +54,7 @@ export default function JobDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, params.jobId]);
+  }, [canApply, params.jobId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -58,7 +63,9 @@ export default function JobDetailPage() {
 
   async function submit(event: FormEvent, mode: "draft" | "apply") {
     event.preventDefault();
-    if (!job || !isAuthenticated) return;
+    if (!job || !canApply) return;
+    const form=(event.currentTarget as HTMLButtonElement).form;
+    if(mode==="apply" && form && !form.reportValidity()) return;
     setSaving(mode);
     try {
       const payload = {
@@ -82,7 +89,7 @@ export default function JobDetailPage() {
   }
 
   async function previewCurrentApplication() {
-    if (!job || !isAuthenticated) return;
+    if (!job || !canApply) return;
     setSaving("preview");
     try {
       setPreview(await previewApplication(job.id, {
@@ -100,8 +107,9 @@ export default function JobDetailPage() {
   }
 
   async function saveCurrentJob() {
-    if (!job) return;
-    await saveJob({ job_id: job.id });
+    if (!job || !canApply) return;
+    try { await saveJob({ job_id: job.id }); }
+    catch { setError("We couldn't save this job. Please try again."); }
   }
 
   return (
@@ -147,15 +155,15 @@ export default function JobDetailPage() {
             </section>
 
             <aside className="space-y-6">
-              <section className="border border-border rounded-xl bg-card p-5">
+              {!checkingSession && (canApply || !isAuthenticated) && <section className="border border-border rounded-xl bg-card p-5">
                 <h2 className="font-semibold mb-4">Apply</h2>
                 {!isAuthenticated ? (
                   <Link href={`/login?next=/jobs/${job.id}`} className="btn-base btn-primary w-full">Sign in to apply</Link>
                 ) : (
-                  <form className="space-y-3">
+                  <form className="space-y-3"><RequiredFieldsKey/>
                     {resumes.length > 0 ? (
                       <label className="block">
-                        <span className="text-xs text-muted-foreground">Resume</span>
+                        <span className="text-xs text-muted-foreground">Resume<FieldMark required={false}/></span>
                         <select className="input mt-1" value={selectedResumeId} onChange={(event) => setSelectedResumeId(event.target.value)}>
                           {resumes.map((item) => (
                             <option key={item.id} value={item.id}>{item.title}{item.is_default ? " (default)" : ""}</option>
@@ -166,34 +174,34 @@ export default function JobDetailPage() {
                       <Link href="/resumes/new" className="text-sm text-primary">Create a resume before applying</Link>
                     )}
                     <p className="text-xs text-muted-foreground">Portfolio: {portfolio?.headline || "No portfolio headline yet"}</p>
-                    <textarea className="input min-h-32" value={coverLetter} onChange={(e) => setCoverLetter(e.target.value)} placeholder="Write a focused cover letter..." />
+                    <FormField label="Cover letter"><textarea aria-required={false} className="input min-h-32" value={coverLetter} onChange={(e) => setCoverLetter(e.target.value)} placeholder="Write a focused cover letter..." /></FormField>
                     {job.application_questions.length > 0 && (
                       <div className="space-y-3">
                         <p className="text-sm font-medium">Application questions</p>
                         {job.application_questions.map((question) => (
                           <label key={question.id} className="block">
-                            <span className="text-xs text-muted-foreground">{question.question_text}{question.is_required ? " *" : ""}</span>
+                            <span className="text-xs text-muted-foreground">{question.question_text}<FieldMark required={question.is_required}/></span>
                             {question.question_type === "long_text" && (
-                              <textarea className="input mt-1 min-h-20" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))} />
+                              <textarea required={question.is_required} className="input mt-1 min-h-20" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))} />
                             )}
                             {question.question_type === "yes_no" && (
-                              <select className="input mt-1" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value === "true" }))}>
+                              <select required={question.is_required} className="input mt-1" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value === "" ? "" : event.target.value === "true" }))}>
                                 <option value="">Choose</option>
                                 <option value="true">Yes</option>
                                 <option value="false">No</option>
                               </select>
                             )}
                             {question.question_type === "multiple_choice" && (
-                              <select className="input mt-1" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))}>
+                              <select required={question.is_required} className="input mt-1" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))}>
                                 <option value="">Choose</option>
                                 {question.choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
                               </select>
                             )}
                             {question.question_type === "number" && (
-                              <input className="input mt-1" type="number" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: Number(event.target.value) }))} />
+                              <input required={question.is_required} className="input mt-1" type="number" value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value === "" ? "" : Number(event.target.value) }))} />
                             )}
                             {["short_text", "url"].includes(question.question_type) && (
-                              <input className="input mt-1" type={question.question_type === "url" ? "url" : "text"} value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))} />
+                              <input required={question.is_required} className="input mt-1" type={question.question_type === "url" ? "url" : "text"} value={String(answers[question.id] ?? "")} onChange={(event) => setAnswers((prev) => ({ ...prev, [question.id]: event.target.value }))} />
                             )}
                           </label>
                         ))}
@@ -212,13 +220,13 @@ export default function JobDetailPage() {
                     )}
                     <div className="grid grid-cols-3 gap-2">
                       <button type="button" onClick={() => void previewCurrentApplication()} disabled={saving !== ""} className="btn-base btn-secondary">Preview</button>
-                      <button onClick={(event) => submit(event, "draft")} disabled={saving !== ""} className="btn-base btn-secondary">Save draft</button>
-                      <button onClick={(event) => submit(event, "apply")} disabled={saving !== ""} className="btn-base btn-primary">Apply</button>
+                      <button type="submit" formNoValidate onClick={(event) => submit(event, "draft")} disabled={saving !== ""} className="btn-base btn-secondary">Save draft</button>
+                      <button type="button" onClick={(event) => submit(event, "apply")} disabled={saving !== ""} className="btn-base btn-primary">Apply</button>
                     </div>
                     <button type="button" onClick={saveCurrentJob} className="btn-base btn-secondary w-full">Save job</button>
                   </form>
                 )}
-              </section>
+              </section>}
 
               <section className="border border-border rounded-xl bg-card p-5">
                 <h2 className="font-semibold mb-4">Recruiter and company</h2>

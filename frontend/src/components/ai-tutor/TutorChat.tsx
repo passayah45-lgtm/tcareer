@@ -1,14 +1,19 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
-import { useState, useRef } from "react";
+
+import { FormField } from "@/components/shared/FormField";
+import { useState, useRef, useEffect } from "react";
 import { askLearningTutor } from "@/lib/api/ai.api";
-import type { AICitation } from "@/types/ai.types";
+import type { LearningSource } from "@/types/ai.types";
+import {LearningAvailability, LearningSources, useLearningMode} from "@/components/ai/LearningAvailability";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
   streaming?: boolean;
-  citations?: AICitation[];
+  citations?: LearningSource[];
+  simulated?: boolean;
 }
 
 interface TutorChatProps {
@@ -17,9 +22,12 @@ interface TutorChatProps {
 }
 
 export function TutorChat({ courseId, lessonId }: TutorChatProps) {
+  const mode = useLearningMode("tutor");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const questionRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { questionRef.current?.focus(); }, []);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -45,11 +53,12 @@ export function TutorChat({ courseId, lessonId }: TutorChatProps) {
       setMessages((prev) => {
         const updated = [...prev];
         const last = updated[updated.length - 1];
-        return [...updated.slice(0, -1), { ...last, content: response.answer, streaming: false, citations: response.context?.retrieval?.citations ?? [] }];
+        return [...updated.slice(0, -1), { ...last, content: response.answer, simulated: response.simulated, streaming: false, citations: response.context?.retrieval?.citations ?? [] }];
       });
       scrollToBottom();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Something went wrong.";
+    } catch {
+      setInput(draft => draft || question);
+      const message = "The tutor is unavailable right now. Your lesson is still available.";
       setMessages((prev) => {
         const updated = [...prev];
         const last = updated[updated.length - 1];
@@ -67,14 +76,16 @@ export function TutorChat({ courseId, lessonId }: TutorChatProps) {
     setMessages([]);
   }
 
+  if (mode !== "available" && mode !== "simulation") return <LearningAvailability mode={mode}/>;
   return (
-    <div className="border rounded-xl flex flex-col h-80 mt-4">
+    <div className="border rounded-xl flex flex-col h-80 mt-4"><RequiredFieldsKey/>
       <div className="px-4 py-2 border-b bg-muted/30 rounded-t-xl flex items-center justify-between">
         <p className="text-xs font-medium text-muted-foreground">
-          AI Tutor - ask anything about this lesson
+          {mode === "simulation" ? "Lesson tutor · Development preview (simulated)" : "Lesson tutor"}
         </p>
         {messages.length > 0 && (
           <button
+            disabled={loading}
             onClick={clearHistory}
             className="text-xs text-muted-foreground hover:text-foreground transition-colors"
           >
@@ -96,19 +107,12 @@ export function TutorChat({ courseId, lessonId }: TutorChatProps) {
                   ? "bg-primary text-primary-foreground"
                   : "bg-muted"
               }`}>
-                {msg.content}
+                {msg.simulated && <p className="text-xs font-medium">Simulated response</p>}
+                <span className="whitespace-pre-wrap">{msg.content}</span>
                 {msg.streaming && (
-                  <span className="inline-block w-1 h-3 bg-current ml-0.5 animate-pulse" />
+                  <span role="status">Preparing your answer...</span>
                 )}
-                {msg.citations && msg.citations.length > 0 && (
-                  <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-                    {msg.citations.slice(0, 3).map((citation) => (
-                      <p key={citation.chunk_id}>
-                        Source: {citation.title || citation.source_type} ({Math.round(citation.confidence)}%)
-                      </p>
-                    ))}
-                  </div>
-                )}
+                <LearningSources sources={msg.citations}/>
               </div>
             </div>
           ))
@@ -117,14 +121,14 @@ export function TutorChat({ courseId, lessonId }: TutorChatProps) {
       </div>
 
       <div className="border-t p-3 flex gap-2 items-center">
-        <input
-          className="flex-1 text-sm border rounded-lg px-3 py-2 bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+        <FormField label="Question about this lesson" className="flex-1"><input aria-required={true} ref={questionRef}
+          className="w-full min-w-0 text-sm border rounded-lg px-3 py-2 bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
           placeholder="Ask about this lesson..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && sendMessage()}
-          disabled={loading}
-        />
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }}
+
+        /></FormField>
         <button
           onClick={sendMessage}
           disabled={loading || !input.trim()}

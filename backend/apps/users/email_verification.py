@@ -51,11 +51,14 @@ class EmailVerificationToken(BaseModel):
         return plaintext
 
     @classmethod
-    def validate(cls, token: str):
+    def validate(cls, token: str, *, for_update=False):
         """Validate a plaintext token. Returns the token object if valid."""
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         try:
-            obj = cls.objects.select_related("user").get(token_hash=token_hash)
+            rows = cls.objects.select_related("user")
+            if for_update:
+                rows = rows.select_for_update(of=("self",))
+            obj = rows.get(token_hash=token_hash)
         except cls.DoesNotExist:
             return None
         if obj.used_at is not None:

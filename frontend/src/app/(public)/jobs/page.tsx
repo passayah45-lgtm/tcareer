@@ -2,15 +2,17 @@
 
 export const dynamic = "force-dynamic";
 
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { browseJobs, saveJob } from "@/lib/api/student-career.api";
 import type { StudentJob } from "@/types/student-career.types";
 import { useAuthStore } from "@/stores/auth.store";
+import {hasPersonalCareer} from "@/lib/auth/catalogue-access";
 
 export default function JobsPage() {
-  const { isAuthenticated } = useAuthStore();
+  const canSave=useAuthStore(s=>hasPersonalCareer(s.user));
   const [jobs, setJobs] = useState<StudentJob[]>([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -55,9 +57,9 @@ export default function JobsPage() {
   }, [load]);
 
   async function quickSave(job: StudentJob) {
-    if (!isAuthenticated) return;
-    await saveJob({ job_id: job.id });
-    await load();
+    if (!canSave) return;
+    try { await saveJob({ job_id: job.id }); await load(); }
+    catch { setError("We couldn't save this job. Please try again."); }
   }
 
   return (
@@ -69,51 +71,51 @@ export default function JobsPage() {
             <h1 className="text-2xl md:text-3xl font-bold">Job discovery</h1>
             <p className="text-sm text-muted-foreground mt-1">Search roles matched to your skills, location, salary, and work preferences.</p>
           </div>
-          <Link href="/saved-jobs" className="btn-base btn-secondary">Saved jobs</Link>
+          {canSave && <Link href="/saved-jobs" className="btn-base btn-secondary">Saved jobs</Link>}
         </div>
 
         <section className="border border-border rounded-xl bg-card p-4 grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
-          <input className="input md:col-span-2" placeholder="Search title, company, description" value={filters.search} onChange={(e) => setFilter("search", e.target.value)} />
-          <input className="input" placeholder="Skills: SQL,Python" value={filters.skills} onChange={(e) => setFilter("skills", e.target.value)} />
-          <input className="input" placeholder="Country" value={filters.country} onChange={(e) => setFilter("country", e.target.value)} />
-          <input className="input" placeholder="City" value={filters.city} onChange={(e) => setFilter("city", e.target.value)} />
-          <input className="input" placeholder="Company" value={filters.company} onChange={(e) => setFilter("company", e.target.value)} />
-          <select className="input" value={filters.job_type} onChange={(e) => setFilter("job_type", e.target.value)}>
+          <FormField label="Job search" className="md:col-span-2"><input aria-required={false} className="input" placeholder="Search title, company, description" value={filters.search} onChange={(e) => setFilter("search", e.target.value)} /></FormField>
+          <FormField label="Skills (comma-separated)"><input aria-required={false} className="input" placeholder="Skills: SQL,Python" value={filters.skills} onChange={(e) => setFilter("skills", e.target.value)} /></FormField>
+          <FormField label="Country"><input aria-required={false} className="input" placeholder="Country" value={filters.country} onChange={(e) => setFilter("country", e.target.value)} /></FormField>
+          <FormField label="City"><input aria-required={false} className="input" placeholder="City" value={filters.city} onChange={(e) => setFilter("city", e.target.value)} /></FormField>
+          <FormField label="Company"><input aria-required={false} className="input" placeholder="Company" value={filters.company} onChange={(e) => setFilter("company", e.target.value)} /></FormField>
+          <FormField label="Job type"><select aria-required={false} className="input" value={filters.job_type} onChange={(e) => setFilter("job_type", e.target.value)}>
             <option value="">Any category</option>
             <option value="full_time">Full time</option>
             <option value="part_time">Part time</option>
             <option value="contract">Contract</option>
             <option value="internship">Internship</option>
-          </select>
-          <select className="input" value={filters.experience} onChange={(e) => setFilter("experience", e.target.value)}>
+          </select></FormField>
+          <FormField label="Experience level"><select aria-required={false} className="input" value={filters.experience} onChange={(e) => setFilter("experience", e.target.value)}>
             <option value="">Any experience</option>
             <option value="student">Student</option>
             <option value="entry">Entry</option>
             <option value="mid">Mid</option>
-          </select>
-          <select className="input" value={filters.work_mode} onChange={(e) => setFilter("work_mode", e.target.value)}>
+          </select></FormField>
+          <FormField label="Work arrangement"><select aria-required={false} className="input" value={filters.work_mode} onChange={(e) => setFilter("work_mode", e.target.value)}>
             <option value="">Any work mode</option>
             <option value="remote">Remote</option>
             <option value="hybrid">Hybrid</option>
             <option value="onsite">Onsite</option>
-          </select>
-          <input className="input" placeholder="Min salary" value={filters.salary_min} onChange={(e) => setFilter("salary_min", e.target.value)} />
-          <input className="input" placeholder="Max salary" value={filters.salary_max} onChange={(e) => setFilter("salary_max", e.target.value)} />
-          <select className="input" value={filters.posted_date} onChange={(e) => setFilter("posted_date", e.target.value)}>
+          </select></FormField>
+          <FormField label="Minimum annual salary (listing currency)"><input aria-required={false} className="input" placeholder="Min salary" value={filters.salary_min} onChange={(e) => setFilter("salary_min", e.target.value)} /></FormField>
+          <FormField label="Maximum annual salary (listing currency)"><input aria-required={false} className="input" placeholder="Max salary" value={filters.salary_max} onChange={(e) => setFilter("salary_max", e.target.value)} /></FormField>
+          <FormField label="Date posted"><select aria-required={false} className="input" value={filters.posted_date} onChange={(e) => setFilter("posted_date", e.target.value)}>
             <option value="">Any date</option>
             <option value="7d">Past 7 days</option>
             <option value="30d">Past 30 days</option>
-          </select>
-          <select className="input" value={filters.verification_status} onChange={(e) => setFilter("verification_status", e.target.value)}>
+          </select></FormField>
+          <FormField label="Verification status"><select aria-required={false} className="input" value={filters.verification_status} onChange={(e) => setFilter("verification_status", e.target.value)}>
             <option value="">Any verification</option>
             <option value="verified">Verified company</option>
-          </select>
-          <select className="input" value={filters.sort} onChange={(e) => setFilter("sort", e.target.value)}>
+          </select></FormField>
+          <FormField label="Sort jobs by"><select aria-required={false} className="input" value={filters.sort} onChange={(e) => setFilter("sort", e.target.value)}>
             <option value="-created_at">Newest</option>
             <option value="-salary_max">Highest salary</option>
             <option value="-views_count">Popular</option>
             <option value="title">Title</option>
-          </select>
+          </select></FormField>
           <button onClick={load} className="btn-base btn-primary xl:col-span-2">Search {count ? `(${count})` : ""}</button>
         </section>
 
@@ -140,7 +142,7 @@ export default function JobsPage() {
               </div>
               <div className="mt-auto flex gap-2">
                 <Link href={`/jobs/${job.id}`} className="btn-sm btn-primary">View</Link>
-                {isAuthenticated && <button onClick={() => quickSave(job)} className="btn-sm btn-secondary">Save</button>}
+                {canSave && <button onClick={() => quickSave(job)} className="btn-sm btn-secondary">Save</button>}
               </div>
             </article>
           ))}

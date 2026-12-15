@@ -27,6 +27,15 @@ from .services import QuestionReviewService, QuizService, RatingService
 logger = logging.getLogger(__name__)
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def quiz_start(request, course_id):
+    enrollment = get_object_or_404(Enrollment, user=request.user, course_id=course_id)
+    start = QuizService.start(enrollment)
+    visible = [{k: q[k] for k in ("id", "position", "question_text", "options")} for q in start.questions]
+    return Response(dict(start_id=start.pk, questions=visible, total=len(visible), pass_threshold=start.pass_threshold))
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def quiz_questions(request, course_id):
@@ -37,15 +46,18 @@ def quiz_questions(request, course_id):
     Instructors see the full question including correct_index.
     """
     course = get_object_or_404(Course, id=course_id, deleted_at=None)
-    questions = QuizService.get_questions(course)
 
     is_instructor = request.user == course.instructor or request.user.role == "admin"
 
     if is_instructor:
+        questions = QuizService.get_questions(course)
         serializer = QuizQuestionAdminSerializer(questions, many=True)
     else:
         enrollment = get_object_or_404(Enrollment, user=request.user, course=course)
-        QuizService.can_attempt(enrollment)
+        allowed, reason = QuizService.can_attempt(enrollment)
+        if not allowed:
+            raise PermissionError(reason)
+        questions = QuizService.get_certificate_questions(course)
         serializer = QuizQuestionSerializer(questions, many=True)
 
     return Response(
@@ -77,6 +89,7 @@ def submit_quiz(request, course_id):
     attempt = QuizService.submit_attempt(
         enrollment=enrollment,
         answers=serializer.validated_data["answers"],
+        start_id=serializer.validated_data["start_id"],
     )
     return Response(
         QuizAttemptSerializer(attempt).data,
@@ -95,6 +108,8 @@ def quiz_attempt_history(request, course_id):
     course = get_object_or_404(Course, id=course_id, deleted_at=None)
     enrollment = get_object_or_404(Enrollment, user=request.user, course=course)
     attempts = QuizService.get_attempt_history(enrollment)
+    if enrollment.status not in ("active", "completed") or course.status != "published":
+        raise PermissionError("This assessment is no longer available.")
     return Response(QuizAttemptSerializer(attempts, many=True).data)
 
 
@@ -162,14 +177,13 @@ def manage_question(request, course_id, question_id):
     if question.review_status == QuestionReviewStatus.APPROVED:
         QuestionReviewService.require_review(
             question,
-            request.user,
             notes="Question content changed after approval.",
         )
     return Response(QuizQuestionAdminSerializer(question).data)
 
 
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsInstructor])
+@permission_classes([IsAuthenticated])
 def approve_question(request, course_id, question_id):
     course = get_object_or_404(Course, id=course_id, deleted_at=None)
     question = get_object_or_404(QuizQuestion, id=question_id, course=course)
@@ -182,11 +196,16 @@ def approve_question(request, course_id, question_id):
     return Response(QuizQuestionAdminSerializer(question).data)
 
 
-@api_view(["POST"])
+@api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def structured_question_review(request, course_id, question_id):
     course = get_object_or_404(Course, id=course_id, deleted_at=None)
     question = get_object_or_404(QuizQuestion, id=question_id, course=course)
+    if request.method == "GET":
+        from rest_framework.exceptions import PermissionDenied
+        if not QuestionReviewService.can_review(request.user, question):
+            raise PermissionDenied("Access restricted.")
+        return Response({"prompt": question.question_text, "options": question.options})
     serializer = StructuredQuestionReviewActionSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     question = QuestionReviewService.structured_review(

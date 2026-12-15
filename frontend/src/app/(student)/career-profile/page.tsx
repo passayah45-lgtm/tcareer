@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey, FieldMark} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
@@ -189,11 +192,11 @@ export default function CareerProfilePage() {
                 <p className="text-sm mt-2">Experience: {portfolio.experience_level}</p>
                 <p className="text-sm mt-2">Privacy: {portfolio.visibility}</p>
                 <p className="text-sm mt-2">Open to work: {portfolio.visibility === "public" ? "Visible" : "Limited"}</p>
-                <select className="input mt-4" value={portfolio.visibility} onChange={(event) => void changeVisibility(event.target.value as Portfolio["visibility"])}>
+                <FormField label="Portfolio visibility"><select className="input mt-4" value={portfolio.visibility} onChange={(event) => void changeVisibility(event.target.value as Portfolio["visibility"])}>
                   <option value="public">Public</option>
                   <option value="unlisted">Unlisted</option>
                   <option value="private">Private</option>
-                </select>
+                </select></FormField>
                 {portfolio.public_url && <Link href={portfolio.public_url} className="btn-base btn-secondary mt-3 w-full">Public preview</Link>}
               </section>
               <section className="border border-border rounded-xl bg-card p-5">
@@ -206,7 +209,7 @@ export default function CareerProfilePage() {
               </section>
             </aside>
 
-            <section className="lg:col-span-3 border border-border rounded-xl bg-card p-5">
+            <section className="lg:col-span-3 border border-border rounded-xl bg-card p-5"><RequiredFieldsKey/>
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                 <div>
                   <h2 className="font-semibold">AI Portfolio Intelligence</h2>
@@ -227,14 +230,14 @@ export default function CareerProfilePage() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
                 <div>
-                  <select className="input" value={aiProjectId} onChange={(event) => setAiProjectId(event.target.value)}>
+                  <FormField label="Project to review"><select aria-required={true} className="input" value={aiProjectId} onChange={(event) => setAiProjectId(event.target.value)}>
                     <option value="">Choose project for AI review</option>
                     {portfolio.projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
-                  </select>
+                  </select></FormField>
                   <button disabled={Boolean(aiBusy)} onClick={() => void runAI("project")} className="btn-base btn-secondary mt-2 w-full">Run project review</button>
                 </div>
                 <div>
-                  <input className="input" value={aiJobId} onChange={(event) => setAiJobId(event.target.value)} placeholder="Job ID for portfolio match" />
+                  <FormField label="Job ID for portfolio match"><input aria-required={true} className="input" value={aiJobId} onChange={(event) => setAiJobId(event.target.value)} placeholder="Job ID for portfolio match" /></FormField>
                   <button disabled={Boolean(aiBusy)} onClick={() => void runAI("match")} className="btn-base btn-secondary mt-2 w-full">Run job match</button>
                 </div>
               </div>
@@ -303,24 +306,24 @@ export default function CareerProfilePage() {
               </div>
             </section>
 
-            <section className="lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <section className="lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-6"><RequiredFieldsKey/>
               <div className="border border-border rounded-xl bg-card p-5">
                 <h2 className="font-semibold mb-4">Add project</h2>
-                <input className="input" value={projectTitle} onChange={(event) => setProjectTitle(event.target.value)} placeholder="Project title" />
-                <input className="input mt-3" value={projectTech} onChange={(event) => setProjectTech(event.target.value)} placeholder="React, Django, SQL" />
+                <FormField label="Project title"><input aria-required={true} className="input" value={projectTitle} onChange={(event) => setProjectTitle(event.target.value)} placeholder="Project title" /></FormField>
+                <FormField label="Technologies (comma-separated)"><input aria-required={false} className="input mt-3" value={projectTech} onChange={(event) => setProjectTech(event.target.value)} placeholder="React, Django, SQL" /></FormField>
                 <button onClick={() => void addProject()} className="btn-base btn-primary mt-3">Add project</button>
               </div>
               <div className="border border-border rounded-xl bg-card p-5">
                 <h2 className="font-semibold mb-4">Add project media</h2>
-                <select className="input" value={mediaProjectId} onChange={(event) => setMediaProjectId(event.target.value)}>
+                <FormField label="Project for this media"><select aria-required={true} className="input" value={mediaProjectId} onChange={(event) => setMediaProjectId(event.target.value)}>
                   <option value="">Choose project</option>
                   {portfolio.projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
-                </select>
+                </select></FormField>
                 <label className="block mt-3">
-                  <span className="text-xs text-muted-foreground">Upload image</span>
-                  <input className="input mt-1" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => setMediaFile(event.target.files?.[0] || null)} />
+                  <span className="text-xs text-muted-foreground">Upload image<FieldMark required={!mediaUrl.trim()}/></span>
+                  <input aria-required={!mediaUrl.trim()} className="input mt-1" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => setMediaFile(event.target.files?.[0] || null)} />
                 </label>
-                <input className="input mt-3" value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="Image or video URL" />
+                <FormField label="Image or video URL"><input aria-required={!mediaFile} className="input mt-3" value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="Image or video URL" /></FormField>
                 <button onClick={() => void addMedia()} className="btn-base btn-primary mt-3">Add media</button>
               </div>
             </section>

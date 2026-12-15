@@ -26,7 +26,7 @@ class TrackCourseSerializer(serializers.ModelSerializer):
             "course_price", "course_thumbnail", "is_enrolled", "is_course_completed",
         ]
 
-    def get_is_enrolled(self, obj):
+    def get_is_enrolled(self, obj) -> bool:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
@@ -67,7 +67,7 @@ class CareerTrackListSerializer(serializers.ModelSerializer):
             "required_courses_count", "is_enrolled", "position",
         ]
 
-    def get_is_enrolled(self, obj):
+    def get_is_enrolled(self, obj) -> bool:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
@@ -75,13 +75,13 @@ class CareerTrackListSerializer(serializers.ModelSerializer):
             user=request.user, track=obj
         ).exists()
 
-    def get_total_courses(self, obj):
+    def get_total_courses(self, obj) -> int:
         return obj.track_courses.filter(
             course__status=CourseStatus.PUBLISHED,
             course__deleted_at__isnull=True,
         ).count()
 
-    def get_required_courses_count(self, obj):
+    def get_required_courses_count(self, obj) -> int:
         return obj.track_courses.filter(
             is_required=True,
             course__status=CourseStatus.PUBLISHED,
@@ -94,13 +94,19 @@ class CareerTrackDetailSerializer(CareerTrackListSerializer):
 
     courses_by_stage = serializers.SerializerMethodField()
     user_enrollment = serializers.SerializerMethodField()
+    can_start = serializers.SerializerMethodField()
+
+    def get_can_start(self, obj) -> bool:
+        from common.permission_service import PermissionService
+        request = self.context.get("request")
+        return bool(request and PermissionService.can_participate_as_learner(request.user))
 
     class Meta(CareerTrackListSerializer.Meta):
         fields = CareerTrackListSerializer.Meta.fields + [
-            "description", "courses_by_stage", "user_enrollment",
+            "description", "courses_by_stage", "user_enrollment", "can_start",
         ]
 
-    def get_courses_by_stage(self, obj):
+    def get_courses_by_stage(self, obj) -> list[dict]:
         stages = {1: "Foundation", 2: "Core Skills", 3: "Advanced"}
         result = []
         for stage_num, stage_name in stages.items():
@@ -119,7 +125,7 @@ class CareerTrackDetailSerializer(CareerTrackListSerializer):
                 })
         return result
 
-    def get_user_enrollment(self, obj):
+    def get_user_enrollment(self, obj) -> dict | None:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return None
@@ -153,7 +159,7 @@ class UserTrackEnrollmentSerializer(serializers.ModelSerializer):
             "completed_at", "last_activity_at", "created_at", "next_course",
         ]
 
-    def get_next_course(self, obj):
+    def get_next_course(self, obj) -> dict | None:
         next_tc = obj.next_course
         if not next_tc:
             return None
@@ -165,5 +171,5 @@ class UserTrackEnrollmentSerializer(serializers.ModelSerializer):
             "position": next_tc.position,
         }
 
-    def get_total_required(self, obj):
+    def get_total_required(self, obj) -> int:
         return obj.track.required_courses_count

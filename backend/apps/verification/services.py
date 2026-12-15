@@ -3,7 +3,9 @@ from datetime import date, timedelta
 from typing import Optional
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.profiles.models import VerificationStatus
 from apps.verification.models import (
@@ -19,6 +21,7 @@ from apps.verification.models import (
 from apps.trust.models import TrustChangeReason, TrustSubjectType
 from apps.trust.services import apply_trust_event
 from common.audit import AuditService
+from common.permission_service import PermissionService
 from common.uploads import UploadValidationService
 
 logger = logging.getLogger(__name__)
@@ -82,10 +85,7 @@ class DocumentValidationError(Exception):
 
 def validate_document(file, document_type: str) -> None:
     if document_type not in ALLOWED_DOCUMENT_TYPES:
-        raise DocumentValidationError(
-            f"Document type '{document_type}' is not supported. "
-            f"Allowed types: {', '.join(ALLOWED_DOCUMENT_TYPES)}"
-        )
+        raise DocumentValidationError("This document type is not supported. Choose another type.")
     try:
         UploadValidationService.validate_metadata(
             file_name=file.name,
@@ -95,8 +95,10 @@ def validate_document(file, document_type: str) -> None:
             allowed_mime_types=ALLOWED_MIME_TYPES,
             max_size_bytes=MAX_FILE_SIZE_BYTES,
         )
-    except Exception as exc:
-        raise DocumentValidationError(str(exc)) from exc
+    except ValidationError as exc:
+        if isinstance(exc.detail, dict) and "file_size" in exc.detail:
+            raise DocumentValidationError("This file exceeds the size limit. Choose a file of 200 MB or less.") from exc
+        raise DocumentValidationError("This file type is not accepted. Choose a PDF, JPG, PNG, WebP or MP4 file.") from exc
     if file.size == 0:
         raise DocumentValidationError("The uploaded file is empty.")
 
@@ -129,7 +131,6 @@ def upload_verification_document(
             },
         )
     except Exception as exc:
-        logger.error("S3 upload failed for %s/%s: %s", owner_type, owner_id, exc)
         raise RuntimeError("Document upload failed. Please try again.") from exc
 
     IdentityVerificationDocument.objects.filter(
@@ -167,25 +168,30 @@ def generate_signed_document_url(
     requesting_user,
     request=None,
 ) -> str:
-    is_staff = (
-        requesting_user.is_staff
-        or requesting_user.groups.filter(name="verification_staff").exists()
-    )
-    if not is_staff:
+    from .permissions import assigned_grant, may_open_document
+    if not (PermissionService.can_manage_verification(requesting_user) or
+            assigned_grant(requesting_user, "view_identityverificationdocument")):
+        raise PermissionError("Verification document access is required.")
+    doc = IdentityVerificationDocument.objects.get(id=document_id, is_active=True)
+    if not may_open_document(requesting_user, doc):
         raise PermissionError("Only verification staff may access document URLs.")
 
-    doc = IdentityVerificationDocument.objects.get(id=document_id, is_active=True)
 
-    try:
-        s3 = _get_s3_client()
-        url = s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": doc.s3_bucket, "Key": doc.s3_key},
-            ExpiresIn=SIGNED_URL_EXPIRY_SECONDS,
-        )
-    except Exception as exc:
-        logger.error("Signed URL generation failed for doc %s: %s", document_id, exc)
-        raise RuntimeError("Could not generate document access URL.") from exc
+    if getattr(settings, "FREE_PILOT", False):
+        from common.free_pilot import checked_download
+        if doc.s3_bucket != settings.AWS_S3_VERIFICATION_BUCKET:
+            raise PermissionError("Private document unavailable.")
+        url = checked_download(_get_s3_client(), doc.s3_bucket, doc.s3_key, SIGNED_URL_EXPIRY_SECONDS)
+    else:
+        try:
+            s3 = _get_s3_client()
+            url = s3.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": doc.s3_bucket, "Key": doc.s3_key},
+                ExpiresIn=SIGNED_URL_EXPIRY_SECONDS,
+            )
+        except Exception as exc:
+            raise RuntimeError("Could not generate document access URL.") from exc
 
     ctx = extract_request_context(request) if request else {}
     VerificationAction.objects.create(
@@ -269,6 +275,7 @@ def _update_subject_status(subject, new_status: str, extra_fields: dict = None) 
     return previous
 
 
+@transaction.atomic
 def submit_for_review(
     *,
     subject_type: str,
@@ -321,7 +328,7 @@ def submit_for_review(
         notes=applicant_notes,
         request=request,
     )
-    AuditService.record(
+    AuditService.required(
         actor=submitted_by,
         action="verification_submitted",
         target=req,
@@ -340,8 +347,18 @@ def submit_for_review(
     return req
 
 
+def _decision_case(user, request_id, permission):
+    from .permissions import assigned_grant, case_rows
+    if not (PermissionService.can_manage_verification(user) or assigned_grant(user, permission)):
+        raise PermissionError("Verification decision access is required.")
+    return case_rows(user).select_for_update().get(id=request_id)
+
+
+@transaction.atomic
 def assign_reviewer(*, request_id, staff_user, request=None) -> VerificationRequest:
-    req = VerificationRequest.objects.get(id=request_id)
+    if not PermissionService.can_manage_verification(staff_user):
+        raise PermissionError("Verification management access is required.")
+    req = VerificationRequest.objects.select_for_update().get(id=request_id)
     req.assigned_to = staff_user
     req.status = VerificationRequestStatus.UNDER_REVIEW
     req.save(update_fields=["assigned_to", "status"])
@@ -356,12 +373,15 @@ def assign_reviewer(*, request_id, staff_user, request=None) -> VerificationRequ
         action=VerificationActionType.ASSIGNED,
         previous_status=previous,
         new_status=VerificationStatus.UNDER_REVIEW,
-        notes=f"Assigned to {staff_user.email}",
+        notes="Assigned to acting reviewer",
         request=request,
     )
+    AuditService.required(actor=staff_user, action="verification_assigned", target=req,
+                          source="verification management", previous=previous)
     return req
 
 
+@transaction.atomic
 def approve_verification(
     *,
     request_id,
@@ -371,7 +391,7 @@ def approve_verification(
     reviewer_notes: str = "",
     request=None,
 ) -> VerificationRequest:
-    req = VerificationRequest.objects.get(id=request_id)
+    req = _decision_case(staff_user, request_id, "approve_assigned_case")
     req.status = VerificationRequestStatus.APPROVED
     req.reviewed_at = timezone.now()
     req.internal_notes = internal_notes
@@ -401,9 +421,10 @@ def approve_verification(
         notes=internal_notes,
         request=request,
     )
-    AuditService.record(
+    AuditService.required(
         actor=staff_user,
         action="verification_approved",
+        previous=previous, source="verification decision",
         target=req,
         request=request,
         metadata={"subject_type": req.subject_type, "subject_id": str(req.subject_id), "reason": reason},
@@ -427,6 +448,7 @@ def approve_verification(
     return req
 
 
+@transaction.atomic
 def reject_verification(
     *,
     request_id,
@@ -439,7 +461,7 @@ def reject_verification(
     if not reason.strip():
         raise ValueError("A rejection reason is required.")
 
-    req = VerificationRequest.objects.get(id=request_id)
+    req = _decision_case(staff_user, request_id, "reject_assigned_case")
     req.status = VerificationRequestStatus.REJECTED
     req.reviewed_at = timezone.now()
     req.internal_notes = internal_notes
@@ -464,9 +486,10 @@ def reject_verification(
         notes=internal_notes,
         request=request,
     )
-    AuditService.record(
+    AuditService.required(
         actor=staff_user,
         action="verification_rejected",
+        previous=previous, source="verification decision",
         target=req,
         request=request,
         metadata={"subject_type": req.subject_type, "subject_id": str(req.subject_id), "reason": reason},
@@ -481,6 +504,7 @@ def reject_verification(
     return req
 
 
+@transaction.atomic
 def request_more_information(
     *,
     request_id,
@@ -492,7 +516,7 @@ def request_more_information(
     if not reviewer_notes.strip():
         raise ValueError("You must specify what additional information is required.")
 
-    req = VerificationRequest.objects.get(id=request_id)
+    req = _decision_case(staff_user, request_id, "request_assigned_information")
     req.status = VerificationRequestStatus.MORE_INFO_REQUIRED
     req.reviewer_notes = reviewer_notes
     req.internal_notes = internal_notes
@@ -511,6 +535,8 @@ def request_more_information(
         notes=reviewer_notes,
         request=request,
     )
+    AuditService.required(actor=staff_user, action="verification_more_info", target=req,
+                          source="verification decision", previous=previous)
 
     _send_verification_notification(
         subject_type=req.subject_type,
@@ -521,6 +547,7 @@ def request_more_information(
     return req
 
 
+@transaction.atomic
 def suspend_subject(
     *,
     subject_type: str,
@@ -530,6 +557,8 @@ def suspend_subject(
     internal_notes: str = "",
     request=None,
 ) -> None:
+    if not PermissionService.can_manage_verification(staff_user):
+        raise PermissionError("Verification management access is required.")
     if not reason.strip():
         raise ValueError("A suspension reason is required.")
 
@@ -556,6 +585,9 @@ def suspend_subject(
         notes=internal_notes,
         request=request,
     )
+    AuditService.required(actor=staff_user, action="verification_suspended", target=subject,
+                          source="verification management", previous=previous,
+                          result=subject.verification_status, metadata={"reason": reason})
 
     trust_type = _subject_type_to_trust_type(subject_type)
     if trust_type:
@@ -575,6 +607,7 @@ def suspend_subject(
     )
 
 
+@transaction.atomic
 def reinstate_subject(
     *,
     subject_type: str,
@@ -584,6 +617,8 @@ def reinstate_subject(
     internal_notes: str = "",
     request=None,
 ) -> None:
+    if not PermissionService.can_manage_verification(staff_user):
+        raise PermissionError("Verification management access is required.")
     subject = _get_subject(subject_type, subject_id)
 
     if subject.verification_status != VerificationStatus.SUSPENDED:
@@ -606,6 +641,9 @@ def reinstate_subject(
         notes=internal_notes,
         request=request,
     )
+    AuditService.required(actor=staff_user, action="verification_reinstated", target=subject,
+                          source="verification management", previous=previous,
+                          result=subject.verification_status, metadata={"reason": reason})
 
     _send_verification_notification(
         subject_type=subject_type,

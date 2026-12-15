@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useState } from "react";
 import Link from "next/link";
@@ -77,28 +79,28 @@ export default function RecruitPage() {
           <div className="border rounded-xl p-6 bg-card">
             <h2 className="font-semibold mb-4">Join the waitlist</h2>
             {error && <div className="mb-4 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">{error}</div>}
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-4"><RequiredFieldsKey/>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-sm font-medium block mb-1">Your name</label>
-                  <input name="full_name" value={form.full_name} onChange={handleChange} required
+                  <label htmlFor="full_name" className="text-sm font-medium block mb-1"><span>Your name<FieldMark required={true}/></span></label>
+                  <input id="full_name" name="full_name" value={form.full_name} onChange={handleChange} required
                     className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" />
                 </div>
                 <div>
-                  <label className="text-sm font-medium block mb-1">Work email</label>
-                  <input name="email" type="email" value={form.email} onChange={handleChange} required
+                  <label htmlFor="email" className="text-sm font-medium block mb-1"><span>Work email<FieldMark required={true}/></span></label>
+                  <input id="email" name="email" type="email" value={form.email} onChange={handleChange} required
                     className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-sm font-medium block mb-1">Company name</label>
-                  <input name="company_name" value={form.company_name} onChange={handleChange} required
+                  <label htmlFor="company_name" className="text-sm font-medium block mb-1"><span>Company name<FieldMark required={true}/></span></label>
+                  <input id="company_name" name="company_name" value={form.company_name} onChange={handleChange} required
                     className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" />
                 </div>
                 <div>
-                  <label className="text-sm font-medium block mb-1">Company size</label>
-                  <select name="company_size" value={form.company_size} onChange={handleChange}
+                  <label htmlFor="company_size" className="text-sm font-medium block mb-1"><span>Company size<FieldMark required={false}/></span></label>
+                  <select aria-required={false} id="company_size" name="company_size" value={form.company_size} onChange={handleChange}
                     className="w-full border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/30">
                     <option value="1-10">1-10 employees</option>
                     <option value="11-50">11-50 employees</option>
@@ -109,14 +111,14 @@ export default function RecruitPage() {
                 </div>
               </div>
               <div>
-                <label className="text-sm font-medium block mb-1">Roles you are hiring for</label>
-                <textarea name="roles_hiring_for" value={form.roles_hiring_for} onChange={handleChange} rows={2}
+                <label htmlFor="roles_hiring_for" className="text-sm font-medium block mb-1"><span>Roles you are hiring for<FieldMark required={false}/></span></label>
+                <textarea aria-required={false} id="roles_hiring_for" name="roles_hiring_for" value={form.roles_hiring_for} onChange={handleChange} rows={2}
                   placeholder="e.g. Backend Developer, Data Analyst, DevOps Engineer"
                   className="w-full border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none" />
               </div>
               <div>
-                <label className="text-sm font-medium block mb-1">Monthly hires</label>
-                <select name="monthly_hires" value={form.monthly_hires} onChange={handleChange}
+                <label htmlFor="monthly_hires" className="text-sm font-medium block mb-1"><span>Monthly hires<FieldMark required={false}/></span></label>
+                <select aria-required={false} id="monthly_hires" name="monthly_hires" value={form.monthly_hires} onChange={handleChange}
                   className="w-full border rounded-lg px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/30">
                   <option value="1-2">1-2 per month</option>
                   <option value="3-5">3-5 per month</option>

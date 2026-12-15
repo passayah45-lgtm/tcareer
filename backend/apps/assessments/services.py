@@ -1,6 +1,8 @@
+import hashlib
+import json
 import logging
 
-from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 
 from apps.courses.models import Enrollment, EnrollmentStatus
@@ -14,15 +16,25 @@ from .models import (
     QuestionReviewStatus,
     QuizAttempt,
     QuizQuestion,
+    QuizStart,
 )
 
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS_PER_DAY = 3
-ATTEMPT_CACHE_TTL = 60 * 60 * 24  # 24 hours
 
 
 class QuizService:
+    @staticmethod
+    def snapshot_digest(rule, threshold, questions):
+        return hashlib.sha256(json.dumps([rule, threshold, questions], sort_keys=True).encode()).hexdigest()
+
+    @staticmethod
+    def grade_choices(questions, answers):
+        correct = sum(1 for q in questions if answers.get(q["id"]) is not None
+                      and int(answers[q["id"]]) == q["correct_index"])
+        return correct, round((correct / len(questions)) * 100)
+
     @staticmethod
     def get_questions(course):
         """Return all questions for a course quiz in order."""
@@ -46,6 +58,9 @@ class QuizService:
         Check if the student can take the quiz right now.
         Returns (allowed: bool, reason: str).
         """
+        if (enrollment.status != EnrollmentStatus.ACTIVE or enrollment.course.status != "published"
+                or enrollment.course.deleted_at or not enrollment.user.is_active):
+            return False, "This quiz is not available for your enrollment."
         # Must have completed all lessons first
         # Exception: if no video lessons exist (text-only or demo course),
         # allow quiz without requiring lesson completion
@@ -59,9 +74,8 @@ class QuizService:
             remaining = total - completed
             return False, f"Complete all lessons first. {remaining} lesson(s) remaining."
 
-        # Check daily attempt limit via Redis
-        cache_key = f"quiz_attempts:{enrollment.id}:{timezone.now().date()}"
-        attempts_today = cache.get(cache_key, 0)
+        attempts_today = QuizAttempt.objects.filter(
+            enrollment=enrollment, created_at__date=timezone.now().date()).count()
 
         if attempts_today >= MAX_ATTEMPTS_PER_DAY:
             return False, (
@@ -73,51 +87,74 @@ class QuizService:
         if QuizAttempt.objects.filter(enrollment=enrollment, passed=True).exists():
             return False, "You have already passed this quiz."
 
+        if (not QuizService.get_certificate_questions(enrollment.course).exists()
+                and not QuizStart.objects.filter(enrollment=enrollment, quizattempt__isnull=True).exists()):
+            return False, "There is no approved quiz available for this course yet."
         return True, ""
 
     @staticmethod
-    def submit_attempt(enrollment, answers: dict) -> QuizAttempt:
+    @transaction.atomic
+    def start(enrollment):
+        enrollment = Enrollment.objects.select_for_update(of=("self",)).select_related("course", "user").get(pk=enrollment.pk)
+        allowed, reason = QuizService.can_attempt(enrollment)
+        if not allowed:
+            raise PermissionError(reason)
+        ordinal = enrollment.quiz_attempts.count() + 1
+        existing = QuizStart.objects.filter(enrollment=enrollment, ordinal=ordinal).first()
+        if existing:
+            return existing
+        questions = list(QuizService.get_certificate_questions(enrollment.course).order_by("position", "pk").values(
+            "id", "position", "question_text", "options", "correct_index", "explanation"))
+        if not questions:
+            raise ServiceError("This course does not have an approved quiz yet.")
+        for question in questions:
+            question["id"] = str(question["id"])
+        rule = "equal-weight-rounded-percentage-v1"
+        threshold = enrollment.course.pass_threshold
+        digest = QuizService.snapshot_digest(rule, threshold, questions)
+        return QuizStart.objects.create(enrollment=enrollment, ordinal=ordinal, revision=digest,
+            grading_rule=rule, pass_threshold=threshold, questions=questions)
+
+    @staticmethod
+    @transaction.atomic
+    def submit_attempt(enrollment, answers: dict, start_id) -> QuizAttempt:
         """
         Grade a quiz attempt and return the QuizAttempt record.
 
         answers: dict mapping question_id (str UUID) to selected_index (int)
         """
+        enrollment = Enrollment.objects.select_for_update(of=("self",)).select_related("course", "user").get(pk=enrollment.pk)
+        start = QuizStart.objects.filter(enrollment=enrollment, pk=start_id).first()
+        if not start:
+            raise PermissionError("Please reopen your course quiz before submitting.")
+        if (enrollment.status not in ("active", "completed") or enrollment.course.status != "published"
+                or enrollment.course.deleted_at or not enrollment.user.is_active):
+            raise PermissionError("This quiz is no longer available.")
+        existing = QuizAttempt.objects.filter(start=start).first()
+        if existing:
+            if existing.answers == answers:
+                return existing
+            raise ConflictError("This quiz has already been submitted.")
         can_attempt, reason = QuizService.can_attempt(enrollment)
         if not can_attempt:
             raise ServiceError(reason)
 
-        questions = QuizService.get_certificate_questions(enrollment.course)
-        if not questions.exists():
-            raise ServiceError(
-                "This course does not have an approved certificate-eligible quiz yet."
-            )
-
-        total = questions.count()
-        correct = 0
-
-        for question in questions:
-            selected = answers.get(str(question.id))
-            if selected is not None and int(selected) == question.correct_index:
-                correct += 1
-
-        percentage = round((correct / total) * 100)
-        passed = percentage >= enrollment.course.pass_threshold
-
-        # Increment daily attempt counter in Redis
-        cache_key = f"quiz_attempts:{enrollment.id}:{timezone.now().date()}"
-        attempts_today = cache.get(cache_key, 0)
-        cache.set(cache_key, attempts_today + 1, timeout=ATTEMPT_CACHE_TTL)
-
-        attempt_number = QuizAttempt.objects.filter(enrollment=enrollment).count() + 1
+        questions = start.questions
+        if set(answers) - {q["id"] for q in questions}:
+            raise ServiceError("Your answers do not match this quiz. Reopen it and try again.")
+        total = len(questions)
+        correct, percentage = QuizService.grade_choices(questions, answers)
+        passed = percentage >= start.pass_threshold
 
         attempt = QuizAttempt.objects.create(
             enrollment=enrollment,
+            start=start,
             answers=answers,
             score=correct,
             total_questions=total,
             percentage=percentage,
             passed=passed,
-            attempt_number=attempt_number,
+            attempt_number=start.ordinal,
         )
 
         if passed:
@@ -164,20 +201,20 @@ class QuizService:
             try:
                 from apps.notifications.models import NotificationService
 
-                NotificationService.quiz_passed(enrollment.user, enrollment.course, percentage)
+                NotificationService.quiz_passed(enrollment.user, enrollment.course, percentage, attempt.pk)
             except Exception as e:
                 logger.warning("Could not send quiz notification: %s", e)
 
             # Trigger certificate generation
             from tasks.certificates import generate_certificate
 
-            generate_certificate.delay(str(enrollment.id))
+            transaction.on_commit(lambda: generate_certificate.delay(str(enrollment.id)))
 
         return attempt
 
     @staticmethod
     def get_attempt_history(enrollment):
-        return QuizAttempt.objects.filter(enrollment=enrollment).order_by("-created_at")
+        return QuizAttempt.objects.filter(enrollment=enrollment).select_related("start").order_by("-created_at")
 
 
 class RatingService:
@@ -345,15 +382,19 @@ class QuizBuilderService:
 class QuestionReviewService:
     @staticmethod
     def can_review(user, question: QuizQuestion) -> bool:
-        if question.course.instructor_id == getattr(user, "id", None):
-            return False
-        return PermissionService.is_academic_reviewer(user)
+        from apps.courses.services import AcademicReviewAssignmentService
+
+        return bool(AcademicReviewAssignmentService.target_assignment(user, "assessment", question))
 
     @staticmethod
+    @transaction.atomic
     def approve(
         question: QuizQuestion, reviewer, *, notes: str = "", certificate_eligible: bool = True
     ) -> QuizQuestion:
-        if not QuestionReviewService.can_review(reviewer, question):
+        from apps.courses.services import AcademicReviewAssignmentService
+
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, "assessment", question, lock=True)
+        if not assignment:
             raise PermissionError("You cannot review this question.")
         if (
             "[REVIEW REQUIRED]" in question.question_text
@@ -384,9 +425,11 @@ class QuestionReviewService:
                 "certificate_eligible": question.is_certificate_eligible,
             },
         )
+        AcademicReviewAssignmentService.record_outcome(assignment, "approved")
         return question
 
     @staticmethod
+    @transaction.atomic
     def structured_review(
         question: QuizQuestion,
         reviewer,
@@ -399,7 +442,10 @@ class QuestionReviewService:
         marked_reusable: bool = False,
         assignment_id=None,
     ) -> QuizQuestion:
-        if not QuestionReviewService.can_review(reviewer, question):
+        from apps.courses.services import AcademicReviewAssignmentService
+
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, "assessment", question, lock=True)
+        if not assignment or (assignment_id and str(assignment.pk) != str(assignment_id)):
             raise PermissionError("You cannot review this question.")
         status_map = {
             "approve": QuestionReviewStatus.APPROVED,
@@ -434,7 +480,7 @@ class QuestionReviewService:
         decision_record = QuestionReviewDecision.objects.create(
             question=question,
             reviewer=reviewer,
-            assignment_id=assignment_id,
+            assignment_id=assignment.pk,
             decision=decision,
             section_comments=section_comments or {},
             required_changes=required_changes or [],
@@ -447,6 +493,9 @@ class QuestionReviewService:
             action="quiz_question_structured_reviewed",
             target=question,
             metadata={"decision": decision, "decision_id": str(decision_record.id)},
+        )
+        AcademicReviewAssignmentService.record_outcome(
+            assignment, {"request_changes": "changes_requested", "escalate": "under_review"}.get(decision, status)
         )
         return question
 

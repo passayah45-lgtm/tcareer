@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from apps.profiles.models import (
     InstructorProfile,
+    LearnerProfile,
     Organization,
     OrganizationType,
     RecruiterProfile,
@@ -151,8 +152,40 @@ class DocumentUploadAPITests(TestCase):
         self.assertEqual(response.status_code, 201)
         data = response.json()
         self.assertTrue(data["success"])
-        self.assertNotIn("s3_key", data["data"])
-        self.assertNotIn("s3_bucket", data["data"])
+        receipt = data["data"]["data"]
+        self.assertEqual(set(receipt), {"document_type", "file_name", "created_at", "expires_at"})
+        self.assertEqual(receipt["file_name"], "passport.pdf")
+        self.assertTrue(IdentityVerificationDocument.objects.filter(owner_id=self.profile.id, is_active=True).exists())
+
+    @patch("apps.verification.services.UploadValidationService.validate_metadata",
+           side_effect=RuntimeError("private-storage-marker"))
+    def test_unexpected_validation_failure_is_private_and_correlated(self, _validate):
+        file = BytesIO(b"synthetic test document")
+        file.name = "sample.pdf"
+        with self.assertLogs("common.exceptions", level="ERROR") as captured:
+            response = self.client.post("/api/v1/verification/upload/", {
+                "document_type": DocumentType.PASSPORT, "owner_type": SubjectType.INSTRUCTOR,
+                "owner_id": str(self.profile.id), "file": file,
+            }, format="multipart")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["errors"], {"detail": "Something went wrong. Please try again later."})
+        self.assertNotIn(response["X-Request-ID"].encode(), response.content)
+        self.assertIn(response["X-Request-ID"], captured.output[0])
+        self.assertIn("RuntimeError", captured.output[0])
+        self.assertNotIn("private-storage-marker", str(captured.output))
+        self.assertFalse(IdentityVerificationDocument.objects.exists())
+
+    def test_unavailable_storage_does_not_disclose_configuration(self):
+        file = BytesIO(b"synthetic test document")
+        file.name = "sample.pdf"
+        with self.settings(AWS_S3_VERIFICATION_BUCKET=""):
+            response = self.client.post("/api/v1/verification/upload/", {
+                "document_type": DocumentType.PASSPORT, "owner_type": SubjectType.INSTRUCTOR,
+                "owner_id": str(self.profile.id), "file": file,
+            }, format="multipart")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["errors"], {"detail": "Something went wrong. Please try again later."})
+        self.assertFalse(IdentityVerificationDocument.objects.exists())
 
     def test_upload_without_file_returns_400(self):
         response = self.client.post(
@@ -266,6 +299,72 @@ class StaffApprovalTests(TestCase):
         self.assertEqual(self.profile.verification_status, VerificationStatus.VERIFIED)
         self.assertIsNotNone(self.profile.verified_at)
         self.assertEqual(self.profile.verified_by, self.staff)
+
+    def test_applicant_and_reviewer_have_distinct_response_contracts(self):
+        client = APIClient()
+        self.req.internal_notes = "Restricted review evidence"
+        self.req.reviewer_notes = "Please upload a clearer copy."
+        self.req.save()
+        client.force_authenticate(self.instructor_user)
+        url = "/api/v1/verification/submit/"
+        payload = {"subject_type": "instructor", "subject_id": str(self.profile.id)}
+        response = client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        receipt = response.json()["data"]["data"]
+        self.assertEqual(set(receipt), {"status", "submitted_at", "reviewed_at", "reviewer_notes", "applicant_notes"})
+        self.assertEqual(receipt["reviewer_notes"], self.req.reviewer_notes)
+        self.assertNotIn(self.req.internal_notes.encode(), response.content)
+
+        doc = IdentityVerificationDocument.objects.create(
+            owner_type="instructor", owner_id=self.profile.id, document_type=DocumentType.PASSPORT,
+            uploaded_by=self.instructor_user, file_name="sample.pdf", file_size=10,
+            mime_type="application/pdf", s3_bucket="private", s3_key="protected", staff_notes="Private annotation",
+        )
+        detail_url = f"/api/v1/verification/staff/queue/{self.req.id}/"
+        signed_url = f"/api/v1/verification/staff/documents/{doc.id}/signed-url/"
+        other = make_user("unrelated@example.test")
+        LearnerProfile.objects.create(user=other, trust_score=73)
+        for account in (self.instructor_user, other, None):
+            client.force_authenticate(account)
+            for path in (detail_url, signed_url):
+                denied = client.get(path)
+                self.assertEqual(denied.status_code, 403 if account else 401)
+                self.assertEqual(denied.json()["errors"], {"detail": (
+                    "Access restricted. You do not have permission to do this." if account else "Please sign in to continue."
+                )})
+                self.assertIsNone(denied.json()["data"])
+        client.force_authenticate(other)
+        rejected = client.post(url, payload, format="json")
+        self.assertEqual(rejected.status_code, 403)
+        self.assertIsNone(rejected.json()["data"])
+        self.assertEqual(client.get("/api/v1/verification/my-status/").json()["data"]["data"], {})
+        reviewer = make_user("reviewer@example.test")
+        reviewer.groups.add(Group.objects.get(name="verification_staff"))
+        client.force_authenticate(reviewer)
+        detail = client.get(detail_url)
+        self.assertEqual(detail.status_code, 200)
+        info = detail.json()["data"]["data"]
+        self.assertEqual(set(info), {"id", "subject_type", "subject_id", "status", "priority", "priority_reason",
+                                    "assigned_to", "applicant_notes", "reviewer_notes", "internal_notes",
+                                    "submitted_at", "reviewed_at", "documents"})
+        self.assertEqual(info["internal_notes"], self.req.internal_notes)
+        document, = info["documents"]
+        self.assertEqual(set(document), {"id", "owner_type", "owner_id", "document_type", "file_name",
+            "file_size", "mime_type", "is_encrypted", "created_at", "expires_at", "verified_until", "is_active", "staff_notes"})
+        self.assertEqual(document["staff_notes"], doc.staff_notes)
+        self.assertIn("no-store", detail["Cache-Control"])
+
+    def test_status_keeps_progress_not_risk_data(self):
+        recruiter = make_recruiter_profile(self.instructor_user, make_organization(self.instructor_user))
+        client = APIClient()
+        client.force_authenticate(User.objects.get(pk=self.instructor_user.pk))
+        response = client.get("/api/v1/verification/my-status/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["data"], {
+            "instructor": {"status": "submitted"},
+            "recruiter": {"status": recruiter.verification_status, "can_post_jobs": recruiter.can_post_jobs},
+        })
+        self.assertIn("no-store", response["Cache-Control"])
 
     def test_approve_updates_trust_score(self):
         initial_score = self.profile.trust_score
@@ -455,6 +554,18 @@ class SignedUrlPermissionTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     @patch("apps.verification.services._get_s3_client")
+    def test_inactive_document_is_not_signed_for_staff(self, storage):
+        self.doc.is_active = False
+        self.doc.save(update_fields=["is_active"])
+        self.client.force_authenticate(self.staff)
+        response = self.client.get(f"/api/v1/verification/staff/documents/{self.doc.id}/signed-url/")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(b"s3_key", response.content)
+        self.assertIn("no-store", response["Cache-Control"])
+        storage.assert_not_called()
+        self.assertFalse(VerificationAction.objects.exists())
+
+    @patch("apps.verification.services._get_s3_client")
     def test_staff_can_get_signed_url(self, mock_s3):
         mock_client = MagicMock()
         mock_client.generate_presigned_url.return_value = "https://s3.example.com/signed?token=abc"
@@ -465,6 +576,12 @@ class SignedUrlPermissionTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["data"]["url"], "https://s3.example.com/signed?token=abc")
+        self.assertEqual(set(response.json()["data"]), {"url", "expires_in_seconds", "warning"})
+        self.assertIn("no-store", response["Cache-Control"])
+        mock_client.generate_presigned_url.assert_called_once_with(
+            "get_object", Params={"Bucket": self.doc.s3_bucket, "Key": self.doc.s3_key},
+            ExpiresIn=response.json()["data"]["expires_in_seconds"],
+        )
     @patch("apps.verification.services._get_s3_client")
     def test_signed_url_access_is_logged(self, mock_s3):
         mock_client = MagicMock()

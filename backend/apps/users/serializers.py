@@ -4,6 +4,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from .models import User, UserRole
+from .session_security import SessionRefreshToken
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -11,6 +12,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     Extends the default JWT serializer to include user data in the token payload
     and in the response. Frontend gets user info on login without a second API call.
     """
+
+    token_class = SessionRefreshToken
 
     @classmethod
     def get_token(cls, user: User):

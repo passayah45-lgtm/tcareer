@@ -11,17 +11,22 @@ export default function StudentApplicationsPage() {
   const [detail, setDetail] = useState<StudentApplicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (initial = false) => {
     setLoading(true);
     try {
-      setApplications(await getMyApplications());
+      const rows = await getMyApplications();
+      setApplications(rows);
+      const id = new URLSearchParams(window.location.search).get("application");
+      if (initial && id && rows.some(row => row.id === id)) {
+        setDetail(await getApplicationDetail(id));
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
+    const timer = window.setTimeout(() => void load(true), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
 
@@ -60,7 +65,7 @@ export default function StudentApplicationsPage() {
             </button>
           ))}
         </section>
-        <section className="lg:col-span-2">
+        <section className={detail ? "max-lg:order-first lg:col-span-2" : "lg:col-span-2"}>
           {!detail ? (
             <div className="border border-border rounded-xl bg-card p-10 text-center text-sm text-muted-foreground">Choose an application to view history.</div>
           ) : (

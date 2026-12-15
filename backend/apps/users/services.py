@@ -8,6 +8,7 @@ from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 
 from common.exceptions import ServiceError, ConflictError
 from .models import User, UserRole, OAuthAccount
+from .session_security import SessionRefreshToken
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class AuthService:
         Issue a JWT access/refresh token pair for the given user.
         The refresh token is rotated on each use (configured in settings).
         """
-        refresh = RefreshToken.for_user(user)
+        refresh = SessionRefreshToken.for_user(user)
         # Embed claims directly in the token so the frontend
         # does not need a separate /me call after login.
         refresh["email"] = user.email
@@ -144,8 +145,11 @@ class AuthService:
         payload = response.json()
 
         # Verify the token was issued for our application
-        if payload.get("aud") != settings.GOOGLE_OAUTH_CLIENT_ID:
+        if not settings.GOOGLE_OAUTH_CLIENT_ID or payload.get("aud") != settings.GOOGLE_OAUTH_CLIENT_ID:
             raise ServiceError("This token was not issued for T-Career.")
+        verified = payload.get("email_verified")
+        if verified is not True and verified != "true":
+            raise ServiceError("Please verify your Google email before signing in.")
 
         google_uid = payload.get("sub")
         email = payload.get("email", "").lower().strip()
@@ -175,6 +179,8 @@ class AuthService:
                 },
             )
 
+            if not user.is_active:
+                raise ServiceError("This account has been deactivated. Please contact support.")
             OAuthAccount.objects.create(
                 user=user,
                 provider="google-oauth2",

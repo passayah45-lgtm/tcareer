@@ -99,6 +99,8 @@ class Organization(BaseModel):
     suspended_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     lifecycle_metadata = models.JSONField(default=dict, blank=True)
+    # Empty on historical records. Never infer an enforcement decision from client metadata.
+    suspension_origin = models.CharField(max_length=20, blank=True, default="", editable=False)
     merge_metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:

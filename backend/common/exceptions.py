@@ -1,5 +1,9 @@
 import logging
-from rest_framework.views import exception_handler
+import json
+import traceback
+from datetime import datetime, timezone
+from uuid import uuid4
+from rest_framework.views import exception_handler, set_rollback
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
@@ -41,6 +45,39 @@ class ConflictError(ServiceError):
 
 
 def custom_exception_handler(exc, context):
+    response = _error_response(exc, context)
+    request = context.get("request")
+    reference = getattr(request, "trace_id", None) or uuid4().hex
+    view = context.get("view")
+    origin = getattr(getattr(request, "resolver_match", None), "view_name", None)
+    code = response.data.setdefault("code", {
+        400: "validation_error", 401: "authentication_failed", 403: "permission_denied",
+        404: "not_found", 429: "rate_limited",
+    }.get(response.status_code, "internal_error"))
+    response["X-Request-ID"] = reference
+    response.data["request_id"] = reference
+    # Log frame locations and exception classes without messages, locals or payloads.
+    chain = []
+    cause = exc
+    while cause is not None and len(chain) < 8:
+        chain.append({
+            "type": type(cause).__name__,
+            "frames": [(f.filename, f.lineno, f.name) for f in traceback.extract_tb(cause.__traceback__)],
+        })
+        cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
+    unexpected = response.status_code >= 500
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(), "request_id": reference,
+        "error_code": code, "component": getattr(type(view), "__module__", ""),
+        "operation": origin, "status": response.status_code,
+        "severity": "High" if unexpected else "Low", "exceptions": chain,
+        "action": "Inspect the originating frame and dependency health." if unexpected else "Check the request against the endpoint contract.",
+    }
+    logger.log(logging.ERROR if unexpected else logging.INFO, "%s", json.dumps(record))
+    return response
+
+
+def _error_response(exc, context):
     """
     Extends DRF's default handler.
     ServiceError subclasses become structured 400/403/404 responses.
@@ -65,9 +102,10 @@ def custom_exception_handler(exc, context):
     response = exception_handler(exc, context)
 
     if response is None:
-        logger.exception("Unhandled exception in view %s", context.get("view"))
+        set_rollback()
+        # The outer handler records the exception chain once.
         return Response(
-            {"detail": "An unexpected error occurred. Our team has been notified."},
+            {"detail": "Something went wrong. Please try again later."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 

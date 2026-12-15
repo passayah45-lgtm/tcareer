@@ -1,0 +1,7 @@
+.tc-field-required,.tc-fields-key b {color:#b42318}
+.tc-field-optional,.tc-fields-key {color:var(--body-quiet-color);font-weight:normal}
+@media (prefers-color-scheme:dark){html:not([data-theme=light]) :is(.tc-field-required,.tc-fields-key b){color:#ff948c}}
+html[data-theme=dark] :is(.tc-field-required,.tc-fields-key b){color:#ff948c}
+
+.tc-client-error {color:var(--error-fg);font-weight:600}
+[aria-invalid=true] {outline:2px solid var(--error-fg)}

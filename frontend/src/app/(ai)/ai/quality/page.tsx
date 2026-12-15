@@ -36,7 +36,7 @@ export default function AIQualityPage() {
             <section className="grid gap-4 sm:grid-cols-4">
               <div className="stat-card"><span className="stat-value">{quality.request_count}</span><span className="stat-label">AI requests</span></div>
               <div className="stat-card"><span className="stat-value"><Percent value={quality.failure_rate} /></span><span className="stat-label">Failure rate</span></div>
-              <div className="stat-card"><span className="stat-value">${quality.estimated_cost}</span><span className="stat-label">Estimated cost</span></div>
+              {quality.estimated_cost !== undefined && <div className="stat-card"><span className="stat-value">${quality.estimated_cost}</span><span className="stat-label">Estimated cost</span></div>}
               <div className="stat-card"><span className="stat-value"><Percent value={quality.cache.cache_hit_ratio} /></span><span className="stat-label">Cache hit ratio</span></div>
             </section>
 
@@ -154,7 +154,7 @@ export default function AIQualityPage() {
                       <span className="font-medium">{run.dataset__name}</span>
                       <span className="text-muted-foreground">{run.status} - {run.dataset__feature}</span>
                     </div>
-                    <p className="mt-1 text-muted-foreground">Score {run.average_score ?? "n/a"} - Confidence {run.confidence_score ?? "n/a"} - Cost ${run.estimated_cost}</p>
+                    <p className="mt-1 text-muted-foreground">Score {run.average_score ?? "n/a"} - Confidence {run.confidence_score ?? "n/a"}{run.estimated_cost === undefined ? "" : " - Cost $" + run.estimated_cost}</p>
                   </div>
                 ))}
               </div>

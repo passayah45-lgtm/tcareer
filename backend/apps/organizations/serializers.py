@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from . import job_feedback
 
 from apps.organizations.models import (
     BulkImportJob,
@@ -141,19 +142,19 @@ class OrganizationProfileSerializer(serializers.ModelSerializer):
         file_obj = getattr(obj, field_name)
         return file_obj.url if file_obj else ""
 
-    def get_logo_file_url(self, obj):
+    def get_logo_file_url(self, obj) -> str:
         return self._file_url(obj, "logo")
 
-    def get_banner_file_url(self, obj):
+    def get_banner_file_url(self, obj) -> str:
         return self._file_url(obj, "banner")
 
-    def get_favicon_file_url(self, obj):
+    def get_favicon_file_url(self, obj) -> str:
         return self._file_url(obj, "favicon")
 
-    def get_certificate_logo_file_url(self, obj):
+    def get_certificate_logo_file_url(self, obj) -> str:
         return self._file_url(obj, "certificate_logo")
 
-    def get_email_header_image_file_url(self, obj):
+    def get_email_header_image_file_url(self, obj) -> str:
         return self._file_url(obj, "email_header_image")
 
 
@@ -331,8 +332,24 @@ class ImportTemplateSerializer(serializers.Serializer):
 
 
 class BulkImportJobSerializer(serializers.ModelSerializer):
+    validation_errors = serializers.SerializerMethodField()
+    error_report = serializers.SerializerMethodField()
+    partial_success_report = serializers.SerializerMethodField()
+    outcome_message = serializers.SerializerMethodField()
     summary_file_url = serializers.SerializerMethodField()
     error_file_url = serializers.SerializerMethodField()
+
+    def get_validation_errors(self, obj) -> list[dict]:
+        return job_feedback.public_rows(obj.validation_errors)
+
+    def get_error_report(self, obj) -> list[dict]:
+        return job_feedback.public_rows(obj.error_report or obj.validation_errors)
+
+    def get_partial_success_report(self, obj) -> list[dict]:
+        return [job_feedback.summary(obj)]
+
+    def get_outcome_message(self, obj) -> str:
+        return job_feedback.outcome(obj)
 
     class Meta:
         model = BulkImportJob
@@ -340,10 +357,8 @@ class BulkImportJobSerializer(serializers.ModelSerializer):
             "id",
             "import_type",
             "status",
-            "source_filename",
-            "preview_rows",
+            "outcome_message",
             "validation_errors",
-            "required_columns",
             "error_report",
             "partial_success_report",
             "success_count",
@@ -353,19 +368,17 @@ class BulkImportJobSerializer(serializers.ModelSerializer):
             "completed_at",
             "failed_at",
             "duration_seconds",
-            "retry_count",
-            "failure_reason",
             "summary_file_url",
             "error_file_url",
             "created_at",
         ]
         read_only_fields = fields
 
-    def get_summary_file_url(self, obj):
-        return obj.summary_file.url if obj.summary_file else ""
+    def get_summary_file_url(self, obj) -> str:
+        return job_feedback.import_url(obj, "summary") if obj.summary_file else ""
 
-    def get_error_file_url(self, obj):
-        return obj.error_file.url if obj.error_file else ""
+    def get_error_file_url(self, obj) -> str:
+        return job_feedback.import_url(obj, "errors") if obj.error_file else ""
 
 
 class DataExportSerializer(serializers.Serializer):
@@ -394,6 +407,10 @@ class DataExportSerializer(serializers.Serializer):
 
 class DataExportJobSerializer(serializers.ModelSerializer):
     file_url = serializers.SerializerMethodField()
+    file_name = serializers.SerializerMethodField()
+
+    def get_file_name(self, obj) -> str:
+        return "organization-export.xlsx" if obj.file_format == "xlsx" else "organization-export.csv"
 
     class Meta:
         model = DataExportJob
@@ -414,21 +431,17 @@ class DataExportJobSerializer(serializers.ModelSerializer):
             "expires_at",
             "deleted_at",
             "duration_seconds",
-            "retry_count",
             "download_count",
             "last_downloaded_at",
-            "last_error",
-            "failure_reason",
             "retention_days",
             "legal_hold",
             "file_deleted_at",
-            "metadata",
             "created_at",
         ]
         read_only_fields = fields
 
-    def get_file_url(self, obj):
-        return obj.file.url if obj.file else ""
+    def get_file_url(self, obj) -> str:
+        return job_feedback.export_url(obj)
 
 
 class EnterpriseReportJobSerializer(serializers.ModelSerializer):
@@ -445,9 +458,6 @@ class EnterpriseReportJobSerializer(serializers.ModelSerializer):
             "completed_at",
             "failed_at",
             "duration_seconds",
-            "retry_count",
-            "failure_reason",
-            "metadata",
             "export",
             "created_at",
         ]
@@ -467,7 +477,6 @@ class EnterpriseWorkerStatusSerializer(serializers.ModelSerializer):
             "failure_count",
             "retry_count",
             "stuck_job_count",
-            "metadata",
             "created_at",
         ]
         read_only_fields = fields

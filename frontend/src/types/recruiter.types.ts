@@ -109,6 +109,7 @@ export interface RecruiterJob {
   salary_min: number | null;
   salary_max: number | null;
   salary_display: string;
+  salary_currency?: string;
   apply_url: string;
   required_track_title: string | null;
   required_track_slug: string | null;

@@ -18,16 +18,11 @@ class CandidateVisibility:
 
 class CandidateVisibilityService:
     @staticmethod
-    def is_admin(user) -> bool:
-        return bool(
-            user
-            and getattr(user, "is_authenticated", False)
-            and (
-                getattr(user, "is_staff", False)
-                or getattr(user, "is_superuser", False)
-                or getattr(user, "role", "") in {"admin", "platform_admin", "super_admin"}
-            )
-        )
+    def can_administer_resume_download(user, candidate, organization):
+        return (PermissionService.is_platform_admin(user)
+                and PermissionService.explicitly_granted(user, "careers.view_careerresume")
+                and PermissionService.has_org_role(user, organization, {"company_admin","university_admin"})
+                and CandidateVisibilityService.is_unlocked(organization, candidate))
 
     @staticmethod
     def is_owner(user, candidate) -> bool:
@@ -43,8 +38,6 @@ class CandidateVisibilityService:
     def can_access_organization(user, organization) -> bool:
         if organization is None:
             return False
-        if CandidateVisibilityService.is_admin(user):
-            return True
         return PermissionService.can_view_organization(user, organization) and EntitlementService.can_search_candidates(
             user,
             organization=organization,
@@ -54,7 +47,7 @@ class CandidateVisibilityService:
     def can_view_profile(user, candidate, organization=None) -> bool:
         if not user or not getattr(user, "is_authenticated", False):
             return False
-        if CandidateVisibilityService.is_owner(user, candidate) or CandidateVisibilityService.is_admin(user):
+        if CandidateVisibilityService.is_owner(user, candidate):
             return True
         if not CandidateVisibilityService.can_access_organization(user, organization):
             return False
@@ -69,15 +62,13 @@ class CandidateVisibilityService:
 
     @staticmethod
     def can_unlock_candidate(user, candidate, organization) -> bool:
-        if CandidateVisibilityService.is_admin(user):
-            return True
         if not PrivacyService.public_profile_enabled(candidate):
             return False
         return CandidateVisibilityService.can_view_profile(user, candidate, organization=organization)
 
     @staticmethod
     def can_view_resume(user, candidate, organization=None) -> bool:
-        if CandidateVisibilityService.is_owner(user, candidate) or CandidateVisibilityService.is_admin(user):
+        if CandidateVisibilityService.is_owner(user, candidate):
             return True
         return (
             PrivacyService.recruiter_resume_visible(candidate)
@@ -87,7 +78,7 @@ class CandidateVisibilityService:
 
     @staticmethod
     def can_view_portfolio(user, candidate, organization=None) -> bool:
-        if CandidateVisibilityService.is_owner(user, candidate) or CandidateVisibilityService.is_admin(user):
+        if CandidateVisibilityService.is_owner(user, candidate):
             return True
         return PrivacyService.recruiter_portfolio_visible(candidate) and CandidateVisibilityService.can_view_profile(
             user,
@@ -97,7 +88,7 @@ class CandidateVisibilityService:
 
     @staticmethod
     def can_contact(user, candidate, organization=None) -> bool:
-        if CandidateVisibilityService.is_owner(user, candidate) or CandidateVisibilityService.is_admin(user):
+        if CandidateVisibilityService.is_owner(user, candidate):
             return True
         return PrivacyService.allow_recruiter_contact(candidate) and CandidateVisibilityService.can_view_profile(
             user,
@@ -108,33 +99,30 @@ class CandidateVisibilityService:
     @staticmethod
     def evaluate(user, candidate, organization=None) -> CandidateVisibility:
         unlocked = CandidateVisibilityService.is_unlocked(organization, candidate)
-        admin = CandidateVisibilityService.is_admin(user)
         return CandidateVisibility(
             can_view_profile=CandidateVisibilityService.can_view_profile(user, candidate, organization=organization),
             can_view_resume=CandidateVisibilityService.can_view_resume(user, candidate, organization=organization),
             can_view_portfolio=CandidateVisibilityService.can_view_portfolio(user, candidate, organization=organization),
             can_contact=CandidateVisibilityService.can_contact(user, candidate, organization=organization),
             is_unlocked=unlocked,
-            is_admin_override=admin,
+            is_admin_override=False,
         )
 
     @staticmethod
     def evaluate_search_result(user, candidate, organization=None, is_unlocked: bool = False) -> CandidateVisibility:
-        admin = CandidateVisibilityService.is_admin(user)
-        can_view_profile = admin or is_unlocked or PrivacyService.public_profile_enabled(candidate)
+        can_view_profile = is_unlocked or PrivacyService.public_profile_enabled(candidate)
         can_view_profile = can_view_profile and (
-            admin
-            or CandidateVisibilityService.is_owner(user, candidate)
+            CandidateVisibilityService.is_owner(user, candidate)
             or CandidateVisibilityService.can_access_organization(user, organization)
         )
         return CandidateVisibility(
             can_view_profile=can_view_profile,
             can_view_resume=can_view_profile
-            and (admin or (is_unlocked and PrivacyService.recruiter_resume_visible(candidate))),
-            can_view_portfolio=can_view_profile and (admin or PrivacyService.recruiter_portfolio_visible(candidate)),
-            can_contact=can_view_profile and (admin or PrivacyService.allow_recruiter_contact(candidate)),
+            and is_unlocked and PrivacyService.recruiter_resume_visible(candidate),
+            can_view_portfolio=can_view_profile and PrivacyService.recruiter_portfolio_visible(candidate),
+            can_contact=can_view_profile and PrivacyService.allow_recruiter_contact(candidate),
             is_unlocked=is_unlocked,
-            is_admin_override=admin,
+            is_admin_override=False,
         )
 
     @staticmethod

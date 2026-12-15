@@ -128,6 +128,17 @@ class TestAuthServiceGoogleAuth:
             "email_verified": "true",
         }
 
+    @pytest.mark.parametrize("claim", [False, "false", None, 1])
+    @patch("apps.users.services.requests.get")
+    def test_unverified_google_identity_cannot_claim_existing_account(self, mock_get, claim):
+        user = UserFactory(email="google@example.com")
+        mock_get.return_value = MagicMock(
+            status_code=200, json=lambda: {**self._mock_google_response(), "email_verified": claim}
+        )
+        with pytest.raises(ServiceError, match="verify"):
+            AuthService.authenticate_google("unverified")
+        assert not OAuthAccount.objects.filter(user=user).exists()
+
     @patch("apps.users.services.requests.get")
     def test_google_auth_creates_new_user(self, mock_get):
         mock_get.return_value = MagicMock(

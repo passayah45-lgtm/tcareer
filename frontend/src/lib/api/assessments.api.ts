@@ -17,15 +17,15 @@ export interface QuizQuestion {
   review_status?: string;
   is_certificate_eligible?: boolean;
 }
-export interface QuizResult { id: string; score: number; total_questions: number; percentage: number; passed: boolean; attempt_number: number; pass_threshold: number; question_results: { question_id: string; question_text: string; options: string[]; selected_index: number | null; correct_index: number; is_correct: boolean; explanation: string; }[]; created_at: string; }
-export interface QuizMeta { questions: QuizQuestion[]; total: number; pass_threshold: number; }
+export interface QuizResult { id: string; score: number; total_questions: number; percentage: number; passed: boolean; attempt_number: number; pass_threshold: number | null; question_results: { question_id: string; question_text: string; options: string[]; selected_index: number | null; correct_index: number; is_correct: boolean; explanation: string; }[]; created_at: string; }
+export interface QuizMeta { start_id: string; questions: QuizQuestion[]; total: number; pass_threshold: number; }
 export interface CanAttempt { can_attempt: boolean; reason: string; }
 export interface BulkQuestionItem { question_text: string; options: string[]; correct_index: number; explanation?: string; position?: number; }
 export interface BulkCreatePayload { questions: BulkQuestionItem[]; replace: boolean; }
 export interface BulkCreateResponse { questions: QuizQuestion[]; total: number; course_id: string; }
 
 export async function getQuizQuestions(courseId: string): Promise<QuizMeta> {
-  const res = await api.get<ApiResponse<QuizMeta>>(`/assessments/${courseId}/questions/`);
+  const res = await api.post<ApiResponse<QuizMeta>>(`/assessments/${courseId}/start/`);
   return res.data.data;
 }
 
@@ -40,8 +40,8 @@ export async function canAttemptQuiz(courseId: string): Promise<CanAttempt> {
   return res.data.data;
 }
 
-export async function submitQuiz(courseId: string, answers: Record<string, number>): Promise<QuizResult> {
-  const res = await api.post<ApiResponse<QuizResult>>(`/assessments/${courseId}/submit/`, { answers });
+export async function submitQuiz(courseId: string, answers: Record<string, number>, startId: string): Promise<QuizResult> {
+  const res = await api.post<ApiResponse<QuizResult>>(`/assessments/${courseId}/submit/`, { answers, start_id: startId });
   return res.data.data;
 }
 

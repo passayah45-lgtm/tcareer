@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,10 +10,9 @@ import { Navbar } from "@/components/layout/Navbar";
 import { getDashboardPathForUser } from "@/lib/auth/role-redirects";
 import { getPlatformOperations, runPlatformOperation } from "@/lib/api/platform.api";
 import { useAuthStore } from "@/stores/auth.store";
+import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
 import type { PlatformOperationItem, PlatformOperations } from "@/types/platform.types";
-import type { UserRole } from "@/types/user.types";
-
-const PLATFORM_ADMIN_ROLES = new Set<UserRole>(["admin", "platform_admin", "super_admin"]);
+import { useWorkspaces } from "@/lib/auth/workspaces";
 const QUEUE_ORDER = ["users", "organizations", "courses", "verification", "email", "audit"];
 
 const QUEUE_ACTIONS: Record<string, Array<{ action: string; label: string; tone?: "primary" | "secondary" | "danger" }>> = {
@@ -39,6 +41,7 @@ const QUEUE_ACTIONS: Record<string, Array<{ action: string; label: string; tone?
 const REASON_REQUIRED_ACTIONS = new Set([
   "users:deactivate",
   "organizations:suspend",
+  "organizations:activate",
   "organizations:archive",
   "courses:archive",
   "verification:reject",
@@ -57,16 +60,17 @@ function OperationCard({
   busy: boolean;
   onRun: (queueKey: string, item: PlatformOperationItem, action: string) => void;
 }) {
-  const actions = QUEUE_ACTIONS[queueKey] || [];
+  const actions = queueKey==="users" ? QUEUE_ACTIONS.users.filter(op=>item.can_change_access &&
+    op.action===(item.status==="active"?"deactivate":"activate")) : QUEUE_ACTIONS[queueKey] || [];
   return (
-    <div className="rounded-lg border border-border bg-background p-4">
+    <div className="border-t border-border py-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-medium text-sm truncate">{item.label}</p>
+            <p className="font-medium text-sm [overflow-wrap:anywhere]">{item.label}</p>
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{item.status}</span>
           </div>
-          <p className="text-xs text-muted-foreground mt-1 truncate">{item.subtitle}</p>
+          <p className="text-xs text-muted-foreground mt-1 [overflow-wrap:anywhere]">{item.subtitle}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {Object.entries(item.metadata || {}).slice(0, 4).map(([key, value]) => (
               <span key={key} className="rounded-md bg-muted/70 px-2 py-1 text-xs text-muted-foreground">
@@ -102,16 +106,18 @@ function OperationCard({
 }
 
 export default function PlatformOperationsPage() {
+  const verification=useWorkspaceDirectory().data?.navigation.administration?.verification;
   const router = useRouter();
   const { user, isAuthenticated, isLoading } = useAuthStore();
   const [operations, setOperations] = useState<PlatformOperations | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [operationError, setOperationError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busyOperation, setBusyOperation] = useState("");
   const [pendingOperation, setPendingOperation] = useState<{ queueKey: string; item: PlatformOperationItem; action: string } | null>(null);
   const [reason, setReason] = useState("");
-  const canAccessPlatform = Boolean(user?.role && PLATFORM_ADMIN_ROLES.has(user.role));
+  const canAccessPlatform = Boolean(useWorkspaces().data?.["Platform administration"]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -142,7 +148,9 @@ export default function PlatformOperationsPage() {
   }, [canAccessPlatform, isAuthenticated, isLoading]);
 
   async function handleOperation(queueKey: string, item: PlatformOperationItem, action: string) {
-    if (REASON_REQUIRED_ACTIONS.has(`${queueKey}:${action}`) && !pendingOperation) {
+    if (busyOperation) return;
+    setNotice("");
+    if (!pendingOperation) {
       setPendingOperation({ queueKey, item, action });
       setReason("");
       setOperationError("");
@@ -153,9 +161,10 @@ export default function PlatformOperationsPage() {
     setOperationError("");
     try {
       await runPlatformOperation(queueKey, item.id, action, reason.trim() ? { reason: reason.trim() } : {});
-      await refreshOperations();
       setPendingOperation(null);
       setReason("");
+      setNotice("Operation completed.");
+      await refreshOperations().catch(()=>{setOperations(null);setError("Refresh to see current records.")});
     } catch {
       setOperationError(`Unable to ${action.replaceAll("_", " ")} ${item.label}.`);
     } finally {
@@ -179,33 +188,36 @@ export default function PlatformOperationsPage() {
       <Navbar />
       <main className="max-w-7xl mx-auto px-4 py-8 space-y-6">
         {pendingOperation && (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 px-4">
-            <div className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-xl">
-              <h2 className="font-semibold">Reason required</h2>
+          <dialog ref={el=>{if(el&&!el.open)el.showModal()}} aria-labelledby="operation-title" className="m-auto w-full max-w-lg rounded-md bg-background text-foreground backdrop:bg-black/40"
+            onCancel={e=>{if(busyOperation)e.preventDefault();else {setPendingOperation(null);setReason("");setOperationError("")}}}>
+            <div className="w-full max-w-lg rounded-md border border-border bg-background p-5 shadow-xl">
+              <h2 id="operation-title" className="font-semibold">Confirm operation</h2>
               <p className="mt-2 text-sm text-muted-foreground">
                 {pendingOperation.action.replaceAll("_", " ")}: {pendingOperation.item.label}
               </p>
-              <textarea
+              {REASON_REQUIRED_ACTIONS.has(pendingOperation.queueKey+":"+pendingOperation.action)&&<><RequiredFieldsKey/>
+              <FormField label="Reason for this action (at least 10 characters)"><textarea aria-required={true}
                 className="input mt-4 min-h-28 w-full"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 placeholder="Explain why this admin action is necessary."
-              />
+              /></FormField></>}
+              {operationError&&<p role="alert" className="text-destructive">{operationError}</p>}
               <div className="mt-4 flex flex-wrap justify-end gap-2">
-                <button type="button" className="btn-base btn-secondary" onClick={() => { setPendingOperation(null); setReason(""); }}>
+                <button disabled={!!busyOperation} type="button" className="btn-base btn-secondary" onClick={() => { setPendingOperation(null); setReason(""); setOperationError(""); }}>
                   Cancel
                 </button>
                 <button
                   type="button"
                   className="btn-base btn-primary"
-                  disabled={reason.trim().length < 10 || Boolean(busyOperation)}
+                  disabled={(REASON_REQUIRED_ACTIONS.has(pendingOperation.queueKey+":"+pendingOperation.action)&&reason.trim().length < 10) || Boolean(busyOperation)}
                   onClick={() => void handleOperation(pendingOperation.queueKey, pendingOperation.item, pendingOperation.action)}
                 >
                   Confirm action
                 </button>
               </div>
             </div>
-          </div>
+          </dialog>
         )}
 
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -213,37 +225,37 @@ export default function PlatformOperationsPage() {
             <p className="text-sm font-medium text-primary">Platform management</p>
             <h1 className="text-2xl md:text-3xl font-bold mt-1">Operations queues</h1>
             <p className="text-sm text-muted-foreground mt-2 max-w-3xl">
-              Focused production queues for access, organizations, course moderation, verification, email delivery, and audit review.
+              Queues for access, organizations, course moderation, verification, email delivery, and audit review.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/platform/dashboard" className="btn-base btn-secondary">Back to dashboard</Link>
-            <Link href="/platform/verification" className="btn-base btn-secondary">Verification workbench</Link>
+            {verification&&<Link href="/platform/verification" className="btn-base btn-secondary">Verification workbench</Link>}
             <Link href="/platform/audit" className="btn-base btn-secondary">Audit search</Link>
           </div>
         </div>
 
-        {error && <div className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{error}</div>}
-        {operationError && <div className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{operationError}</div>}
+        {error && <div className="rounded-md border border-destructive/30 bg-card p-5 text-sm text-destructive">{error}</div>}
+        {notice&&<p role="status">{notice}</p>}
 
-        {!operations || loading ? (
-          <div className="h-72 rounded-xl bg-muted animate-pulse" />
+        {error?<button className="btn-base btn-secondary" onClick={()=>window.location.reload()}>Reload queues</button>:!operations || loading ? (
+          <div className="h-72 rounded-md bg-muted animate-pulse" />
         ) : (
           <>
-            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {Object.entries(operations.counts).map(([key, value]) => (
-                <div key={key} className="rounded-xl border border-border bg-card p-4">
+                <div key={key} className="rounded-md border border-border bg-card p-4">
                   <p className="text-2xl font-bold text-primary">{value}</p>
                   <p className="text-xs text-muted-foreground leading-4">{key.replaceAll("_", " ")}</p>
                 </div>
               ))}
             </section>
-            <section className="grid gap-4 xl:grid-cols-2">
-              {QUEUE_ORDER.map((queueKey) => {
+            <section className="grid gap-5 xl:grid-cols-2">
+              {QUEUE_ORDER.filter(key=>verification||key!=="verification").map((queueKey) => {
                 const queue = operations.queues[queueKey];
                 if (!queue) return null;
                 return (
-                  <div key={queueKey} className="rounded-xl border border-border bg-card p-5">
+                  <div key={queueKey} className="min-w-0 border-t border-border pt-4">
                     <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
                       <div>
                         <h2 className="font-semibold">{queue.label}</h2>
@@ -254,7 +266,7 @@ export default function PlatformOperationsPage() {
                     </div>
                     <div className="mt-4 space-y-3">
                       {queue.items.length === 0 ? (
-                        <p className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">No items need attention.</p>
+                        <p className="border-t border-border py-4 text-sm text-muted-foreground">No items need attention.</p>
                       ) : (
                         queue.items.map((item) => (
                           <OperationCard

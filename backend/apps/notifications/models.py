@@ -26,13 +26,24 @@ from django.db import models, transaction
 from django.utils.crypto import constant_time_compare, get_random_string
 from django.utils import timezone
 import hashlib
+from html import escape
 import logging
 from common.models import BaseModel
+from . import lesson_capture
+from .lesson_templates import LESSON_KEYS, templates as lesson_templates
 
 logger = logging.getLogger("tcareer.email")
 
 
 class NotificationType(models.TextChoices):
+    STAFF_APPOINTMENT_INVITATION = "staff_appointment_invitation", "Staff appointment invitation"
+    LESSON_LEARNING_UPDATE = "lesson_learning_update", "Lesson learning update"
+    ENGLISH_MESSAGE = "english_message", "Private English message"
+    TRIAL_LESSON_ACTIVITY = "trial_lesson_activity", "Trial lesson update"
+    TEACHER_APPLICATION_RECEIVED = "teacher_application_received", "Teaching application received"
+    TEACHER_APPLICATION_APPROVED = "teacher_application_approved", "Teaching application approved"
+    TEACHER_APPLICATION_REJECTED = "teacher_application_rejected", "Teaching application not approved"
+    TEACHER_APPLICATION_UPDATES = "teacher_application_updates", "Updates needed for your teaching application"
     QUIZ_PASSED = "quiz_passed", "Quiz Passed"
     CERTIFICATE_ISSUED = "certificate_issued", "Certificate Issued"
     TRACK_STAGE_ADVANCED = "track_stage_advanced", "Track Stage Advanced"
@@ -62,6 +73,11 @@ class NotificationType(models.TextChoices):
     PUBLICATION_BLOCKED = "publication_blocked", "Publication Blocked"
 
 
+TEACHER_DECISIONS = (NotificationType.TEACHER_APPLICATION_APPROVED, NotificationType.TEACHER_APPLICATION_REJECTED,
+                     NotificationType.TEACHER_APPLICATION_UPDATES)
+TEACHER_MAIL_TYPES = (NotificationType.TEACHER_APPLICATION_RECEIVED, *TEACHER_DECISIONS)
+
+
 class NotificationCategory(models.TextChoices):
     JOB_ALERTS = "job_alerts", "Job Alerts"
     APPLICATIONS = "applications", "Applications"
@@ -76,6 +92,11 @@ class NotificationCategory(models.TextChoices):
 
 
 NOTIFICATION_CATEGORY_BY_TYPE = {
+    NotificationType.LESSON_LEARNING_UPDATE: NotificationCategory.COURSE_UPDATES,
+    NotificationType.ENGLISH_MESSAGE: NotificationCategory.COURSE_UPDATES,
+    NotificationType.TRIAL_LESSON_ACTIVITY: NotificationCategory.COURSE_UPDATES,
+    NotificationType.TEACHER_APPLICATION_RECEIVED: NotificationCategory.APPLICATIONS,
+    **dict.fromkeys(TEACHER_DECISIONS, NotificationCategory.APPLICATIONS),
     NotificationType.QUIZ_PASSED: NotificationCategory.COURSE_UPDATES,
     NotificationType.CERTIFICATE_ISSUED: NotificationCategory.CERTIFICATES,
     NotificationType.TRACK_STAGE_ADVANCED: NotificationCategory.COURSE_UPDATES,
@@ -104,6 +125,7 @@ NOTIFICATION_CATEGORY_BY_TYPE = {
 
 
 class Notification(BaseModel):
+    event_key = models.CharField(max_length=120, null=True, unique=True, editable=False)
     recipient = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -243,9 +265,10 @@ class NotificationUnsubscribeToken(BaseModel):
         return instance, token
 
     @classmethod
-    def validate_token(cls, token: str):
+    def validate_token(cls, token: str, *, for_update=False):
         token_hash = cls.hash_token(token)
-        candidate = cls.objects.filter(
+        rows = cls.objects.select_for_update() if for_update else cls.objects
+        candidate = rows.filter(
             token_hash=token_hash, used_at__isnull=True, expires_at__gt=timezone.now()
         ).first()
         if candidate and constant_time_compare(candidate.token_hash, token_hash):
@@ -302,6 +325,8 @@ class EmailDelivery(BaseModel):
 
     class Meta:
         db_table = "email_deliveries"
+        constraints = [models.UniqueConstraint(fields=("notification","recipient","template_key"),
+            condition=models.Q(template_key__in=LESSON_KEYS),name="unique_trial_email_per_event_recipient")]
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["recipient", "status"], name="email_delivery_recipient_idx"),
@@ -361,6 +386,39 @@ EMAIL_TEMPLATE_BY_NOTIFICATION_TYPE = {
 
 
 EMAIL_TEMPLATES = {
+    **lesson_templates(),
+    NotificationType.TEACHER_APPLICATION_UPDATES: {
+        "subject": "Updates needed for your T-Career teaching application",
+        "body": ("Hello {teacher_first_name},\n\nThank you for applying to teach English on T-Career.\n\n"
+                 "Our team has reviewed your application and needs some additional information before completing the review.\n\n"
+                 "Please sign in to your Teacher Workspace to review the requested updates, make the necessary changes, "
+                 "and resubmit your application.\n{workspace_url}\n\nThank you,\n\nThe T-Career Team"),
+        "html": ('<p>Hello {teacher_first_name},</p><p>Thank you for applying to teach English on T-Career.</p>'
+                 '<p>Our team has reviewed your application and needs some additional information before completing the review.</p>'
+                 '<p>Please sign in to your Teacher Workspace to review the requested updates, make the necessary changes, '
+                 'and resubmit your application.</p><p>Thank you,</p><p>The T-Career Team</p>'
+                 '<p><a href="{workspace_url}">Open Teacher Workspace</a></p>'),
+    },
+    **{kind: {
+        "subject": subject,
+        "body": "Hello {teacher_first_name},\n\n{body}\n{workspace_url}\n\nThank you,\n\nThe T-Career Team",
+        "html": ('<p>Hello {teacher_first_name},</p><p>{body}</p><p>Thank you,</p><p>The T-Career Team</p>'
+                 '<p><a href="{workspace_url}">Open Teacher Workspace</a></p>'),
+    } for kind, subject in (
+        (NotificationType.TEACHER_APPLICATION_APPROVED, "Your English teaching application is approved"),
+        (NotificationType.TEACHER_APPLICATION_REJECTED, "Your English teaching application was not approved"),
+    )},
+    "teacher_application_received": {
+        "subject": "T-Career received your English teaching application",
+        "body": ("Hello {teacher_first_name},\n\nWe have received your English teaching application. "
+                 "Our team will review your information.\n\nYou can return to your T-Career Teacher Workspace "
+                 "to review your application.\n{workspace_url}\n\nThank you,\n\nThe T-Career Team"),
+        "html": ('<p>Hello {teacher_first_name},</p><p>We have received your English teaching application. '
+                 'Our team will review your information.</p><p>You can return to your '
+                 'T-Career Teacher Workspace to review your application.</p>'
+                 '<p>Thank you,</p><p>The T-Career Team</p>'
+                 '<p><a href="{workspace_url}">Open Teacher Workspace</a></p>'),
+    },
     "job_alert_match": {
         "subject": "New jobs match your alert",
         "body": "Hi {recipient_name},\n\nWe found jobs that match your alert: {title}.\n\nOpen T-Career to review the matches.",
@@ -428,6 +486,8 @@ class EmailDeliveryService:
             return False
         if "locmem" in backend:
             return True
+        if backend == "django.core.mail.backends.filebased.EmailBackend":
+            return bool(getattr(settings, "EMAIL_FILE_PATH", ""))
         return bool(
             getattr(settings, "EMAIL_HOST", "") and getattr(settings, "DEFAULT_FROM_EMAIL", "")
         )
@@ -454,7 +514,8 @@ class EmailDeliveryService:
                 payload.get("email_body") or notification.body,
                 "",
             )
-        html = EmailDeliveryService.wrap_html_template(template.get("html", "").format_map(context))
+        html_context = SafeTemplateDict({k: escape(str(v), quote=True) for k, v in context.items()})
+        html = EmailDeliveryService.wrap_html_template(template.get("html", "").format_map(html_context))
         return template["subject"].format_map(context), template["body"].format_map(context), html
 
     @staticmethod
@@ -500,8 +561,9 @@ class EmailDeliveryService:
         ).exists()
 
     @staticmethod
+    @transaction.atomic
     def create_for_notification(
-        notification: Notification, template_key: str = "", metadata: dict | None = None
+        notification: Notification, template_key: str = "", metadata: dict | None = None, *, recipient=None
     ) -> EmailDelivery:
         payload = notification.payload or {}
         template_key = (
@@ -513,28 +575,44 @@ class EmailDeliveryService:
             )
         )
         category = EmailDeliveryService.category_for_notification(notification)
+        recipient = recipient or notification.recipient
+        if recipient.pk != notification.recipient_id and not (
+            template_key in LESSON_KEYS and notification.notification_type == NotificationType.TRIAL_LESSON_ACTIVITY
+            and str(recipient.pk) in payload.get("participants", {})
+        ):
+            raise ValueError("Invalid delivery recipient")
+        from .access import Inbox
+        # The event lock covers outbox creation, not SMTP. One row per event/channel/recipient.
+        Notification.objects.select_for_update().only("pk").get(pk=notification.pk)
+        existing = EmailDelivery.objects.filter(notification=notification, recipient=recipient,
+                                                template_key=template_key).first()
+        if existing:
+            return existing
         subject, body, body_html = EmailDeliveryService.render_template(
             template_key, notification, metadata
         )
         status = EmailDeliveryStatus.PENDING
         last_error = ""
-        if not EmailDeliveryService.preference_allows_email(notification.recipient, category):
+        if not EmailDeliveryService.preference_allows_email(recipient, category):
             status = EmailDeliveryStatus.CANCELLED
             last_error = "Email disabled by notification preferences."
         elif EmailDeliveryService.is_suppressed(
-            notification.recipient, notification.recipient.email, category
+            recipient, recipient.email, category
         ):
             status = EmailDeliveryStatus.CANCELLED
             last_error = "Email suppressed for this recipient/category."
-        delivery_metadata = {**payload, **(metadata or {})}
+        elif not Inbox(recipient).mail_allowed(notification, template_key):
+            status = EmailDeliveryStatus.CANCELLED
+            last_error = "Notification no longer available."
+        delivery_metadata = dict(metadata or {}) if template_key in LESSON_KEYS else {**payload, **(metadata or {})}
         delivery_metadata.setdefault(
             "idempotency_key",
-            f"notification:{notification.id}:template:{template_key}:recipient:{notification.recipient_id}",
+            f"notification:{notification.id}:template:{template_key}:recipient:{recipient.pk}",
         )
         delivery = EmailDelivery.objects.create(
             notification=notification,
-            recipient=notification.recipient,
-            recipient_email=notification.recipient.email,
+            recipient=recipient,
+            recipient_email=recipient.email,
             subject=subject,
             body=body,
             body_html=body_html,
@@ -565,6 +643,9 @@ class EmailDeliveryService:
             if delivery.status == EmailDeliveryStatus.SENT:
                 return delivery
             if delivery.status == EmailDeliveryStatus.CANCELLED:
+                return delivery
+            lesson_email = delivery.template_key in LESSON_KEYS
+            if lesson_email and (not lesson_capture.enabled() or delivery.retry_count >= getattr(settings,"EMAIL_DELIVERY_MAX_RETRIES",3)):
                 return delivery
             if delivery.status == EmailDeliveryStatus.RETRYING:
                 processing_timeout = timezone.timedelta(
@@ -600,6 +681,11 @@ class EmailDeliveryService:
                     extra={"delivery_id": str(delivery.id), "idempotency_key": idempotency_key},
                 )
                 return delivery
+            if delivery.recipient_email.casefold() != delivery.recipient.email.casefold():
+                delivery.status = EmailDeliveryStatus.CANCELLED
+                delivery.last_error = "Recipient address has changed."
+                delivery.save(update_fields=["status", "last_error", "updated_at"])
+                return delivery
             if not delivery.recipient.is_active:
                 delivery.status = EmailDeliveryStatus.CANCELLED
                 delivery.last_error = "Recipient account is inactive."
@@ -631,6 +717,12 @@ class EmailDeliveryService:
                     extra={"delivery_id": str(delivery.id), "category": delivery.category},
                 )
                 return delivery
+            from .access import Inbox
+            if not Inbox(delivery.recipient).mail_allowed(delivery.notification, delivery.template_key):
+                delivery.status = EmailDeliveryStatus.CANCELLED
+                delivery.last_error = "Notification no longer available."
+                delivery.save(update_fields=["status", "last_error", "updated_at"])
+                return delivery
             metadata = delivery.metadata or {}
             metadata.setdefault("idempotency_key", f"delivery:{delivery.id}")
             metadata["processing_started_at"] = timezone.now().isoformat()
@@ -645,7 +737,7 @@ class EmailDeliveryService:
         max_retries = getattr(settings, "EMAIL_DELIVERY_MAX_RETRIES", 3)
         if delivery.retry_count >= max_retries:
             return delivery.mark_failed("Retry limit reached.")
-        if not EmailDeliveryService.smtp_configured():
+        if not lesson_email and not EmailDeliveryService.smtp_configured():
             delivery.retry_count += 1
             delivery.status = EmailDeliveryStatus.FAILED
             delivery.last_error = "SMTP is not configured; delivery was not sent."
@@ -658,7 +750,8 @@ class EmailDeliveryService:
             )
             return delivery
         try:
-            send_mail(
+            capture_id = lesson_capture.capture(delivery) if lesson_email else ""
+            sent_count = 1 if lesson_email else send_mail(
                 subject=delivery.subject,
                 message=delivery.body,
                 from_email=getattr(settings, "DEFAULT_FROM_EMAIL", ""),
@@ -666,6 +759,8 @@ class EmailDeliveryService:
                 html_message=delivery.body_html or None,
                 fail_silently=False,
             )
+            if not sent_count:
+                raise RuntimeError("Email was not accepted")
         except Exception as exc:
             delivery.retry_count += 1
             delivery.status = (
@@ -673,7 +768,7 @@ class EmailDeliveryService:
                 if delivery.retry_count < max_retries
                 else EmailDeliveryStatus.FAILED
             )
-            delivery.last_error = str(exc)[:2000]
+            delivery.last_error = "Email delivery failed."
             delivery.failed_at = (
                 timezone.now() if delivery.status == EmailDeliveryStatus.FAILED else None
             )
@@ -682,10 +777,11 @@ class EmailDeliveryService:
             )
             logger.warning(
                 "email_delivery_send_failed",
-                extra={"delivery_id": str(delivery.id), "error": str(exc)[:200]},
+                extra={"delivery_id": str(delivery.id), "error_type": type(exc).__name__,
+                       "request_id": delivery.metadata.get("request_id", "") if delivery.template_key in TEACHER_MAIL_TYPES else ""},
             )
             return delivery
-        sent = delivery.mark_sent()
+        sent = delivery.mark_sent(capture_id or delivery.provider_message_id)
         logger.info(
             "email_delivery_sent",
             extra={"delivery_id": str(delivery.id), "category": delivery.category},
@@ -693,12 +789,18 @@ class EmailDeliveryService:
         return sent
 
     @staticmethod
-    def bulk_process_pending(limit: int = 50, dry_run: bool = False) -> list[EmailDelivery]:
-        deliveries = list(
-            EmailDelivery.objects.filter(
-                status__in=EmailDeliveryService.PROCESSABLE_STATUSES
-            ).order_by("created_at")[:limit]
+    def bulk_process_pending(limit: int = 50, dry_run: bool = False, template_key=None) -> list[EmailDelivery]:
+        cutoff = timezone.now() - timezone.timedelta(seconds=getattr(settings, "EMAIL_DELIVERY_PROCESSING_TIMEOUT_SECONDS", 900))
+        due = EmailDelivery.objects.filter(
+            models.Q(status__in=EmailDeliveryService.PROCESSABLE_STATUSES)
+            | models.Q(status=EmailDeliveryStatus.RETRYING, updated_at__lte=cutoff)
         )
+        if template_key:
+            due = due.filter(template_key=template_key)
+        elif not lesson_capture.enabled():
+            # Park pilot mail without starving other categories in the shared queue.
+            due = due.exclude(template_key__in=LESSON_KEYS)
+        deliveries = list(due.order_by("created_at", "pk")[:limit])
         return [
             EmailDeliveryService.send_email_delivery(delivery.id, dry_run=dry_run)
             for delivery in deliveries
@@ -707,7 +809,8 @@ class EmailDeliveryService:
     @staticmethod
     def retry_failed(limit: int = 50, dry_run: bool = False) -> list[EmailDelivery]:
         deliveries = list(
-            EmailDelivery.objects.filter(status=EmailDeliveryStatus.FAILED).order_by("created_at")[
+            EmailDelivery.objects.filter(status=EmailDeliveryStatus.FAILED,
+                retry_count__lt=getattr(settings, "EMAIL_DELIVERY_MAX_RETRIES", 3)).order_by("created_at")[
                 :limit
             ]
         )
@@ -845,6 +948,7 @@ class NotificationService:
     """
 
     @staticmethod
+    @transaction.atomic
     def notify(
         recipient,
         notification_type: str,
@@ -852,19 +956,39 @@ class NotificationService:
         body: str,
         action_url: str = "",
         payload: dict = None,
-    ) -> "Notification":
+        *, event_key: str | None = None,
+    ) -> "Notification | None":
+        from .access import Inbox, standalone
         category = (payload or {}).get("category") or NOTIFICATION_CATEGORY_BY_TYPE.get(
             notification_type, NotificationCategory.SECURITY
         )
-        notification = Notification.objects.create(
+        notification = Notification(
             recipient=recipient,
             notification_type=notification_type,
             title=title,
             body=body,
             action_url=action_url,
-            payload=payload or {},
+            payload=dict(payload or {}),
             category=category,
+            event_key=event_key,
         )
+        inbox = Inbox(recipient)
+        target = inbox.project(notification, email=True)
+        if not recipient.is_active or (not target and not standalone(notification)):
+            return None
+        if target:
+            notification.action_url = target[1]
+        if category in inbox.muted:
+            notification.payload["in_app_suppressed"] = True
+        if event_key:
+            notification, created = Notification.objects.get_or_create(
+                event_key=event_key, recipient=recipient, notification_type=notification_type,
+                defaults=dict(title=title, body=body, category=category,
+                              action_url=notification.action_url, payload=notification.payload))
+            if not created:
+                return notification
+        else:
+            notification.save(force_insert=True)
         if notification_type in EMAIL_READY_NOTIFICATION_TYPES:
             EmailDeliveryService.create_for_notification(notification)
         if category == NotificationCategory.SECURITY:
@@ -888,14 +1012,15 @@ class NotificationService:
         return notification
 
     @staticmethod
-    def quiz_passed(user, course, score: int) -> "Notification":
+    def quiz_passed(user, course, score: int, attempt_id=None) -> "Notification":
         return NotificationService.notify(
             recipient=user,
             notification_type=NotificationType.QUIZ_PASSED,
             title="You passed the quiz",
             body=f"You scored {score}% on {course.title}. Your certificate is being generated.",
             action_url=f"/certificates",
-            payload={"course_title": course.title, "score": score},
+            payload={"course_title": course.title, "score": score, "course_id": str(course.pk)},
+            event_key=f"quiz:{attempt_id}" if attempt_id else None,
         )
 
     @staticmethod
@@ -904,6 +1029,7 @@ class NotificationService:
             recipient=user,
             notification_type=NotificationType.CERTIFICATE_ISSUED,
             title="Certificate ready",
+            event_key=f"certificate:{certificate.pk}",
             body=f"Your certificate for {certificate.course.title} is ready to download.",
             action_url="/certificates",
             payload={
@@ -922,18 +1048,20 @@ class NotificationService:
             title=f"You reached {stage_name}",
             body=f"You advanced to the {stage_name} stage of the {track.title} track.",
             action_url=f"/tracks/{track.slug}",
-            payload={"track_title": track.title, "stage": new_stage},
+            payload={"track_title": track.title, "stage": new_stage, "track_id": str(track.pk)},
+            event_key=f"track:{track.pk}:{user.pk}:{new_stage}",
         )
 
     @staticmethod
-    def discussion_reply(user, thread) -> "Notification":
+    def discussion_reply(user, thread, reply_id=None) -> "Notification":
         return NotificationService.notify(
             recipient=user,
             notification_type=NotificationType.DISCUSSION_REPLY,
             title="Someone replied to your question",
             body=f'New reply on: "{thread.title}"',
             action_url=f"/learn/{thread.lesson.course.slug}/{thread.lesson.id}",
-            payload={"thread_title": thread.title},
+            payload={"thread_title": thread.title, "thread_id": str(thread.pk)},
+            event_key=f"reply:{reply_id}" if reply_id else None,
         )
 
     @staticmethod
@@ -944,4 +1072,5 @@ class NotificationService:
             title=f"Welcome to T-Career, {user.get_short_name()}",
             body="Start your learning journey by choosing a career track.",
             action_url="/tracks",
+            event_key=f"welcome:{user.pk}",
         )

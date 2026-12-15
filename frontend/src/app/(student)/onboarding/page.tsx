@@ -27,25 +27,25 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<"goal" | "hours">("goal");
   const [hours, setHours] = useState<string>("10");
+  const [error, setError] = useState("");
 
   async function handleStart() {
     if (!selected) return;
     setLoading(true);
-    let shouldContinue = true;
+    setError("");
     try {
       await enrollInTrack(selected);
+      localStorage.setItem("onboarding_completed", "true");
+      router.push("/dashboard");
     } catch (error) {
       if (error instanceof AxiosError && error.response?.status === 401) {
-        shouldContinue = false;
         router.push("/login?next=/onboarding");
+      } else {
+        setError(error instanceof AxiosError && error.response?.status === 404
+          ? "This track is unavailable. Go back and choose another."
+          : "We could not save your career goal. Please try again.");
       }
-      // Already enrolled or track not found - continue anyway
     } finally {
-      if (shouldContinue) {
-        // Store onboarding completion in localStorage
-        localStorage.setItem("onboarding_completed", "true");
-        router.push("/dashboard");
-      }
       setLoading(false);
     }
   }
@@ -82,9 +82,10 @@ export default function OnboardingPage() {
               </button>
             ))}
 
+            {error && <p role="alert">{error}</p>}
             <div className="flex gap-3 pt-2">
               <button
-                onClick={() => setStep("goal")}
+                onClick={() => { setError(""); setStep("goal"); }}
                 className="flex-1 border rounded-lg py-2.5 text-sm hover:bg-muted transition-colors"
               >
                 Back

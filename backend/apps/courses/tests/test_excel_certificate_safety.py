@@ -90,6 +90,7 @@ def test_authorized_reviewer_can_approve_question_and_audit():
     course = make_course(instructor)
     question = add_questions(course, 1)[0]
 
+    AcademicReviewAssignmentService.assign(assigner=AdminFactory(), reviewer=reviewer, target_type="assessment", target_id=question.pk)
     QuestionReviewService.approve(question, reviewer, notes="Reviewed.")
 
     question.refresh_from_db()
@@ -111,6 +112,7 @@ def test_review_marker_blocks_approval():
     question.explanation = "[REVIEW REQUIRED] Needs review."
     question.save(update_fields=["explanation", "updated_at"])
 
+    AcademicReviewAssignmentService.assign(assigner=AdminFactory(), reviewer=reviewer, target_type="assessment", target_id=question.pk)
     with pytest.raises(ServiceError, match="review markers"):
         QuestionReviewService.approve(question, reviewer)
 
@@ -203,6 +205,10 @@ def test_platform_admin_can_approve_instructor_question():
     course = make_course(instructor)
     question = add_questions(course, 1)[0]
 
+    with pytest.raises(PermissionError):
+        QuestionReviewService.approve(question, admin)
+    AcademicReviewAssignmentService.ensure_reviewer_profile(admin)
+    AcademicReviewAssignmentService.assign(assigner=AdminFactory(), reviewer=admin, target_type="assessment", target_id=question.pk)
     QuestionReviewService.approve(question, admin)
 
     question.refresh_from_db()

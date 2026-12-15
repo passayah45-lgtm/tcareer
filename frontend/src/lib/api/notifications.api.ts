@@ -8,6 +8,8 @@ function unwrap<T>(payload: { data?: T } | T): T {
 }
 
 export interface Notification {
+  context_name: string;
+  unavailable: boolean;
   id: string;
   notification_type: string;
   category: string;
@@ -19,21 +21,24 @@ export interface Notification {
 }
 
 export interface NotificationsResponse {
+  unread_by_context: Record<string,number>;
+  has_next: boolean;
   unread_count: number;
   notifications: Notification[];
 }
 
-export async function getNotifications(): Promise<NotificationsResponse> {
-  const res = await api.get("/notifications/");
+export async function getNotifications(context = "all", page = 1, signal?: AbortSignal): Promise<NotificationsResponse> {
+  const res = await api.get("/notifications/", {params:{context,page},signal});
   return unwrap<NotificationsResponse>(res.data);
 }
 
-export async function markRead(notificationId: string): Promise<void> {
-  await api.post(`/notifications/${notificationId}/read/`);
+export async function markRead(notificationId: string, context = "all") {
+  const res = await api.post(`/notifications/${notificationId}/read/`, {}, {params:{context}});
+  return unwrap<{action_url:string}>(res.data).action_url;
 }
 
-export async function markAllRead(): Promise<void> {
-  await api.post("/notifications/read-all/");
+export async function markAllRead(context = "all"): Promise<void> {
+  await api.post("/notifications/read-all/", {}, {params:{context}});
 }
 
 export interface NotificationPreference {
@@ -52,8 +57,7 @@ export interface EmailDeliveryHistory {
   created_at: string;
   sent_at: string | null;
   failed_at: string | null;
-  retry_count: number;
-  last_error: string;
+  message?: { body: string; action_url: "/instructor/language-teaching" | "/language-learning/lessons" | "/instructor/language-teaching/lessons" } | null;
 }
 
 export async function getNotificationPreferences(): Promise<{

@@ -1,5 +1,8 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
 import { archiveDepartment, assignDepartmentMember, createDepartment, getDepartments, getOrganizationMembers } from "@/lib/api/organizations.api";
@@ -53,15 +56,15 @@ export default function DepartmentsPage() {
   return (
     <OrganizationShell title="Departments" description="Group learners, recruiters, instructors, and staff into organization departments.">
       {error && <p className="text-sm text-destructive mb-4">{error}</p>}
-      <form onSubmit={submit} className="rounded-xl border border-border bg-card p-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end mb-6">
-        <label className="block text-sm">Name<input className="input mt-1" value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <label className="block text-sm">Description<input className="input mt-1" value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+      <form onSubmit={submit} className="rounded-xl border border-border bg-card p-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end mb-6"><RequiredFieldsKey/>
+        <label className="block text-sm"><span>Name<FieldMark required={true}/></span><input aria-required={true} className="input mt-1" value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <label className="block text-sm"><span>Description<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         <button className="btn-base btn-primary">Create</button>
       </form>
       {departments.length === 0 ? <OrgEmptyState title="No departments" body="Create departments to mirror the customer organization." /> : (
         <div className="grid gap-4">
           {departments.map((department) => (
-            <section key={department.id} className="rounded-xl border border-border bg-card p-5">
+            <section key={department.id} className="rounded-xl border border-border bg-card p-5"><RequiredFieldsKey/>
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                 <div>
                   <h2 className="font-semibold">{department.name}</h2>
@@ -70,10 +73,10 @@ export default function DepartmentsPage() {
                 <button onClick={() => archive(department.id)} className="btn-sm btn-secondary">Archive</button>
               </div>
               <div className="mt-4 flex flex-col gap-2 md:flex-row">
-                <select className="input" value={selectedMembers[department.id] || ""} onChange={(event) => setSelectedMembers((current) => ({ ...current, [department.id]: event.target.value }))}>
+                <FormField label="Member to add to department"><select aria-required={true} className="input" value={selectedMembers[department.id] || ""} onChange={(event) => setSelectedMembers((current) => ({ ...current, [department.id]: event.target.value }))}>
                   <option value="">Assign member</option>
                   {members.map((member) => <option key={member.id} value={member.id}>{member.user_full_name || member.user_email}</option>)}
-                </select>
+                </select></FormField>
                 <button onClick={() => assign(department.id)} className="btn-sm btn-primary">Assign</button>
               </div>
               {department.members.length > 0 && (

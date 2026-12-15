@@ -1,14 +1,12 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { getOrganizations } from "@/lib/api/recruiter.api";
-import { useAuthStore } from "@/stores/auth.store";
-import type { Organization } from "@/types/recruiter.types";
-
-const RECRUITER_ROLES = new Set(["recruiter", "company_admin", "platform_admin", "super_admin", "admin"]);
+import { useTenantWorkspace } from "@/lib/auth/tenant-workspace";
 
 const NAV_ITEMS = [
   { href: "/recruiter/dashboard", label: "Dashboard" },
@@ -22,65 +20,9 @@ const NAV_ITEMS = [
 
 const SELECTED_ORG_KEY = "tcareer_recruiter_org_id";
 
-export function isRecruiterRole(role?: string) {
-  return RECRUITER_ROLES.has(role || "");
-}
 
 export function useRecruiterContext() {
-  const { user, isAuthenticated, isLoading } = useAuthStore();
-  const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [organization, setOrganization] = useState<Organization | null>(null);
-  const [loadingOrg, setLoadingOrg] = useState(true);
-  const [error, setError] = useState("");
-
-  const loadOrganizations = useCallback(async (mounted: { current: boolean }) => {
-    if (isLoading) return;
-    if (!isAuthenticated || !isRecruiterRole(user?.role)) {
-      setLoadingOrg(false);
-      return;
-    }
-
-    setLoadingOrg(true);
-    try {
-      const items = await getOrganizations();
-      if (!mounted.current) return;
-      const requestedOrgId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("org") : null;
-      const storedOrgId = typeof window !== "undefined" ? window.localStorage.getItem(SELECTED_ORG_KEY) : null;
-      const selected = items.find((item) => item.id === requestedOrgId)
-        || items.find((item) => item.id === storedOrgId)
-        || items[0]
-        || null;
-      if (selected && typeof window !== "undefined") window.localStorage.setItem(SELECTED_ORG_KEY, selected.id);
-      setOrganizations(items);
-      setOrganization(selected);
-      setError("");
-    } catch {
-      if (mounted.current) setError("Unable to load recruiter organization.");
-    } finally {
-      if (mounted.current) setLoadingOrg(false);
-    }
-  }, [isAuthenticated, isLoading, user?.role]);
-
-  useEffect(() => {
-    const mounted = { current: true };
-    const timer = window.setTimeout(() => {
-      void loadOrganizations(mounted);
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-      mounted.current = false;
-    };
-  }, [loadOrganizations]);
-
-  return {
-    user,
-    isAuthenticated,
-    isLoading: isLoading || loadingOrg,
-    organization,
-    organizations,
-    error,
-    allowed: isAuthenticated && isRecruiterRole(user?.role),
-  };
+  return useTenantWorkspace("Recruiting", SELECTED_ORG_KEY, getOrganizations);
 }
 
 export function RecruiterShell({
@@ -94,13 +36,14 @@ export function RecruiterShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isAuthenticated, isLoading, allowed, organization, organizations, error } = useRecruiterContext();
+  const { visible, isAuthenticated, isLoading, allowed, organization, organizations, storageKey, error } = useRecruiterContext();
 
   const orgQuery = useMemo(() => (organization ? `?org=${organization.id}` : ""), [organization]);
 
   function switchOrganization(organizationId: string) {
-    if (typeof window !== "undefined") window.localStorage.setItem(SELECTED_ORG_KEY, organizationId);
-    router.push(`${pathname}?org=${organizationId}`);
+    if (!organizations.some(item => item.id === organizationId)) return;
+    window.localStorage.setItem(storageKey, organizationId);
+    window.location.assign(`${pathname}?org=${encodeURIComponent(organizationId)}`);
   }
 
   if (isLoading) {
@@ -131,6 +74,8 @@ export function RecruiterShell({
       </>
     );
   }
+
+  if (error) return <><Navbar/><main role="alert" className="p-8">{error}</main></>;
 
   if (!allowed) {
     return (
@@ -168,18 +113,18 @@ export function RecruiterShell({
             {error && <p className="text-xs text-destructive mt-2">{error}</p>}
           </div>
           {organizations.length > 1 && (
-            <select
+            <FormField label="Active organization" className="max-w-xs"><select
               value={organization.id}
               onChange={(event) => switchOrganization(event.target.value)}
               className="input max-w-xs"
             >
               {organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </select></FormField>
           )}
         </div>
 
         <div className="flex gap-2 overflow-x-auto border-b border-border mb-6 pb-2">
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.filter(visible).map((item) => (
             <Link
               key={item.href}
               href={`${item.href}${orgQuery}`}

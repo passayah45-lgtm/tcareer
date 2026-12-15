@@ -252,6 +252,8 @@
            disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
+  .input { color-scheme: light; }
+  .dark .input { color-scheme: dark; }
   .input-error { @apply border-destructive focus:ring-destructive; }
   .input-sm { @apply h-8 px-2.5 text-xs; }
   .input-lg { @apply h-12 px-4 text-base; }
@@ -453,3 +455,16 @@
     scroll-behavior: auto !important;
   }
 }
+body:has([data-study-workspace]) > footer,
+body:has([data-classroom-route]) > footer { display:none; }
+
+/* Shared field captions. Keep decorative stars out of accessible names. */
+.field-mark-required::before { content: " *"; }
+.field-mark-required, .required-fields-key > span { color: #b42318; font-weight: 700; }
+.dark .field-mark-required, .dark .required-fields-key > span { color: #ff948c; }
+.field-mark-optional, .required-fields-key { color: hsl(var(--muted-foreground)); font-size: .875rem; font-weight: 400; }
+.required-fields-key { grid-column: 1 / -1; }
+.native-field-error { display: block; font-size: .875rem; color: #b42318; margin-block-start: .25rem; }
+.dark .native-field-error { color: #ff948c; }
+:is(input, select, textarea)[aria-invalid="true"] { border-color: #b42318; }
+.dark :is(input, select, textarea)[aria-invalid="true"] { border-color: #ff948c; }

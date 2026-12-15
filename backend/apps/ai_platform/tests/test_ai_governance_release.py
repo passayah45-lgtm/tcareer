@@ -53,6 +53,29 @@ def test_reviewer_permissions_and_bulk_approve(api_client):
     assert review.status == "approved"
 
 
+def test_workload_follows_review_visibility_and_assignment_cannot_grant_authority(api_client):
+    admin = UserFactory(role="platform_admin")
+    reviewer = UserFactory(role="instructor")
+    other = UserFactory(role="instructor")
+    student = UserFactory(role="student")
+    run = completed_run()
+    own = AIEvaluationReview.objects.create(result=run.results.first(), assigned_to=reviewer)
+    AIEvaluationReview.objects.create(result=run.results.create(), assigned_to=other)
+    queue = reverse("ai_platform:reviewer-queue")
+    api_client.force_authenticate(reviewer)
+    assert [r["assigned_to__email"] for r in api_client.get(queue).data["workload"]] == [reviewer.email]
+    api_client.force_authenticate(admin)
+    assert {r["assigned_to__email"] for r in api_client.get(queue).data["workload"]} == {reviewer.email, other.email}
+    denied = api_client.post(reverse("ai_platform:reviewer-bulk-assign"), {
+        "review_ids": [str(own.pk)], "assigned_to": str(student.pk),
+    }, format="json")
+    assert denied.status_code == 403
+    own.refresh_from_db()
+    assert own.assigned_to == reviewer
+    api_client.force_authenticate(student)
+    assert api_client.get(queue).status_code == 403
+
+
 def test_release_gate_pass_fail_and_rollback(api_client):
     admin = UserFactory(role="platform_admin")
     passing = completed_run("0.95", name="Passing release dataset")

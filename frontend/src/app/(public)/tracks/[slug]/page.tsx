@@ -2,29 +2,10 @@ import { notFound } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
 import { TrackEnrollSection } from "@/components/tracks/TrackEnrollSection";
 import { formatTrackFee } from "@/lib/track-pricing";
-import type { CareerTrack } from "@/types/track.types";
+import { discoverTrack } from "@/lib/api/public-discovery";
+import { DiscoveryNotice } from "@/components/shared/DiscoveryNotice";
 
 export const dynamic = "force-dynamic";
-
-async function fetchTrack(slug: string): Promise<CareerTrack | null> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (!apiUrl) return null;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(
-      `${apiUrl}/tracks/${slug}/`,
-      { next: { revalidate: 120 }, signal: controller.signal }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    return (data.data ?? data) as CareerTrack;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 
 export default async function TrackDetailPage({
   params,
@@ -32,8 +13,10 @@ export default async function TrackDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const track = await fetchTrack(slug);
-  if (!track) notFound();
+  const result = await discoverTrack(slug);
+  if (result.kind === "missing") notFound();
+  if (result.kind !== "available") return <><Navbar/><main><DiscoveryNotice restricted={result.kind==="restricted"} message="We couldn't load this track right now." retry={"/tracks/"+encodeURIComponent(slug)} back="/tracks" label="Career tracks"/></main></>;
+  const {track} = result;
 
   return (
     <>

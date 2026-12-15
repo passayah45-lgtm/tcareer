@@ -4,6 +4,8 @@ import uuid
 from typing import BinaryIO
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from common import free_pilot
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,8 @@ def generate_presigned_upload_url(
     The browser uploads directly - the Django server never receives the file bytes.
     Returns both the upload URL and the final file URL.
     """
+    if free_pilot.enabled():
+        raise PermissionDenied("Unverified uploads are unavailable in the pilot.")
     bucket = bucket or settings.AWS_S3_BUCKET_NAME
     client = get_s3_client()
 
@@ -108,6 +112,8 @@ def generate_presigned_download_url(key: str, expiry_seconds: int = 3600, bucket
     bucket = bucket or settings.AWS_S3_BUCKET_NAME
     client = get_s3_client()
 
+    if free_pilot.enabled():
+        return free_pilot.checked_download(client, bucket, key, expiry_seconds)
     try:
         return client.generate_presigned_url(
             "get_object",
@@ -124,6 +130,9 @@ def generate_private_download_url(file_field=None, fallback_url: str = "", expir
     Return a private-download URL for local storage or S3-backed storage.
     Authorization must happen before this helper is called.
     """
+    if free_pilot.enabled():
+        key = getattr(file_field, "name", "")
+        return generate_presigned_download_url(key, expiry_seconds) if key else ""
     if fallback_url:
         return fallback_url
     if not file_field:

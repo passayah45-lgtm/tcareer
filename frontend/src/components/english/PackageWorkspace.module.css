@@ -1,0 +1,43 @@
+.workspace{min-width:0;overflow-wrap:anywhere}
+.workspace button{white-space:normal;min-height:2.5rem;height:auto;max-width:100%;padding-block:.4rem}
+.workspace input,.workspace select{max-width:100%;min-width:0}
+.workspace label{display:block}
+.workspace article{min-width:0}
+.workspace a[class]{color:hsl(var(--foreground));border-color:var(--line)}
+.options button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.workspace{--line:hsl(var(--border));--accent:hsl(var(--primary))}
+.workspace h2 svg,.lesson p svg{display:inline;vertical-align:middle;margin-right:.35rem}
+.stats,.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:.75rem;margin:.8rem 0 1.2rem}
+.stats button,.workspace .choice,.options article{border:1px solid var(--line);border-radius:6px;text-align:left;padding:.8rem 1rem;min-width:0}
+.stats button{display:grid;grid-template-columns:1fr auto;gap:.25rem}
+.stats button svg{color:var(--accent)}.stats button strong{font-size:1.45rem}.stats button span{grid-column:1/-1}
+.tabs{display:flex;flex-wrap:wrap;gap:.4rem;border-bottom:1px solid var(--line);margin:1rem 0}
+.tabs button{padding:.55rem .85rem;border-bottom:3px solid transparent}
+.tabs button[aria-pressed=true]{border-bottom-color:var(--accent);font-weight:650}
+.offer{padding:1rem 0;max-width:60rem;display:grid;gap:.75rem}
+.offer header,.lesson header,.line{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.offer h2,.workspace section h2{font-size:1.15rem;font-weight:650}.fields{display:flex;gap:1rem;flex-wrap:wrap;margin:.6rem 0}
+.fields label{flex:0 1 16rem}.badge{text-transform:capitalize;background:hsl(var(--muted));border:1px solid var(--line);border-radius:4px;padding:.16rem .55rem;font-size:.85rem}
+.workspace .choice{display:grid;grid-template-columns:1fr auto;cursor:pointer;gap:.22rem}
+.choice input{grid-column:2;grid-row:1;accent-color:var(--accent)}.choice strong{grid-row:1;grid-column:1}
+.choice b,.choice small{grid-column:1/-1}.choice[data-selected=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.offer>button{justify-self:start}.line,.lesson{border-bottom:1px solid var(--line);padding:.85rem 0}.lesson{display:grid;gap:.4rem}.lesson header strong{font-size:1.05rem}
+.lesson small,.choice small{color:hsl(var(--muted-foreground))}.lesson details summary{cursor:pointer;font-weight:550}
+.progress{width:min(100%,22rem);accent-color:var(--accent)}
+.records,.planGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem;margin:1rem 0}
+.record,.product,.detail{padding:1rem 0;display:grid;gap:.85rem;align-content:start;min-width:0}
+.record{border:1px solid var(--line);border-radius:6px;padding:1rem;max-width:38rem}
+.record header,.detail header,.actions,.revision,.pending{display:flex;gap:.85rem;align-items:center;flex-wrap:wrap}
+.record header .badge,.detail header .badge{margin-left:auto}.record header img,.initial{width:40px;height:40px;border-radius:50%;object-fit:cover}
+.initial{display:grid;place-items:center;background:hsl(var(--muted));color:var(--accent);font-weight:700}
+.workspace h3,.detail h2,.sectionTitle{font-weight:650}.sectionTitle{font-size:1.2rem}
+.facts{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;padding-block:.6rem;border-block:1px solid var(--line)}
+.facts dt,.demo,.record header p,.planGrid small{color:hsl(var(--muted-foreground));font-size:.88rem}.facts dt{text-transform:capitalize}.facts dd{margin:0;font-weight:650}
+.planGrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));margin:0}
+.planGrid button{border:1px solid var(--line);border-radius:6px;text-align:left;display:grid;gap:.35rem;padding:.8rem 1rem;position:relative}
+.planGrid button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.planGrid button svg{position:absolute;right:.5rem;bottom:.65rem;color:var(--accent)}.planGrid strong{font-size:1.3rem}
+.checkout{display:grid;justify-items:start;gap:.75rem}.detail{max-width:58rem}.detail>button{justify-self:start}.detail details{padding:.65rem 0;border-bottom:1px solid var(--line)}.detail summary{cursor:pointer}
+.revision,.pending{padding:.65rem .85rem;border-left:3px solid var(--accent);background:hsl(var(--muted))}.pending{border-left-color:#b87b23}
+@media(max-width:600px){.record header .badge{margin:0}.facts{gap:.65rem 1rem}.planGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.fields{display:grid;grid-template-columns:1fr}.options,.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.lesson header{align-items:flex-start}.choice,.stats button{padding:.65rem}}

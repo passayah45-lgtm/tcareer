@@ -65,15 +65,19 @@ def ask_tutor(request):
     if len(question) > 1000:
         return Response({"detail": "Question must be under 1000 characters."}, status=400)
 
+    lesson = get_object_or_404(
+        Lesson.objects.select_related("course").defer("title", "content", "course__title", "course__description"),
+        id=lesson_id,
+    )
+    if not EntitlementService.can_tutor_lesson(request.user, lesson):
+        return Response({"detail": "This lesson is not available for tutoring."}, status=403)
+
     if not check_daily_limit(str(request.user.id)):
         return Response(
             {"detail": f"You have reached the daily limit of {MAX_DAILY_QUESTIONS} questions."},
             status=429,
         )
 
-    lesson = get_object_or_404(Lesson, id=lesson_id)
-    if not EntitlementService.can_use_ai_tutor(request.user, lesson.course):
-        return Response({"detail": "AI tutor access requires an active entitlement."}, status=403)
     AnalyticsService.track(
         name="ai_tutor_used",
         user=request.user,
@@ -110,6 +114,7 @@ If a question is unrelated to the lesson, gently redirect the student.
                 user=request.user,
                 course=lesson.course,
                 feature=AIFeature.COURSE_TUTOR,
+                metadata={"learning_tutor": True, "disable_cache": True},
                 input_text=question,
                 variables={
                     "lesson_title": lesson.title,

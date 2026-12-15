@@ -73,6 +73,9 @@ LOCAL_APPS = [
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
+    "common.audit.AdministrativeEvents",
+    "common.request_id.request_id_middleware",
+    "apps.users.session_security.private_api_cache_policy",
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -157,6 +160,9 @@ AUTH_USER_MODEL = "users.User"
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
+ENGLISH_TRIAL_HORIZON_DAYS = 30
+ENGLISH_TRIAL_CANCEL_NOTICE_HOURS = env.int("ENGLISH_TRIAL_CANCEL_NOTICE_HOURS", default=24)
+ENGLISH_TRIAL_RESCHEDULE_NOTICE_HOURS = env.int("ENGLISH_TRIAL_RESCHEDULE_NOTICE_HOURS", default=24)
 USE_I18N = True
 USE_TZ = True
 
@@ -194,7 +200,7 @@ MAX_PRIVATE_DOCUMENT_SIZE_BYTES = env.int(
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.users.session_security.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
@@ -209,7 +215,7 @@ REST_FRAMEWORK = {
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
     ],
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_SCHEMA_CLASS": "common.openapi.ContractSchema",
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
@@ -248,7 +254,10 @@ SIMPLE_JWT = {
     "TOKEN_OBTAIN_SERIALIZER": "apps.users.serializers.CustomTokenObtainPairSerializer",
 }
 
+from common.openapi_choices import ENUM_NAMES
+
 SPECTACULAR_SETTINGS = {
+    "ENUM_NAME_OVERRIDES": ENUM_NAMES,
     "TITLE": "T-Career API",
     "DESCRIPTION": "T-Career AI-powered learning and career development platform API.",
     "VERSION": "1.0.0",
@@ -261,7 +270,10 @@ AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
 ]
 
-SOCIAL_AUTH_GOOGLE_OAUTH2_KEY = env("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID")
+SOCIAL_AUTH_GOOGLE_OAUTH2_KEY = GOOGLE_OAUTH_CLIENT_ID
+# New social-auth launch bridges are not part of the accepted sign-in flow.
+SOCIAL_AUTH_ENABLE_LAUNCH_BRIDGES = ()
 SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET = env("GOOGLE_OAUTH_CLIENT_SECRET")
 SOCIAL_AUTH_GOOGLE_OAUTH2_SCOPE = [
     "https://www.googleapis.com/auth/userinfo.email",
@@ -292,7 +304,18 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+CELERY_IMPORTS = ("tasks.email",)
+CELERY_BEAT_SCHEDULE = {
+    "finalize-lesson-insights": {"task": "apps.profiles.finalize_lesson_insights", "schedule": 60.0},
+    "recover-teaching-application-receipts": {"task": "tasks.email.recover_teacher_receipts", "schedule": 60.0},
+    "recover-trial-lesson-emails": {"task": "tasks.email.recover_lesson_emails", "schedule": 60.0},
+}
 CELERY_TASK_ALWAYS_EAGER = False
+if env.bool("ENGLISH_STUDY_REMINDERS_ENABLED", default=False):
+    CELERY_BEAT_SCHEDULE["english-study-reminders"] = {
+        "task": "apps.profiles.english_study_reminders", "schedule": 3600.0,
+    }
+LESSON_ATTENDANCE_PERCENT = env.int("LESSON_ATTENDANCE_PERCENT", default=80)
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 
@@ -305,6 +328,7 @@ AWS_S3_CUSTOM_DOMAIN = env("AWS_S3_CUSTOM_DOMAIN", default="")
 # Private bucket for verification documents only
 AWS_S3_VERIFICATION_BUCKET = env("AWS_S3_VERIFICATION_BUCKET", default="")
 
+AI_AUTHORIZED_PROVIDER_TYPES = ()  # Fail closed; development and test explicitly allow simulation.
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")

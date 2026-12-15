@@ -2,9 +2,14 @@ import uuid
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from common.models import BaseModel
+from .email_verification import EmailVerificationToken as EmailVerificationToken
+from .password_reset import PasswordResetToken as PasswordResetToken
+from .staff_models import StaffRequest as StaffRequest
+from .staff_models import StaffAppointment as StaffAppointment, StaffDepartment as StaffDepartment, StaffIdentityDecision as StaffIdentityDecision
 
 
 class UserRole(models.TextChoices):
+    INTERNAL = "internal", "Internal"
     STUDENT = "student", "Student"
     INSTRUCTOR = "instructor", "Instructor"
     MENTOR = "mentor", "Mentor"

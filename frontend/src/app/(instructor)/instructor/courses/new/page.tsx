@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -91,12 +93,10 @@ export default function NewCoursePage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5"><RequiredFieldsKey/>
             <div>
-              <label className="text-sm font-medium block mb-1">
-                Course title
-              </label>
-              <input
+              <label htmlFor="title" className="text-sm font-medium block mb-1"><span>Course title<FieldMark required={true}/></span></label>
+              <input id="title"
                 name="title"
                 value={form.title}
                 onChange={handleChange}
@@ -109,10 +109,8 @@ export default function NewCoursePage() {
             </div>
 
             <div>
-              <label className="text-sm font-medium block mb-1">
-                Short description
-              </label>
-              <textarea
+              <label htmlFor="short_description" className="text-sm font-medium block mb-1"><span>Short description<FieldMark required={false}/></span></label>
+              <textarea aria-required={false} id="short_description"
                 name="short_description"
                 value={form.short_description}
                 onChange={handleChange}
@@ -125,8 +123,8 @@ export default function NewCoursePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="text-sm font-medium block mb-1">Level</label>
-                <select
+                <label htmlFor="level" className="text-sm font-medium block mb-1"><span>Level<FieldMark required={false}/></span></label>
+                <select aria-required={false} id="level"
                   name="level"
                   value={form.level}
                   onChange={handleChange}
@@ -139,17 +137,15 @@ export default function NewCoursePage() {
               </div>
 
               <div>
-                <label className="text-sm font-medium block mb-1.5">Language</label>
-                <select name="language" value={form.language} onChange={handleChange}
+                <label htmlFor="language" className="text-sm font-medium block mb-1.5"><span>Language<FieldMark required={false}/></span></label>
+                <select aria-required={false} id="language" name="language" value={form.language} onChange={handleChange}
                   className="w-full h-10 border border-input rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring bg-background">
                   {LANGUAGES.map((l) => (<option key={l.code} value={l.code}>{l.label}</option>))}
                 </select>
               </div>
               <div>
-                <label className="text-sm font-medium block mb-1">
-                  Price (USD)
-                </label>
-                <input
+                <label htmlFor="price" className="text-sm font-medium block mb-1"><span>Price (USD)<FieldMark required={false}/></span></label>
+                <input aria-required={false} id="price"
                   name="price"
                   type="number"
                   step="0.01"

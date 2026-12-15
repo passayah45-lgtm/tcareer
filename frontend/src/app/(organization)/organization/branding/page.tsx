@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark} from "@/components/shared/FieldMark";
+
 
 import { FormEvent, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
@@ -70,19 +72,19 @@ export default function OrganizationBrandingPage() {
                 </label>
               ))}
             </div>
-            <label className="block text-sm">Logo URL<input className="input mt-1" value={profile.logo_url} onChange={(event) => updateField("logo_url", event.target.value)} /></label>
-            <label className="block text-sm">Banner URL<input className="input mt-1" value={profile.banner_url} onChange={(event) => updateField("banner_url", event.target.value)} /></label>
+            <label className="block text-sm"><span>Logo URL<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.logo_url} onChange={(event) => updateField("logo_url", event.target.value)} /></label>
+            <label className="block text-sm"><span>Banner URL<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.banner_url} onChange={(event) => updateField("banner_url", event.target.value)} /></label>
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="block text-sm">Primary color<input className="input mt-1" value={profile.primary_color} onChange={(event) => updateField("primary_color", event.target.value)} /></label>
-              <label className="block text-sm">Secondary color<input className="input mt-1" value={profile.secondary_color} onChange={(event) => updateField("secondary_color", event.target.value)} /></label>
+              <label className="block text-sm"><span>Primary color<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.primary_color} onChange={(event) => updateField("primary_color", event.target.value)} /></label>
+              <label className="block text-sm"><span>Secondary color<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.secondary_color} onChange={(event) => updateField("secondary_color", event.target.value)} /></label>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="block text-sm">Support email<input className="input mt-1" value={profile.support_email} onChange={(event) => updateField("support_email", event.target.value)} /></label>
-              <label className="block text-sm">Support phone<input className="input mt-1" value={profile.support_phone} onChange={(event) => updateField("support_phone", event.target.value)} /></label>
+              <label className="block text-sm"><span>Support email<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.support_email} onChange={(event) => updateField("support_email", event.target.value)} /></label>
+              <label className="block text-sm"><span>Support phone<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.support_phone} onChange={(event) => updateField("support_phone", event.target.value)} /></label>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="block text-sm">Time zone<input className="input mt-1" value={profile.time_zone} onChange={(event) => updateField("time_zone", event.target.value)} /></label>
-              <label className="block text-sm">Default language<input className="input mt-1" value={profile.default_language} onChange={(event) => updateField("default_language", event.target.value)} /></label>
+              <label className="block text-sm"><span>Time zone<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.time_zone} onChange={(event) => updateField("time_zone", event.target.value)} /></label>
+              <label className="block text-sm"><span>Default language<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={profile.default_language} onChange={(event) => updateField("default_language", event.target.value)} /></label>
             </div>
             <button disabled={saving} className="btn-base btn-primary">{saving ? "Saving..." : "Save branding"}</button>
           </section>

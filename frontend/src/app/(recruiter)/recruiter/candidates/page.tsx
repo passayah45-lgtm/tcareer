@@ -1,5 +1,6 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
 import { getTalentPools, saveCandidate, searchCandidates, unlockCandidate } from "@/lib/api/recruiter.api";
@@ -88,43 +89,43 @@ function CandidateSearchContent() {
   return (
     <div className="space-y-5">
       <section className="border border-border rounded-xl bg-card p-4 grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3">
-        <input className="input" placeholder="Search" value={filters.search} onChange={(e) => setFilter("search", e.target.value)} />
-        <input className="input" placeholder="Skills: Python,Django" value={filters.skills} onChange={(e) => setFilter("skills", e.target.value)} />
-        <select className="input" value={filters.experience} onChange={(e) => setFilter("experience", e.target.value)}>
+        <FormField label="Candidate search"><input aria-required={false} className="input" placeholder="Search" value={filters.search} onChange={(e) => setFilter("search", e.target.value)} /></FormField>
+        <FormField label="Skills (comma-separated)"><input aria-required={false} className="input" placeholder="Skills: Python,Django" value={filters.skills} onChange={(e) => setFilter("skills", e.target.value)} /></FormField>
+        <FormField label="Experience level"><select aria-required={false} className="input" value={filters.experience} onChange={(e) => setFilter("experience", e.target.value)}>
           <option value="">Any experience</option>
           <option value="student">Student</option>
           <option value="entry">Entry</option>
           <option value="mid">Mid</option>
           <option value="senior">Senior</option>
           <option value="lead">Lead</option>
-        </select>
-        <input className="input" placeholder="Availability" value={filters.availability} onChange={(e) => setFilter("availability", e.target.value)} />
-        <input className="input" placeholder="Country code" value={filters.country} onChange={(e) => setFilter("country", e.target.value)} />
-        <input className="input" placeholder="City" value={filters.city} onChange={(e) => setFilter("city", e.target.value)} />
-        <input className="input" placeholder="Languages: en,fr" value={filters.languages} onChange={(e) => setFilter("languages", e.target.value)} />
-        <input className="input" placeholder="Career interests" value={filters.career_interests} onChange={(e) => setFilter("career_interests", e.target.value)} />
-        <input className="input" placeholder="Expected salary" value={filters.expected_salary} onChange={(e) => setFilter("expected_salary", e.target.value)} />
-        <input className="input" placeholder="Work authorization" value={filters.work_authorization} onChange={(e) => setFilter("work_authorization", e.target.value)} />
-        <select className="input" value={filters.remote_preference} onChange={(e) => setFilter("remote_preference", e.target.value)}>
+        </select></FormField>
+        <FormField label="Availability"><input aria-required={false} className="input" placeholder="Availability" value={filters.availability} onChange={(e) => setFilter("availability", e.target.value)} /></FormField>
+        <FormField label="Country code"><input aria-required={false} className="input" placeholder="Country code" value={filters.country} onChange={(e) => setFilter("country", e.target.value)} /></FormField>
+        <FormField label="City"><input aria-required={false} className="input" placeholder="City" value={filters.city} onChange={(e) => setFilter("city", e.target.value)} /></FormField>
+        <FormField label="Language codes (comma-separated)"><input aria-required={false} className="input" placeholder="Languages: en,fr" value={filters.languages} onChange={(e) => setFilter("languages", e.target.value)} /></FormField>
+        <FormField label="Career interests"><input aria-required={false} className="input" placeholder="Career interests" value={filters.career_interests} onChange={(e) => setFilter("career_interests", e.target.value)} /></FormField>
+        <FormField label="Expected salary"><input aria-required={false} className="input" placeholder="Expected salary" value={filters.expected_salary} onChange={(e) => setFilter("expected_salary", e.target.value)} /></FormField>
+        <FormField label="Work authorization"><input aria-required={false} className="input" placeholder="Work authorization" value={filters.work_authorization} onChange={(e) => setFilter("work_authorization", e.target.value)} /></FormField>
+        <FormField label="Work arrangement"><select aria-required={false} className="input" value={filters.remote_preference} onChange={(e) => setFilter("remote_preference", e.target.value)}>
           <option value="">Any remote preference</option>
           <option value="onsite">Onsite</option>
           <option value="hybrid">Hybrid</option>
           <option value="remote">Remote</option>
           <option value="flexible">Flexible</option>
-        </select>
-        <select className="input" value={filters.verification_status} onChange={(e) => setFilter("verification_status", e.target.value)}>
+        </select></FormField>
+        <FormField label="Verification status"><select aria-required={false} className="input" value={filters.verification_status} onChange={(e) => setFilter("verification_status", e.target.value)}>
           <option value="">Any verification</option>
           <option value="verified">Verified</option>
-        </select>
+        </select></FormField>
         <div className="flex gap-2">
-          <select className="input" value={filters.portfolio_available} onChange={(e) => setFilter("portfolio_available", e.target.value)}>
+          <FormField label="Portfolio availability"><select aria-required={false} className="input" value={filters.portfolio_available} onChange={(e) => setFilter("portfolio_available", e.target.value)}>
             <option value="">Portfolio?</option>
             <option value="true">Available</option>
-          </select>
-          <select className="input" value={filters.resume_available} onChange={(e) => setFilter("resume_available", e.target.value)}>
+          </select></FormField>
+          <FormField label="Resume availability"><select aria-required={false} className="input" value={filters.resume_available} onChange={(e) => setFilter("resume_available", e.target.value)}>
             <option value="">Resume?</option>
             <option value="true">Available</option>
-          </select>
+          </select></FormField>
         </div>
         <button onClick={load} className="btn-base btn-primary md:col-span-3 lg:col-span-4">Search candidates</button>
       </section>

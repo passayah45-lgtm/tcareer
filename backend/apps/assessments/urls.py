@@ -5,6 +5,7 @@ from . import views
 app_name = "assessments"
 
 urlpatterns = [
+    path("<uuid:course_id>/start/", views.quiz_start, name="start"),
     path("<uuid:course_id>/questions/", views.quiz_questions, name="questions"),
     path("<uuid:course_id>/questions/create/", views.create_question, name="create-question"),
     path(

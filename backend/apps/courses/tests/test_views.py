@@ -13,6 +13,33 @@ from apps.courses.tests.factories import (
 from apps.users.tests.factories import UserFactory, InstructorFactory
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", ["update-progress", "complete-text-lesson"])
+@pytest.mark.parametrize("unavailable", ["lesson", "course", "withdrawn", "enrollment"])
+def test_progress_requires_available_lesson_and_current_enrollment(student_client, endpoint, unavailable):
+    from django.utils import timezone
+    from apps.courses.models import LessonProgress
+    course = FreeCourseFactory()
+    lesson = LessonFactory(course=course, lesson_type="text", is_published=True)
+    enrollment = Enrollment.objects.create(course=course, user=student_client.user)
+    if unavailable == "lesson":
+        lesson.is_published = False
+        lesson.save(update_fields=["is_published"])
+    elif unavailable == "course":
+        course.status = "draft"
+        course.save(update_fields=["status"])
+    elif unavailable == "withdrawn":
+        lesson.deleted_at = timezone.now()
+        lesson.save(update_fields=["deleted_at"])
+    else:
+        enrollment.status = "expired"
+        enrollment.save(update_fields=["status"])
+    url = reverse("courses:"+endpoint, kwargs={"course_id":course.pk,"lesson_id":lesson.pk})
+    response = student_client.post(url, {"watch_percentage":100}, format="json")
+    assert response.status_code == (403 if unavailable == "enrollment" else 404)
+    assert not LessonProgress.objects.filter(enrollment=enrollment).exists()
+
+
 @pytest.fixture
 def client():
     return APIClient()
@@ -189,3 +216,27 @@ class TestProgressEndpoint:
             format="json",
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_single_course_enrollment_lookup_is_owner_scoped(self, student_client):
+        mine, other = FreeCourseFactory(), FreeCourseFactory()
+        Enrollment.objects.create(user=student_client.user, course=mine, status="completed")
+        Enrollment.objects.create(user=UserFactory(), course=other)
+        url = reverse("courses:my-enrollments")
+        assert student_client.get(url, {"course": other.pk}).json()["data"] == []
+        result, = student_client.get(url, {"course": mine.pk}).json()["data"]
+        assert result["status"] == "completed"
+        assert student_client.get(url, {"course": "invalid"}).status_code == 400
+
+    def test_completed_text_retry_returns_original_progress(self, student_client):
+        from django.utils import timezone
+        from apps.courses.models import LessonProgress
+        course = FreeCourseFactory()
+        lesson = LessonFactory(course=course, lesson_type="text", is_published=True)
+        enrollment = Enrollment.objects.create(user=student_client.user, course=course, status="completed")
+        saved = LessonProgress.objects.create(enrollment=enrollment, lesson=lesson, is_completed=True,
+                                               watch_percentage=100, completed_at=timezone.now())
+        original = saved.updated_at
+        response = student_client.post(reverse("courses:complete-text-lesson", kwargs={"course_id": course.pk, "lesson_id": lesson.pk}))
+        assert response.status_code == 200 and response.json()["data"]["is_completed"]
+        saved.refresh_from_db()
+        assert saved.updated_at == original and enrollment.lesson_progress.count() == 1

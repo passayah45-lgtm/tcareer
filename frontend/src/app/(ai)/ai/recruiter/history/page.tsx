@@ -39,7 +39,6 @@ export default function AIRecruiterHistoryPage() {
           <div className="stat-card"><span className="stat-value">{analytics?.reports ?? 0}</span><span className="stat-label">Reports</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.average_score ?? "0.00"}</span><span className="stat-label">Average score</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.average_confidence ?? "0.00"}</span><span className="stat-label">Confidence</span></div>
-          <div className="stat-card"><span className="stat-value">${analytics?.estimated_cost ?? "0.000000"}</span><span className="stat-label">Cost</span></div>
         </section>
 
         <section className="card p-5">

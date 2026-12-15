@@ -1,138 +1,39 @@
-interface CertVerification {
-  valid: boolean;
-  reason: string;
-  certificate: {
-    cert_number: string;
-    student_name: string;
-    course_title: string;
-    issued_at: string;
-    pdf_url: string;
-  } | null;
-}
+import { ShieldCheck, GraduationCap } from "lucide-react";
+import { verifyCertificate } from "@/lib/api/public-discovery";
+import { DiscoveryNotice } from "@/components/shared/DiscoveryNotice";
+import { CopyCredential } from "@/components/shared/CopyCredential";
 
-async function verifyCert(certNumber: string): Promise<CertVerification> {
-  try {
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/certificates/verify/${certNumber}/`,
-      { cache: "no-store" }
-    );
-    const json = await res.json();
-    // Handle wrapped response {success, data} and flat response
-    const data = json.data || json;
-    return {
-      valid: data.valid ?? false,
-      reason: data.reason ?? "",
-      certificate: data.certificate ?? null,
-    };
-  } catch {
-    return {
-      valid: false,
-      reason: "Verification service unavailable.",
-      certificate: null,
-    };
-  }
-}
-
-export default async function VerifyPage({
-  params,
-}: {
-  params: { certNumber: string };
-}) {
-  const result = await verifyCert(params.certNumber);
-
-  return (
-    <div className="min-h-screen bg-muted/30 flex items-center justify-center px-4 py-12">
-      <div className="max-w-md w-full">
-        <div className="text-center mb-6">
-          <h1 className="text-xl font-semibold">T-Career Certificate Verification</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Official verification from the T-Career platform
-          </p>
-        </div>
-
-        <div className="bg-background border rounded-xl overflow-hidden">
-          {result.valid && result.certificate ? (
-            <>
-              <div className="bg-green-500 px-6 py-4 flex items-center gap-3">
-                <div className="w-8 h-8 bg-white rounded-full flex items-center justify-center text-green-500 font-bold">
-                  ✓
-                </div>
-                <div>
-                  <p className="text-white font-semibold">Certificate Valid</p>
-                  <p className="text-green-100 text-sm">This certificate is authentic</p>
-                </div>
-              </div>
-              <div className="p-6 space-y-4">
-                <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">
-                    Awarded to
-                  </p>
-                  <p className="text-lg font-semibold">{result.certificate.student_name}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">
-                    Course completed
-                  </p>
-                  <p className="font-medium">{result.certificate.course_title}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">
-                    Issue date
-                  </p>
-                  <p className="text-sm">
-                    {new Date(result.certificate.issued_at).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "long",
-                      day: "numeric",
-                    })}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">
-                    Certificate ID
-                  </p>
-                  <p className="text-sm font-mono">{result.certificate.cert_number}</p>
-                </div>
-                {result.certificate.pdf_url && (
-                  
-                   <a href={result.certificate.pdf_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block w-full text-center border rounded-lg py-2 text-sm hover:bg-muted transition-colors mt-2"
-                  >
-                    Download PDF certificate
-                  </a>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="bg-red-500 px-6 py-4 flex items-center gap-3">
-                <div className="w-8 h-8 bg-white rounded-full flex items-center justify-center text-red-500 font-bold">
-                  ✗
-                </div>
-                <div>
-                  <p className="text-white font-semibold">Certificate Invalid</p>
-                  <p className="text-red-100 text-sm">This certificate could not be verified</p>
-                </div>
-              </div>
-              <div className="p-6">
-                <p className="text-sm text-muted-foreground">
-                  {result.reason || "No certificate found with this ID."}
-                </p>
-                <p className="text-sm text-muted-foreground mt-3">
-                  Certificate ID checked:{" "}
-                  <span className="font-mono">{params.certNumber}</span>
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-
-        <p className="text-center text-xs text-muted-foreground mt-4">
-          Verified by T-Career platform
-        </p>
-      </div>
-    </div>
-  );
+export default async function VerifyPage({params}:{params:Promise<{certNumber:string}>}) {
+  const {certNumber} = await params;
+  const result = await verifyCertificate(certNumber);
+  const cert = result.kind === "valid" ? result.certificate : null;
+  const fields = cert ? [
+    ["Recipient", cert.student_name],
+    ...(cert.demonstration ? [["Learning language",cert.language],["Proficiency framework",cert.framework],
+      ["Assessed level",cert.level],["Assessed skills",cert.skills],["Communication context",cert.category],
+      ["Issuing institution",cert.issuer]] : []),
+    ["Issue date",new Intl.DateTimeFormat("en",{dateStyle:"long",timeZone:"UTC"}).format(new Date(cert.issued_at))],
+  ].filter(([,value])=>value) : [];
+  return <main className="mx-auto max-w-3xl px-5 py-10">
+    <header className="rounded-t-lg border-b-4 border-amber-400 bg-[#142f59] text-white px-6 py-6">
+      <div className="flex gap-2 items-center font-semibold"><GraduationCap aria-hidden/>T-Career</div>
+      <h1 className="text-2xl font-semibold mt-3">Certificate verification</h1>
+      {certNumber.startsWith("LQA-") && <p className="text-sm mt-1 text-amber-100">Local demonstration only · Not accredited</p>}
+    </header>
+    {cert ? <section className="border border-t-0 rounded-b-lg p-6 space-y-5">
+      <p className="flex items-center gap-2 font-semibold text-green-800 dark:text-green-300">
+        <ShieldCheck aria-hidden/>{cert.demonstration?"Valid demonstration record":"Certificate Valid"}</p>
+      <h2 className="text-2xl font-serif break-words" dir="auto">{cert.course_title}</h2>
+      <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-4 border-y py-4">
+        {fields.map(([label,value])=><div key={label}><dt className="text-sm text-muted-foreground">{label}</dt>
+          <dd className="font-medium break-words" dir="auto">{value}</dd></div>)}
+      </dl>
+      <div><h3 className="text-sm text-muted-foreground">Certificate identifier</h3><CopyCredential number={cert.cert_number}/></div>
+      {cert.demonstration && <p className="text-sm">This record covers only the assessed skills listed above. It is not a professional licence.</p>}
+      {cert.pdf_url && <a className="btn-base btn-secondary" href={cert.pdf_url} target="_blank" rel="noopener noreferrer">Download PDF certificate</a>}
+    </section> : <DiscoveryNotice restricted={result.kind==="restricted"}
+      message={result.kind==="revoked"?"This certificate has been revoked.":result.kind==="unknown"?"No certificate was found with that number.":"We can't verify this certificate right now. Please try again later."}
+      retry={result.kind==="unavailable"?"/verify/"+encodeURIComponent(certNumber):undefined}
+      back="/verify" label="Check another certificate"/>}
+  </main>;
 }

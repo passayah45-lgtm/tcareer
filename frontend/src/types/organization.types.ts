@@ -156,11 +156,9 @@ export interface BulkImportJob {
   id: string;
   import_type: string;
   status: string;
-  source_filename: string;
-  preview_rows: Array<{ row_number: number; data: Record<string, string> }>;
-  validation_errors: Array<{ row: number; field: string; message: string }>;
-  required_columns: string[];
-  error_report: Array<{ row: number; field: string; message: string }>;
+  outcome_message: string;
+  validation_errors: Array<{ row: number | null; field: string; message: string }>;
+  error_report: Array<{ row: number | null; field: string; message: string }>;
   partial_success_report: Array<Record<string, number>>;
   success_count: number;
   error_count: number;
@@ -169,8 +167,6 @@ export interface BulkImportJob {
   completed_at: string | null;
   failed_at: string | null;
   duration_seconds: number;
-  retry_count: number;
-  failure_reason: string;
   summary_file_url: string;
   error_file_url: string;
   created_at: string;
@@ -191,15 +187,11 @@ export interface DataExportJob {
   expires_at: string | null;
   deleted_at: string | null;
   duration_seconds: number;
-  retry_count: number;
   download_count: number;
   last_downloaded_at: string | null;
-  last_error: string;
-  failure_reason: string;
   retention_days: number;
   legal_hold: boolean;
   file_deleted_at: string | null;
-  metadata: Record<string, unknown>;
   created_at: string;
 }
 
@@ -219,9 +211,6 @@ export interface EnterpriseReportJob {
   completed_at: string | null;
   failed_at: string | null;
   duration_seconds: number;
-  retry_count: number;
-  failure_reason: string;
-  metadata: Record<string, unknown>;
   export: DataExportJob | null;
   created_at: string;
 }
@@ -240,7 +229,6 @@ export interface EnterpriseAuditResponse {
     target_id: string;
     actor_id: string | null;
     metadata: Record<string, unknown>;
-    ip_address: string;
     created_at: string;
   }>;
 }
@@ -255,7 +243,6 @@ export interface EnterpriseWorkerStatus {
   failure_count: number;
   retry_count: number;
   stuck_job_count: number;
-  metadata: Record<string, unknown>;
   created_at: string;
 }
 
@@ -263,6 +250,5 @@ export interface EnterpriseWorkerJobs {
   exports: DataExportJob[];
   imports: BulkImportJob[];
   reports: EnterpriseReportJob[];
-  worker_statuses: EnterpriseWorkerStatus[];
   stuck_counts: Record<string, number>;
 }

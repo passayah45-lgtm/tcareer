@@ -1,7 +1,8 @@
+import {NativeFieldErrors} from "@/components/shared/NativeFieldErrors";
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import { Providers } from "@/components/shared/Providers";
+import { Providers, PersonalCareerBoundary } from "@/components/shared/Providers";
 import { Footer } from "@/components/layout/Footer";
 
 const inter = Inter({
@@ -77,10 +78,11 @@ export default function RootLayout({
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>
-        <main id="main-content" tabIndex={-1}>
-          <Providers>{children}</Providers>
+        <Providers><main id="main-content" tabIndex={-1}>
+          <NativeFieldErrors />
+          <PersonalCareerBoundary>{children}</PersonalCareerBoundary>
         </main>
-        <Footer />
+        <Footer /></Providers>
       </body>
     </html>
   );

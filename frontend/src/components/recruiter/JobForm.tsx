@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useState } from "react";
 import type { RecruiterJob, RecruiterJobPayload } from "@/types/recruiter.types";
@@ -57,63 +59,63 @@ export function JobForm({
   }
 
   return (
-    <form onSubmit={submit} className="border border-border rounded-xl bg-card p-6 space-y-5">
+    <form onSubmit={submit} className="border border-border rounded-xl bg-card p-6 space-y-5"><RequiredFieldsKey/>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="label">Job title</label>
-          <input className="input" value={form.title} onChange={(event) => setField("title", event.target.value)} required />
+          <label htmlFor="title" className="label"><span>Job title<FieldMark required={true}/></span></label>
+          <input id="title" className="input" value={form.title} onChange={(event) => setField("title", event.target.value)} required />
         </div>
         <div>
-          <label className="label">Company name</label>
-          <input className="input" value={form.company_name} onChange={(event) => setField("company_name", event.target.value)} required />
+          <label htmlFor="company_name" className="label"><span>Company name<FieldMark required={true}/></span></label>
+          <input id="company_name" className="input" value={form.company_name} onChange={(event) => setField("company_name", event.target.value)} required />
         </div>
         <div>
-          <label className="label">Job type</label>
-          <select className="input" value={form.job_type} onChange={(event) => setField("job_type", event.target.value)}>
+          <label htmlFor="job_type" className="label"><span>Job type<FieldMark required={false}/></span></label>
+          <select aria-required={false} id="job_type" className="input" value={form.job_type} onChange={(event) => setField("job_type", event.target.value)}>
             {JOB_TYPES.map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}
           </select>
         </div>
         <div>
-          <label className="label">Experience level</label>
-          <select className="input" value={form.experience_level} onChange={(event) => setField("experience_level", event.target.value)}>
+          <label htmlFor="experience_level" className="label"><span>Experience level<FieldMark required={false}/></span></label>
+          <select aria-required={false} id="experience_level" className="input" value={form.experience_level} onChange={(event) => setField("experience_level", event.target.value)}>
             {EXPERIENCE_LEVELS.map((level) => <option key={level} value={level}>{level.replaceAll("_", " ")}</option>)}
           </select>
         </div>
         <div>
-          <label className="label">Location</label>
-          <input className="input" value={form.location} onChange={(event) => setField("location", event.target.value)} />
+          <label htmlFor="location" className="label"><span>Location<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="location" className="input" value={form.location} onChange={(event) => setField("location", event.target.value)} />
         </div>
         <div>
-          <label className="label">Apply URL</label>
-          <input className="input" value={form.apply_url} onChange={(event) => setField("apply_url", event.target.value)} placeholder="https://..." />
+          <label htmlFor="apply_url" className="label"><span>Apply URL<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="apply_url" className="input" value={form.apply_url} onChange={(event) => setField("apply_url", event.target.value)} placeholder="https://..." />
         </div>
         <div>
-          <label className="label">Salary min</label>
-          <input className="input" type="number" value={form.salary_min} onChange={(event) => setField("salary_min", event.target.value)} />
+          <label htmlFor="salary_min" className="label"><span>Minimum annual salary ({initialJob ? initialJob.salary_currency || "listing currency" : "GNF"}, optional)<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="salary_min" className="input" type="number" value={form.salary_min} onChange={(event) => setField("salary_min", event.target.value)} />
         </div>
         <div>
-          <label className="label">Salary max</label>
-          <input className="input" type="number" value={form.salary_max} onChange={(event) => setField("salary_max", event.target.value)} />
+          <label htmlFor="salary_max" className="label"><span>Maximum annual salary ({initialJob ? initialJob.salary_currency || "listing currency" : "GNF"}, optional)<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="salary_max" className="input" type="number" value={form.salary_max} onChange={(event) => setField("salary_max", event.target.value)} />
         </div>
       </div>
 
       <div>
-        <label className="label">Description</label>
-        <textarea className="input min-h-32 py-3" value={form.description} onChange={(event) => setField("description", event.target.value)} required />
+        <label htmlFor="description" className="label"><span>Description<FieldMark required={true}/></span></label>
+        <textarea id="description" className="input min-h-32 py-3" value={form.description} onChange={(event) => setField("description", event.target.value)} required />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>
-          <label className="label">Requirements</label>
-          <input className="input" value={form.requirements} onChange={(event) => setField("requirements", event.target.value)} placeholder="Python, APIs" />
+          <label htmlFor="requirements" className="label"><span>Requirements<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="requirements" className="input" value={form.requirements} onChange={(event) => setField("requirements", event.target.value)} placeholder="Python, APIs" />
         </div>
         <div>
-          <label className="label">Required skills</label>
-          <input className="input" value={form.required_skills} onChange={(event) => setField("required_skills", event.target.value)} placeholder="Django, SQL" />
+          <label htmlFor="required_skills" className="label"><span>Required skills<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="required_skills" className="input" value={form.required_skills} onChange={(event) => setField("required_skills", event.target.value)} placeholder="Django, SQL" />
         </div>
         <div>
-          <label className="label">Preferred skills</label>
-          <input className="input" value={form.preferred_skills} onChange={(event) => setField("preferred_skills", event.target.value)} placeholder="Docker, AWS" />
+          <label htmlFor="preferred_skills" className="label"><span>Preferred skills<FieldMark required={false}/></span></label>
+          <input aria-required={false} id="preferred_skills" className="input" value={form.preferred_skills} onChange={(event) => setField("preferred_skills", event.target.value)} placeholder="Docker, AWS" />
         </div>
       </div>
 

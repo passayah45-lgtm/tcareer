@@ -26,6 +26,7 @@ export interface CoursesByStage {
 }
 
 export interface CareerTrack {
+  can_start?: boolean;
   id: string;
   title: string;
   slug: string;

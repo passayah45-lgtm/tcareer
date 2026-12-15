@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { generateRecruiterPipelineInsights, getRecruiterAIAnalytics, getRecruiterAIHistory } from "@/lib/api/ai.api";
@@ -80,13 +83,12 @@ export default function AIRecruiterPage() {
           <div className="stat-card"><span className="stat-value">{analytics?.reports ?? 0}</span><span className="stat-label">Reports</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.average_score ?? "0.00"}</span><span className="stat-label">Average score</span></div>
           <div className="stat-card"><span className="stat-value">{analytics?.average_confidence ?? "0.00"}</span><span className="stat-label">Confidence</span></div>
-          <div className="stat-card"><span className="stat-value">${analytics?.estimated_cost ?? "0.000000"}</span><span className="stat-label">AI cost</span></div>
         </section>
 
         <section className="card p-5">
-          <h2 className="font-semibold">Pipeline insights</h2>
+          <h2 className="font-semibold">Pipeline insights</h2><RequiredFieldsKey/>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
-            <input className="input" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" />
+            <FormField label="Organization ID"><input aria-required={true} className="input" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" /></FormField>
             <button className="btn-base btn-primary" disabled={busy} onClick={() => void runPipelineInsights()}>
               {busy ? "Generating..." : "Generate insights"}
             </button>

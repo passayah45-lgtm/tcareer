@@ -1,5 +1,7 @@
 from .base import *  # noqa: F401, F403
 
+AI_AUTHORIZED_PROVIDER_TYPES = ("mock",)
+
 DEBUG = False
 DEPLOY_ENVIRONMENT = "test"
 SENTRY_ENVIRONMENT = "test"
@@ -32,6 +34,9 @@ CACHES = {
     }
 }
 
+# Celery caches producer pools before individual tests can override the broker.
+CELERY_BROKER_URL = "memory://"
+CELERY_RESULT_BACKEND = "cache+memory://"
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True
 

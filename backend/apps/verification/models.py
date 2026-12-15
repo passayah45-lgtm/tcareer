@@ -171,6 +171,11 @@ class VerificationRequest(BaseModel):
 
     class Meta:
         db_table = "verification_requests"
+        permissions = [
+            ("approve_assigned_case", "Approve an assigned identity verification"),
+            ("reject_assigned_case", "Reject an assigned identity verification"),
+            ("request_assigned_information", "Request information for an assigned identity verification"),
+        ]
         ordering = ["-priority", "submitted_at"]
         indexes = [
             models.Index(fields=["subject_type", "subject_id"]),

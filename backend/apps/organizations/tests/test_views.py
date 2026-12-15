@@ -38,6 +38,10 @@ def test_recruiter_settings_returns_members_entitlement_and_audit(api_client):
     assert data["entitlement"]["max_recruiter_seats"] == 2
     assert data["members"][0]["user"] == str(recruiter.id)
     assert data["can_manage"] is False
+    membership = organization.memberships.get(user=recruiter)
+    membership.role = OrganizationRole.STUDENT
+    membership.save(update_fields=["role"])
+    assert api_client.get(reverse("organizations:organization-recruiter-settings", args=[organization.id])).status_code == 403
 
 
 @pytest.mark.django_db

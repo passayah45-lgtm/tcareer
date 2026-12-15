@@ -1,11 +1,15 @@
 import logging
 
 from django.shortcuts import get_object_or_404
+from django.core.exceptions import ObjectDoesNotExist
+from django.views.decorators.cache import never_cache
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes, parser_classes
+from rest_framework.decorators import api_view, permission_classes, parser_classes, renderer_classes
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from common.renderers import StandardRenderer
+from common.permission_service import PermissionService
 
 from .models import (
     IdentityVerificationDocument,
@@ -14,10 +18,11 @@ from .models import (
     VerificationRequest,
     VerificationRequestStatus,
 )
-from .permissions import IsVerificationStaff
+from .permissions import CasePermission, IsVerificationStaff, MayApprove, MayOpenDocument, MayReject, MayRequestInfo, case_rows
 from .serializers import (
     DocumentUploadSerializer,
-    IdentityVerificationDocumentSerializer,
+    ApplicantDocumentReceiptSerializer,
+    ApplicantVerificationReceiptSerializer,
     StaffApproveSerializer,
     StaffMoreInfoSerializer,
     StaffReinstateSerializer,
@@ -44,9 +49,34 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+class VerificationRenderer(StandardRenderer):
+    """Keep framework diagnostics in the existing exception handler, not in recipient JSON."""
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        response = (renderer_context or {}).get("response")
+        if response is not None and response.exception:
+            message = {
+                400: "Please check the information and try again.",
+                401: "Please sign in to continue.",
+                403: "Access restricted. You do not have permission to do this.",
+                404: "We couldn't find what you're looking for.",
+                405: "This action isn't available here.",
+                415: "Please use the supported file upload form.",
+                429: "You've made several attempts. Please wait a moment before trying again.",
+            }.get(response.status_code, "Something went wrong. Please try again later.")
+            data = {"detail": message}
+        return super().render(data, accepted_media_type, renderer_context)
+
+
+def verification_api(methods):
+    def decorate(view):
+        return never_cache(api_view(methods)(renderer_classes([VerificationRenderer])(view)))
+    return decorate
+
+
 # ── Document upload ────────────────────────────────────────────────────────────
 
-@api_view(["POST"])
+@verification_api(["POST"])
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
 def upload_document(request):
@@ -73,7 +103,7 @@ def upload_document(request):
     owner_type = data["owner_type"]
 
     # Verify ownership unless staff
-    is_staff = request.user.is_staff or request.user.groups.filter(name="verification_staff").exists()
+    is_staff = PermissionService.can_manage_verification(request.user)
     if not is_staff:
         if not _owns_subject(request.user, owner_type, owner_id):
             return Response(
@@ -95,22 +125,16 @@ def upload_document(request):
             {"success": False, "errors": {"file": [str(exc)]}},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    except (ValueError, RuntimeError) as exc:
-        logger.error("Document upload error: %s", exc)
-        return Response(
-            {"success": False, "errors": {"detail": str(exc)}},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
 
     return Response(
-        {"success": True, "data": IdentityVerificationDocumentSerializer(doc).data},
+        {"success": True, "data": ApplicantDocumentReceiptSerializer(doc).data},
         status=status.HTTP_201_CREATED,
     )
 
 
 # ── Submit verification request ────────────────────────────────────────────────
 
-@api_view(["POST"])
+@verification_api(["POST"])
 @permission_classes([IsAuthenticated])
 def submit_verification(request):
     serializer = SubmitVerificationSerializer(data=request.data)
@@ -121,7 +145,7 @@ def submit_verification(request):
         )
 
     data = serializer.validated_data
-    is_staff = request.user.is_staff or request.user.groups.filter(name="verification_staff").exists()
+    is_staff = PermissionService.can_manage_verification(request.user)
 
     if not is_staff:
         if not _owns_subject(request.user, data["subject_type"], data["subject_id"]):
@@ -138,27 +162,21 @@ def submit_verification(request):
             applicant_notes=data.get("applicant_notes", ""),
             request=request,
         )
-    except PermissionError as exc:
+    except PermissionError:
         return Response(
-            {"success": False, "errors": {"detail": str(exc)}},
+            {"success": False, "errors": {"detail": "You cannot submit this profile for review. Contact T-Career support for help."}},
             status=status.HTTP_403_FORBIDDEN,
-        )
-    except Exception as exc:
-        logger.error("Submit verification error: %s", exc)
-        return Response(
-            {"success": False, "errors": {"detail": "Verification submission failed."}},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     return Response(
-        {"success": True, "data": VerificationRequestSerializer(req).data},
+        {"success": True, "data": ApplicantVerificationReceiptSerializer(req).data},
         status=status.HTTP_201_CREATED,
     )
 
 
 # ── My verification status ─────────────────────────────────────────────────────
 
-@api_view(["GET"])
+@verification_api(["GET"])
 @permission_classes([IsAuthenticated])
 def my_verification_status(request):
     # Returns the verification status for all profiles owned by the current user.
@@ -169,28 +187,17 @@ def my_verification_status(request):
         instructor = request.user.instructor_profile
         result["instructor"] = {
             "status": instructor.verification_status,
-            "trust_score": instructor.trust_score,
         }
-    except Exception:
+    except ObjectDoesNotExist:
         pass
 
     try:
         recruiter = request.user.recruiter_profile
         result["recruiter"] = {
             "status": recruiter.verification_status,
-            "organization": str(recruiter.organization_id),
             "can_post_jobs": recruiter.can_post_jobs,
-            "trust_score": recruiter.trust_score,
         }
-    except Exception:
-        pass
-
-    try:
-        learner = request.user.learner_profile
-        result["learner"] = {
-            "trust_score": learner.trust_score,
-        }
-    except Exception:
+    except ObjectDoesNotExist:
         pass
 
     return Response({"success": True, "data": result})
@@ -198,13 +205,13 @@ def my_verification_status(request):
 
 # ── Staff: verification queue ──────────────────────────────────────────────────
 
-@api_view(["GET"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["GET"])
+@permission_classes([CasePermission])
 def staff_verification_queue(request):
     # Returns verification requests filtered by status and priority.
     # Supports ?status=submitted&priority=high&subject_type=instructor
 
-    qs = VerificationRequest.objects.select_related("submitted_by", "assigned_to")
+    qs = case_rows(request.user).select_related("submitted_by", "assigned_to")
 
     status_filter = request.query_params.get("status")
     if status_filter:
@@ -235,17 +242,17 @@ def staff_verification_queue(request):
 
 # ── Staff: verification detail ─────────────────────────────────────────────────
 
-@api_view(["GET"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["GET"])
+@permission_classes([CasePermission])
 def staff_verification_detail(request, request_id):
-    req = get_object_or_404(VerificationRequest, id=request_id)
+    req = get_object_or_404(case_rows(request.user), id=request_id)
     serializer = VerificationRequestDetailSerializer(req)
     return Response({"success": True, "data": serializer.data})
 
 
 # ── Staff: assign reviewer ─────────────────────────────────────────────────────
 
-@api_view(["POST"])
+@verification_api(["POST"])
 @permission_classes([IsVerificationStaff])
 def staff_assign(request, request_id):
     try:
@@ -265,9 +272,10 @@ def staff_assign(request, request_id):
 
 # ── Staff: approve ─────────────────────────────────────────────────────────────
 
-@api_view(["POST"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["POST"])
+@permission_classes([MayApprove])
 def staff_approve(request, request_id):
+    get_object_or_404(case_rows(request.user), id=request_id)
     serializer = StaffApproveSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -294,9 +302,10 @@ def staff_approve(request, request_id):
 
 # ── Staff: reject ──────────────────────────────────────────────────────────────
 
-@api_view(["POST"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["POST"])
+@permission_classes([MayReject])
 def staff_reject(request, request_id):
+    get_object_or_404(case_rows(request.user), id=request_id)
     serializer = StaffRejectSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -322,9 +331,10 @@ def staff_reject(request, request_id):
 
 # ── Staff: request more info ───────────────────────────────────────────────────
 
-@api_view(["POST"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["POST"])
+@permission_classes([MayRequestInfo])
 def staff_more_info(request, request_id):
+    get_object_or_404(case_rows(request.user), id=request_id)
     serializer = StaffMoreInfoSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(
@@ -350,7 +360,7 @@ def staff_more_info(request, request_id):
 
 # ── Staff: suspend ─────────────────────────────────────────────────────────────
 
-@api_view(["POST"])
+@verification_api(["POST"])
 @permission_classes([IsVerificationStaff])
 def staff_suspend(request, subject_type, subject_id):
     serializer = StaffSuspendSerializer(data=request.data)
@@ -379,7 +389,7 @@ def staff_suspend(request, subject_type, subject_id):
 
 # ── Staff: reinstate ───────────────────────────────────────────────────────────
 
-@api_view(["POST"])
+@verification_api(["POST"])
 @permission_classes([IsVerificationStaff])
 def staff_reinstate(request, subject_type, subject_id):
     serializer = StaffReinstateSerializer(data=request.data)
@@ -408,8 +418,8 @@ def staff_reinstate(request, subject_type, subject_id):
 
 # ── Staff: signed document URL ─────────────────────────────────────────────────
 
-@api_view(["GET"])
-@permission_classes([IsVerificationStaff])
+@verification_api(["GET"])
+@permission_classes([MayOpenDocument])
 def staff_signed_document_url(request, document_id):
     try:
         url = generate_signed_document_url(
@@ -422,15 +432,10 @@ def staff_signed_document_url(request, document_id):
             {"success": False, "errors": {"detail": "Document not found."}},
             status=status.HTTP_404_NOT_FOUND,
         )
-    except PermissionError as exc:
+    except PermissionError:
         return Response(
-            {"success": False, "errors": {"detail": str(exc)}},
+            {"success": False, "errors": {"detail": "You do not have permission to open this document."}},
             status=status.HTTP_403_FORBIDDEN,
-        )
-    except RuntimeError as exc:
-        return Response(
-            {"success": False, "errors": {"detail": str(exc)}},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     return Response({
@@ -442,7 +447,7 @@ def staff_signed_document_url(request, document_id):
 
 # ── Staff: audit log 
 
-@api_view(["GET"])
+@verification_api(["GET"])
 @permission_classes([IsVerificationStaff])
 def staff_audit_log(request):
     qs = VerificationAction.objects.select_related("actor").order_by("-performed_at")
@@ -476,6 +481,6 @@ def _owns_subject(user, subject_type: str, subject_id) -> bool:
         if subject_type == SubjectType.ORGANIZATION:
             from apps.profiles.models import Organization
             return Organization.objects.filter(id=subject_id, created_by=user).exists()
-    except Exception:
+    except ObjectDoesNotExist:
         return False
     return False

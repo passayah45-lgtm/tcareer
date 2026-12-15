@@ -256,11 +256,6 @@ def source_metadata(**extra):
     return {"source": SOURCE, **extra}
 
 
-def raw_delete_audit_demo_records():
-    qs = AuditLog.objects.filter(metadata__source=SOURCE)
-    return qs._raw_delete(qs.db)
-
-
 def reset_recruiter_demo_data():
     demo_emails = [account["email"] for account in DEMO_ACCOUNTS.values()]
     demo_orgs = Organization.objects.filter(slug__in=[COMPANY_SLUG, UNIVERSITY_SLUG])
@@ -268,7 +263,7 @@ def reset_recruiter_demo_data():
     demo_users = User.objects.filter(email__in=demo_emails)
     demo_user_ids = list(demo_users.values_list("id", flat=True))
 
-    raw_delete_audit_demo_records()
+    # Reset disposable business fixtures only. Their audit history is append-only.
     AnalyticsEvent.objects.filter(metadata__source=SOURCE).delete()
     Notification.objects.filter(payload__source=SOURCE).delete()
 

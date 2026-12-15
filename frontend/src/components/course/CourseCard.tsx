@@ -46,6 +46,7 @@ export function CourseCard({ course }: CourseCardProps) {
                 Enrolled
               </span>
             )}
+            {course.edition_label && <small>{course.edition_label}</small>}
           </div>
           <h3 className="font-medium text-sm leading-tight mb-1 group-hover:text-primary transition-colors">
             {truncate(course.title, 60)}

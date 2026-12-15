@@ -1,11 +1,12 @@
 import json
+from functools import wraps
 
 from django.contrib.auth import get_user_model
 from django.db.models import Avg, Count, Q, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view as drf_api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -145,7 +146,7 @@ from apps.ai_platform.serializers import (
 )
 from apps.ai_platform.services import AICacheService, AICalibrationService, AICareerCoachService, AIEvaluationOpsService, AIEvaluationService, AIFairnessService, AIFeedbackService, AIInterviewCoachService, AILearningTutorService, AIRecruiterCopilotService, AIModerationService, AIPrivacyService, AIQualityDashboardService, AIReleaseGateService, AIService, AIVectorService, AIContextBuilder, KnowledgeIndexingService, RetrievalEvaluationService, RetrievalService, VectorBackendRegistry
 from apps.assessments.models import QuizAttempt
-from apps.courses.models import Course, Lesson
+from apps.courses.models import Course, Lesson, LessonProgress
 from apps.jobs.models import JobListing
 from apps.organizations.models import Organization
 from common.exceptions import PermissionError
@@ -154,6 +155,28 @@ from common.throttles import AIRateThrottle
 
 
 User = get_user_model()
+
+
+def _without_operating_costs(value):
+    if isinstance(value, dict):
+        internal = {"cost", "estimated_cost", "ai_cost", "actual_cost", "cost_variance", "max_estimated_cost", "monthly_cost_limit"}
+        return {key: _without_operating_costs(item) for key, item in value.items() if key not in internal}
+    if isinstance(value, (list, tuple)):
+        return [_without_operating_costs(item) for item in value]
+    return value
+
+
+def api_view(methods):
+    """Project AI operating costs only to staff authorized for AI administration."""
+    def decorate(view):
+        @wraps(view)
+        def project(request, *args, **kwargs):
+            response = view(request, *args, **kwargs)
+            if isinstance(response, Response) and not PermissionService.is_platform_admin(request.user):
+                response.data = _without_operating_costs(response.data)
+            return response
+        return drf_api_view(methods)(project)
+    return decorate
 
 
 def _organization_for_user(user, organization_id):
@@ -227,6 +250,8 @@ def ai_chat(request):
                 model_name=serializer.validated_data["model_name"],
                 locale=serializer.validated_data["locale"],
             ):
+                if not PermissionService.is_platform_admin(request.user):
+                    event = _without_operating_costs(event)
                 yield f"data: {json.dumps(event)}\n\n"
 
         response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
@@ -260,7 +285,11 @@ def ai_chat(request):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def cancel_generation(request, request_id):
-    ai_request = AIService.cancel_request(user=request.user, request_id=request_id)
+    try:
+        ai_request = AIService.cancel_request(user=request.user, request_id=request_id)
+    except AIRequest.DoesNotExist:
+        from django.http import Http404
+        raise Http404 from None
     return Response(AIRequestSerializer(ai_request).data)
 
 
@@ -528,13 +557,13 @@ def learning_recommendations(request):
 
 
 def _course_for_learning(course_id):
-    return get_object_or_404(Course.objects.select_related("instructor").prefetch_related("lessons"), id=course_id, deleted_at=None)
+    return get_object_or_404(Course.objects.select_related("instructor"), id=course_id, deleted_at=None)
 
 
 def _lesson_for_learning(course, lesson_id):
     if not lesson_id:
         return None
-    return get_object_or_404(Lesson.objects.select_related("course"), id=lesson_id, course=course, deleted_at=None)
+    return get_object_or_404(Lesson.objects.defer("title", "content"), id=lesson_id, course=course, deleted_at=None)
 
 
 @api_view(["POST"])
@@ -552,7 +581,7 @@ def learning_course_tutor(request):
         question=serializer.validated_data.get("question", ""),
         mode=serializer.validated_data["mode"],
     )
-    return Response(AILearningTutorSessionSerializer(session).data, status=status.HTTP_201_CREATED)
+    return Response(AILearningTutorSessionSerializer(session, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
 @api_view(["POST"])
@@ -640,10 +669,47 @@ def learning_instructor_tools(request):
 def learning_history(request):
     records = AILearningTutorService.history(user=request.user)
     return Response({
-        "tutor_sessions": AILearningTutorSessionSerializer(records["tutor_sessions"], many=True).data,
+        "tutor_sessions": AILearningTutorSessionSerializer(records["tutor_sessions"], many=True, context={"request": request}).data,
         "study_plans": AIStudyPlanSerializer(records["study_plans"], many=True).data,
         "quiz_feedback": AIQuizFeedbackSerializer(records["quiz_feedback"], many=True).data,
     })
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def learning_availability(request):
+    return Response(AILearningTutorService.availability(request.user))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def learning_context(request):
+    user = request.user
+    courses = Course.objects.filter(deleted_at=None)
+    if not PermissionService.is_platform_admin(user):
+        courses = courses.filter(Q(instructor=user) | Q(status="published", enrollments__user=user, enrollments__status__in=("active", "completed")))
+    from django.db.models import Prefetch
+    rows = courses.distinct().order_by("title", "pk").prefetch_related(
+        Prefetch("lessons", queryset=Lesson.objects.filter(is_published=True, deleted_at=None).order_by("position"), to_attr="published")
+    )
+    return Response([{"id": str(course.pk), "title": course.title, "can_author": PermissionService.can_publish_course(user, course),
+                      "lessons": [{"id": str(lesson.pk), "title": lesson.title} for lesson in course.published]} for course in rows])
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def learning_records(request):
+    kind = request.query_params.get("kind")
+    if kind == "lessons":
+        rows = LessonProgress.objects.filter(enrollment__user=request.user, is_completed=True).order_by("-completed_at", "-pk").values("id", "lesson__title", "completed_at")
+    elif kind == "quizzes":
+        rows = QuizAttempt.objects.filter(enrollment__user=request.user).order_by("-created_at", "-pk").values("id", "enrollment__course__title", "percentage", "created_at")
+    else:
+        return Response({"detail": "Choose a learning record type."}, status=400)
+    from rest_framework.pagination import PageNumberPagination
+    pager = PageNumberPagination()
+    pager.page_size = 25
+    return pager.get_paginated_response(list(pager.paginate_queryset(rows, request)))
 
 
 @api_view(["GET"])
@@ -711,11 +777,8 @@ def interview_submit_answer(request, session_id):
     return Response(AIInterviewAnswerEvaluationSerializer(evaluation).data, status=status.HTTP_201_CREATED)
 
 
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-@throttle_classes([AIRateThrottle])
-def interview_evaluate_answer(request, session_id):
-    return interview_submit_answer(request, session_id)
+# Both routes use the same authenticated, throttled view. Dispatch through DRF only once.
+interview_evaluate_answer = interview_submit_answer
 
 
 @api_view(["POST"])
@@ -808,6 +871,12 @@ def jobs(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def settings_view(request):
+    if not PermissionService.is_platform_admin(request.user):
+        from django.conf import settings
+        providers = AIProvider.objects.filter(is_active=True, provider_type__in=settings.AI_AUTHORIZED_PROVIDER_TYPES)
+        return Response({"providers": list(providers.values("id", "name", "provider_type", "is_active")),
+                         "models": list(AIModelConfiguration.objects.filter(provider__in=providers, is_active=True).values("id", "display_name", "model_name")),
+                         "features": [choice[0] for choice in AIFeature.choices]})
     providers = AIProvider.objects.filter(is_active=True).order_by("priority")
     models = AIModelConfiguration.objects.filter(is_active=True).select_related("provider")
     return Response({
@@ -820,6 +889,10 @@ def settings_view(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def provider_status(request):
+    if not PermissionService.is_platform_admin(request.user):
+        from django.conf import settings
+        visible = AIProvider.objects.filter(is_active=True, provider_type__in=settings.AI_AUTHORIZED_PROVIDER_TYPES)
+        return Response({"providers": list(visible.values("name", "provider_type", "health_status")), "comparison": []})
     providers = AIProvider.objects.order_by("priority", "name")
     return Response({
         "providers": AIProviderSerializer(providers, many=True).data,
@@ -1311,6 +1384,16 @@ def cost_summary(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def quality_dashboard(request):
+    if not PermissionService.is_platform_admin(request.user):
+        # Do not query the platform aggregates or serialize audit and queue metadata.
+        own = AIRequest.objects.filter(user=request.user)
+        count = own.count()
+        return Response({
+            "request_count": count,
+            "failure_rate": round(own.filter(status="failed").count() / count, 4) if count else 0,
+            "blocked_rate": round(own.filter(status="blocked").count() / count, 4) if count else 0,
+            "feedback": {"total": AIFeedback.objects.filter(user=request.user).count()},
+        })
     return Response(AIQualityDashboardService.summary(user=request.user))
 
 

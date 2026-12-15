@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
 import { createTalentPool, getSavedCandidates, getTalentPools, removeSavedCandidate } from "@/lib/api/recruiter.api";
@@ -78,8 +81,8 @@ function SavedCandidatesContent() {
 
       <aside className="border border-border rounded-xl bg-card p-5 h-fit">
         <h2 className="font-semibold mb-4">Talent pools</h2>
-        <form onSubmit={addPool} className="flex gap-2 mb-4">
-          <input className="input" value={poolName} onChange={(event) => setPoolName(event.target.value)} placeholder="Pool name" />
+        <form onSubmit={addPool} className="flex gap-2 mb-4"><RequiredFieldsKey/>
+          <FormField label="Candidate pool name"><input aria-required={true} className="input" value={poolName} onChange={(event) => setPoolName(event.target.value)} placeholder="Pool name" /></FormField>
           <button className="btn-base btn-primary" type="submit">Add</button>
         </form>
         {pools.length === 0 ? <p className="text-sm text-muted-foreground">No talent pools yet.</p> : (

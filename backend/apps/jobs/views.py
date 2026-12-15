@@ -1,4 +1,6 @@
 import logging
+from drf_spectacular.utils import extend_schema, OpenApiResponse
+from common.openapi import DETAIL_RESPONSE
 from django.db import models
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -20,7 +22,8 @@ from common.audit import AuditService
 from common.entitlements import EntitlementService
 from common.candidate_visibility import CandidateVisibilityService
 from common.exceptions import PermissionError
-from common.permission_service import PermissionService
+from common.permission_service import ORGANIZATION_ADMIN_ROLES, PermissionService
+from common.privacy import PrivacyService
 from apps.notifications.models import NotificationService, NotificationType
 from common.throttles import ApplicationSubmitRateThrottle, CandidateUnlockRateThrottle, RecruiterSearchRateThrottle
 
@@ -78,11 +81,17 @@ class JobListingSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "organization", "is_active", "views_count", "created_at"]
 
-    def get_application_questions(self, obj):
+    def get_application_questions(self, obj) -> list[dict]:
         return JobApplicationQuestionSerializer(
             obj.application_questions.filter(is_active=True),
             many=True,
         ).data
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not instance.salary_visible and not self.context.get("employer_edit"):
+            data.update(salary_min=None, salary_max=None)
+        return data
 
 
 class JobListingWriteSerializer(serializers.ModelSerializer):
@@ -144,14 +153,14 @@ class JobApplicationSerializer(serializers.ModelSerializer):
             "selected_resume", "answers", "withdrawn_at", "created_at", "updated_at",
         ]
 
-    def get_answers(self, obj):
+    def get_answers(self, obj) -> list[dict]:
         return JobApplicationAnswerSerializer(obj.answers.select_related("question"), many=True).data
 
-    def get_candidate_email(self, obj):
+    def get_candidate_email(self, obj) -> str:
         organization = self.context.get("organization") if hasattr(self, "context") else None
         actor = self.context.get("request").user if self.context.get("request") else None
         if actor is None:
-            return obj.candidate.email
+            return ""
         if obj.candidate_id and CandidateVisibilityService.can_contact(actor, obj.candidate, organization=organization or obj.organization):
             return obj.candidate.email
         return ""
@@ -261,11 +270,11 @@ class SavedCandidateSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
-    def get_candidate_email(self, obj):
+    def get_candidate_email(self, obj) -> str:
         request = self.context.get("request") if hasattr(self, "context") else None
         actor = request.user if request else None
         if actor is None:
-            return obj.candidate.email
+            return ""
         return obj.candidate.email if CandidateVisibilityService.can_contact(actor, obj.candidate, organization=obj.organization) else ""
 
 
@@ -318,7 +327,7 @@ class InterviewSerializer(serializers.ModelSerializer):
             "scheduled_start", "scheduled_end", "timezone", "meeting_link",
             "location", "created_by", "created_at", "updated_at",
         ]
-        read_only_fields = ["id", "organization", "created_by", "created_at", "updated_at"]
+        read_only_fields = ["id", "application", "organization", "created_by", "created_at", "updated_at"]
 
 
 class InterviewCreateSerializer(serializers.Serializer):
@@ -372,10 +381,7 @@ def _paginate(request, queryset):
 
 
 def _active_jobs():
-    now = timezone.now()
-    return JobListing.objects.filter(is_active=True).filter(
-        models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=now)
-    ).select_related("required_track", "organization", "posted_by")
+    return JobListing.open_listings().select_related("required_track", "organization", "posted_by")
 
 
 def _filter_jobs(request, jobs):
@@ -424,16 +430,19 @@ def _filter_jobs(request, jobs):
     for skill in skills:
         jobs = jobs.filter(models.Q(required_skills__icontains=skill) | models.Q(preferred_skills__icontains=skill))
     if salary_min:
-        jobs = jobs.filter(models.Q(salary_max__gte=salary_min) | models.Q(salary_max__isnull=True))
+        jobs = jobs.filter(models.Q(salary_max__gte=salary_min) | models.Q(salary_max__isnull=True), salary_visible=True)
     if salary_max:
-        jobs = jobs.filter(models.Q(salary_min__lte=salary_max) | models.Q(salary_min__isnull=True))
+        jobs = jobs.filter(models.Q(salary_min__lte=salary_max) | models.Q(salary_min__isnull=True), salary_visible=True)
     if posted_date == "7d":
         jobs = jobs.filter(created_at__gte=timezone.now() - timezone.timedelta(days=7))
     elif posted_date == "30d":
         jobs = jobs.filter(created_at__gte=timezone.now() - timezone.timedelta(days=30))
     if verification_status == "verified":
         jobs = jobs.filter(organization__status="active")
-    if sort.lstrip("-") in {"created_at", "salary_min", "salary_max", "views_count", "title"}:
+    if sort.lstrip("-") in {"salary_min", "salary_max"}:
+        visible_value = models.Case(models.When(salary_visible=True, then=models.F(sort.lstrip("-"))))
+        jobs = jobs.order_by(visible_value.desc(nulls_last=True) if sort.startswith("-") else visible_value.asc(nulls_last=True), "pk")
+    elif sort.lstrip("-") in {"created_at", "views_count", "title"}:
         jobs = jobs.order_by(sort)
     return jobs
 
@@ -465,10 +474,10 @@ def _profile_completion(user):
     return min(score, 100)
 
 
-def _resume_completion(user):
-    try:
-        resume = user.resume
-    except Exception:
+def _resume_completion(user, resume=None):
+    if resume is None:
+        resume = getattr(user, "resume", None)
+    if resume is None:
         return 0
     score = 0
     if resume.title:
@@ -481,7 +490,8 @@ def _resume_completion(user):
         score += 20
     if resume.experience:
         score += 15
-    if resume.pdf_url:
+    file_present = resume.has_file if isinstance(resume, CareerResume) else resume.pdf_url
+    if file_present:
         score += 10
     return min(score, 100)
 
@@ -507,10 +517,9 @@ def _portfolio_completion(user):
     return min(score, 100)
 
 
-def _recommended_jobs_for_user(user, limit=6):
+def _recommended_jobs_for_user(user, completeness, skills, limit=6, *, compact=False):
     try:
         portfolio = user.portfolio
-        skills = list(portfolio.skills.values_list("name", flat=True))
         desired_role = portfolio.desired_role
         remote_preference = portfolio.remote_preference
         country = portfolio.preferred_work_country
@@ -542,7 +551,6 @@ def _recommended_jobs_for_user(user, limit=6):
         if desired_role and desired_role.lower() in job.title.lower():
             score += 12
             reasons.append(f"Good fit for your {desired_role} goal")
-        completeness = (_profile_completion(user) + _resume_completion(user) + _portfolio_completion(user)) // 3
         if completeness >= 70:
             score += 5
             reasons.append("Your profile is ready for this role")
@@ -551,11 +559,15 @@ def _recommended_jobs_for_user(user, limit=6):
             reasons.append("Already in your application history")
         if not reasons:
             reasons.append("Relevant active opportunity")
-        data = JobListingSerializer(job).data
+        scored.append((score, job, reasons))
+    result = []
+    for score, job, reasons in sorted(scored, key=lambda pair: pair[0], reverse=True)[:limit]:
+        data = (dict(id=job.pk, title=job.title, company_name=job.company_name, salary_display=job.salary_display,
+                     applied=job.pk in applied_job_ids) if compact else JobListingSerializer(job).data)
         data["recommendation_score"] = score
         data["recommendation_reasons"] = reasons[:3]
-        scored.append((score, data))
-    return [item for _, item in sorted(scored, key=lambda pair: pair[0], reverse=True)[:limit]]
+        result.append(data)
+    return result
 
 
 def _get_recruiting_org(user, organization_id):
@@ -648,71 +660,100 @@ def job_detail(request, job_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def student_dashboard(request):
+    from .dashboard import analysis_modes, learning
     user = request.user
-    applications = JobApplication.objects.filter(candidate=user).select_related("job", "organization").order_by("-created_at")
-    active_applications = applications.filter(is_archived=False)
-    upcoming_interviews = Interview.objects.filter(
-        application__candidate=user,
-        scheduled_start__gte=timezone.now(),
-        status__in=[InterviewStatus.SCHEDULED, InterviewStatus.RESCHEDULED],
-    ).select_related("application", "application__job")[:5]
-    try:
-        portfolio = user.portfolio
-        skills = list(portfolio.skills.values_list("name", flat=True)[:12])
-        desired_role = portfolio.desired_role
-        remote_preference = portfolio.remote_preference
-    except Portfolio.DoesNotExist:
-        skills = []
-        desired_role = ""
-        remote_preference = ""
-    certificates = Certificate.objects.filter(user=user, is_revoked=False)
-    enrollments = Enrollment.objects.filter(user=user).select_related("course")
+    compact = request.query_params.get("summary_only") == "1"
+    if not user.is_active or (compact and user.role != "student"):
+        raise PermissionError("This dashboard requires a learner account.")
+    now = timezone.now()
+    applications = JobApplication.objects.filter(candidate=user).select_related("job","organization").order_by("-created_at","-pk")
+    active = applications.filter(is_archived=False)
+    # Explicit ordering would put created_at in GROUP BY and overwrite repeated stages.
+    stages = dict(active.order_by().values("stage").annotate(n=models.Count("pk")).values_list("stage","n"))
+    interviews = Interview.objects.filter(application__candidate=user, scheduled_start__gte=now,
+        organization_id=models.F("application__organization_id"),
+        status__in=(InterviewStatus.SCHEDULED, InterviewStatus.RESCHEDULED)
+    ).select_related("application__job").order_by("scheduled_start","pk")
+    portfolio = getattr(user,"portfolio",None)
+    skills = list(portfolio.skills.values_list("name",flat=True)) if portfolio else []
+    managed = CareerResume.objects.filter(user=user, is_archived=False)
+    resume = managed.annotate(has_file=models.Exists(
+        CareerResume.objects.filter(pk=models.OuterRef("pk"),files__isnull=False)
+    )).order_by("-is_default","-updated_at","pk").first()
+    original = getattr(user,"resume",None)
+    profile_score = _profile_completion(user)
+    portfolio_score = _portfolio_completion(user)
+    resume_score = _resume_completion(user,resume)
+    saved = SavedJob.objects.filter(user=user).select_related("job","collection").order_by("-created_at","-pk")
+    recruiter = AnalyticsEvent.objects.filter(name__in=["recruiter_viewed_candidate","candidate_unlocked"],
+                                               target_id=str(user.pk)).order_by("-occurred_at","-pk")
+    certs = Certificate.objects.filter(user=user,is_revoked=False)
+    enrollments = Enrollment.objects.filter(user=user,course__status="published",course__deleted_at=None,
+                                             status=EnrollmentStatus.ACTIVE)
+    modes = analysis_modes(user)
     data = {
-        "profile_completion": _profile_completion(user),
-        "resume_completion": _resume_completion(user),
-        "portfolio_completion": _portfolio_completion(user),
-        "skills_summary": skills,
-        "certificates_earned": certificates.count(),
-        "courses_in_progress": list(enrollments.filter(status=EnrollmentStatus.ACTIVE).values("id", "course__title", "course__slug", "status")[:6]),
-        "applications_submitted": active_applications.exclude(stage=ApplicationStage.DRAFT).count(),
-        "applications": JobApplicationSerializer(active_applications[:8], many=True).data,
-        "application_status_timeline": list(ApplicationTimeline.objects.filter(application__candidate=user).values("id", "event_type", "from_stage", "to_stage", "message", "created_at")[:20]),
-        "upcoming_interviews": InterviewSerializer(upcoming_interviews, many=True).data,
-        "saved_jobs": SavedJobSerializer(SavedJob.objects.filter(user=user).select_related("job", "collection")[:6], many=True).data,
-        "recommended_jobs": _recommended_jobs_for_user(user),
+        "profile_completion": profile_score, "resume_completion": resume_score,
+        "portfolio_completion": portfolio_score,
+        "resume_source": "managed" if resume else "original" if original else "none",
+        "resume_id": resume.pk if resume else None, "resume_title": (resume or original).title if resume or original else "",
+        "resume_count": managed.count(), "has_original": original is not None,
+        "skills_summary": skills[:12], "skills_total":len(skills),
+        "certificates_earned": certs.count(),
+        "applications_submitted": sum(stages.values()) - stages.get(ApplicationStage.DRAFT,0),
+        "applications_total":sum(stages.values()),
+        "recommended_jobs": _recommended_jobs_for_user(user,(profile_score+portfolio_score+resume_score)//3,
+                                                        skills,compact=compact),
         "career_goals": {
-            "desired_role": desired_role,
-            "open_to_work": getattr(user, "is_public_profile", False),
-            "remote_preference": remote_preference,
+            "desired_role": portfolio.desired_role if portfolio else "",
+            "open_to_work": PrivacyService.open_to_work(user),
+            "public_profile": PrivacyService.public_profile_enabled(user),
+            "remote_preference": portfolio.remote_preference if portfolio else "",
         },
-        "recent_recruiter_activity": list(AnalyticsEvent.objects.filter(name__in=["recruiter_viewed_candidate", "candidate_unlocked"], target_id=str(user.id)).values("id", "name", "metadata", "occurred_at")[:10]),
-        "ai_usage_summary": {
-            "ai_tutor_used": AnalyticsEvent.objects.filter(user=user, name="ai_tutor_used").count(),
-            "resume_analysis_available": True,
-            "portfolio_analysis_available": True,
-        },
+        "recent_recruiter_activity": list(recruiter.values("id","name","occurred_at",
+            *([] if compact else ["metadata"]))[:10]),
+        "ai_usage_summary": dict(modes, ai_tutor_used=AnalyticsEvent.objects.filter(user=user,name="ai_tutor_used").count()),
         "student_analytics": {
-            "profile_views": getattr(locals().get("portfolio", None), "profile_views", 0),
-            "recruiter_views": AnalyticsEvent.objects.filter(name="recruiter_viewed_candidate", target_id=str(user.id)).count(),
-            "resume_downloads": ResumeAnalytics.objects.filter(resume__user=user, event_type=ResumeAnalytics.EventType.DOWNLOADED).count(),
-            "portfolio_views": AnalyticsEvent.objects.filter(name="portfolio_viewed", target_id=str(user.id)).count(),
-            "applications_by_status": {
-                row["stage"]: row["count"]
-                for row in active_applications.values("stage").annotate(count=models.Count("id"))
-            },
-            "saved_jobs": SavedJob.objects.filter(user=user).count(),
+            "profile_views": portfolio.profile_views if portfolio else 0,
+            "recruiter_views": recruiter.filter(name="recruiter_viewed_candidate").count(),
+            "resume_downloads": ResumeAnalytics.objects.filter(resume__user=user,event_type=ResumeAnalytics.EventType.DOWNLOADED).count(),
+            "portfolio_views": AnalyticsEvent.objects.filter(name="portfolio_viewed",target_id=str(user.pk)).count(),
+            "applications_by_status": stages,
+            "saved_jobs": saved.count(),
             "job_alert_matches": JobAlert.objects.filter(user=user).aggregate(total=models.Sum("total_matched_count"))["total"] or 0,
-            "recommended_job_clicks": AnalyticsEvent.objects.filter(user=user, name="recommended_job_viewed").count(),
+            "recommended_job_clicks": AnalyticsEvent.objects.filter(user=user,name="recommended_job_viewed").count(),
         },
     }
-    return _success(data)
+    if compact:
+        page = serializers.IntegerField(min_value=1,max_value=100000).run_validation(request.query_params.get("course_page",1))
+        family = request.auth.get("sid") if hasattr(request.auth,"get") else None
+        data.update(learning(user,family,now,interviews,page,skills))
+        data["upcoming_interviews_total"] = data["schedule"]["totals"]["interview"]
+        data["applications"] = [dict(id=a.pk,job_title=a.job.title,company_name=a.job.company_name,
+            stage=a.stage,stage_display=a.get_stage_display()) for a in active[:5]]
+        data["saved_jobs"] = [dict(id=s.pk,job_id=s.job_id,title=s.job.title,company_name=s.job.company_name,
+            available=s.job.is_active and (not s.job.expires_at or s.job.expires_at>now)) for s in saved[:6]]
+        data["awards"] = list(certs.order_by("-issued_at").values("course__title","issued_at")[:3])
+    else:
+        data.update(
+            courses_in_progress=list(enrollments.values("id","course__title","course__slug","status")[:6]),
+            courses_in_progress_total=enrollments.count(),
+            applications=JobApplicationSerializer(active[:8],many=True,context={"request":request}).data,
+            application_status_timeline=list(ApplicationTimeline.objects.filter(application__candidate=user).values(
+                "id","event_type","from_stage","to_stage","message","created_at")[:20]),
+            upcoming_interviews_total=interviews.count(),
+            upcoming_interviews=InterviewSerializer(interviews[:5],many=True).data,
+            saved_jobs=SavedJobSerializer(saved[:6],many=True).data,
+        )
+    response = _success(data)
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def student_applications(request):
     applications = JobApplication.objects.filter(candidate=request.user).select_related("job", "organization").order_by("-created_at")
-    return _success(JobApplicationSerializer(applications, many=True).data)
+    return _success(JobApplicationSerializer(applications, many=True, context={"request": request}).data)
 
 
 @api_view(["GET"])
@@ -720,7 +761,7 @@ def student_applications(request):
 def student_application_detail(request, application_id):
     application = get_object_or_404(JobApplication.objects.select_related("job", "organization"), id=application_id, candidate=request.user)
     data = {
-        "application": JobApplicationSerializer(application).data,
+        "application": JobApplicationSerializer(application, context={"request": request}).data,
         "job": JobListingSerializer(application.job).data,
         "timeline": list(application.timeline.values("id", "event_type", "from_stage", "to_stage", "message", "metadata", "created_at")),
         "interviews": InterviewSerializer(application.interviews.all(), many=True).data,
@@ -754,7 +795,7 @@ def job_save_draft(request, job_id):
     )
     _save_application_answers(application, answers)
     RecruitingService.create_timeline(application, request.user, "application_draft_saved", to_stage=ApplicationStage.DRAFT, message="Draft saved.")
-    return _success(JobApplicationSerializer(application).data, status.HTTP_201_CREATED)
+    return _success(JobApplicationSerializer(application, context={"request": request}).data, status.HTTP_201_CREATED)
 
 
 @api_view(["POST"])
@@ -816,7 +857,8 @@ def application_preview(request, job_id):
 def application_submit(request, application_id):
     application = get_object_or_404(JobApplication.objects.select_related("job"), id=application_id, candidate=request.user)
     if application.stage != ApplicationStage.DRAFT:
-        return _success(JobApplicationSerializer(application).data)
+        return _success(JobApplicationSerializer(application, context={"request": request}).data)
+    get_object_or_404(JobListing.open_listings(), pk=application.job_id)
     application.stage = ApplicationStage.APPLIED
     application.source = "student_application"
     application.save(update_fields=["stage", "source", "updated_at"])
@@ -839,7 +881,7 @@ def application_submit(request, application_id):
             target=application.selected_resume,
             metadata={"application_id": str(application.id), "job_id": str(application.job_id)},
         )
-    return _success(JobApplicationSerializer(application).data)
+    return _success(JobApplicationSerializer(application, context={"request": request}).data)
 
 
 @api_view(["GET", "POST"])
@@ -865,7 +907,7 @@ def saved_jobs(request):
         return _success(SavedJobSerializer(saved, many=True).data)
     serializer = SavedJobSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    job = get_object_or_404(JobListing, id=serializer.validated_data["job_id"])
+    job = get_object_or_404(JobListing.open_listings(), id=serializer.validated_data["job_id"])
     collection = serializer.validated_data.get("collection")
     if collection and collection.user_id != request.user.id:
         raise PermissionError("Collection does not belong to you.")
@@ -916,6 +958,9 @@ def recommended_job_click(request, job_id):
     return _success({"tracked": True})
 
 
+@extend_schema(request=RecruiterWaitlistSerializer, responses={
+    200: DETAIL_RESPONSE, 201: DETAIL_RESPONSE, 400: OpenApiResponse(description="Invalid interest form")
+})
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def recruiter_waitlist(request):
@@ -939,7 +984,7 @@ def recruiter_waitlist(request):
             status=status.HTTP_200_OK,
         )
 
-    logger.info("Recruiter waitlist: %s at %s", data["email"], data["company_name"])
+    logger.info("Recruiter waitlist entry created")
     return Response(
         {"detail": "You are on the waitlist. We will reach out when the recruiter portal launches."},
         status=status.HTTP_201_CREATED,
@@ -950,15 +995,15 @@ def recruiter_waitlist(request):
 @permission_classes([IsAuthenticated])
 def organization_jobs(request, organization_id):
     organization = get_object_or_404(Organization, id=organization_id)
-    if not PermissionService.can_manage_organization(request.user, organization) and not EntitlementService.can_post_job(
-        request.user,
-        organization=organization,
+    if not request.user.is_active or not (
+        PermissionService.has_org_role(request.user, organization, ORGANIZATION_ADMIN_ROLES)
+        or EntitlementService.can_post_job(request.user, organization=organization)
     ):
         raise PermissionError("You cannot manage jobs for this organization.")
 
     if request.method == "GET":
         jobs = JobListing.objects.filter(organization=organization).select_related("required_track")
-        return Response(JobListingSerializer(jobs, many=True).data)
+        return Response(JobListingSerializer(jobs, many=True, context={"employer_edit": True}).data)
 
     if not EntitlementService.can_post_job(request.user, organization=organization):
         raise PermissionError("This organization cannot post jobs.")
@@ -977,7 +1022,7 @@ def organization_jobs(request, organization_id):
         metadata={"title": job.title},
     )
     AnalyticsService.job_created(user=request.user, organization=organization, job=job)
-    return Response(JobListingSerializer(job).data, status=status.HTTP_201_CREATED)
+    return Response(JobListingSerializer(job, context={"employer_edit": True}).data, status=status.HTTP_201_CREATED)
 
 
 @api_view(["PATCH"])
@@ -990,7 +1035,7 @@ def organization_job_update(request, organization_id, job_id):
     serializer = JobListingWriteSerializer(job, data=request.data, partial=True)
     serializer.is_valid(raise_exception=True)
     job = serializer.save()
-    return Response(JobListingSerializer(job).data)
+    return Response(JobListingSerializer(job, context={"employer_edit": True}).data)
 
 
 @api_view(["POST"])
@@ -1018,7 +1063,7 @@ def organization_job_publish(request, organization_id, job_id):
         target=job,
         metadata={"title": job.title},
     )
-    return Response(JobListingSerializer(job).data)
+    return Response(JobListingSerializer(job, context={"employer_edit": True}).data)
 
 
 @api_view(["POST"])
@@ -1037,14 +1082,14 @@ def organization_job_archive(request, organization_id, job_id):
         organization=organization,
         metadata={"title": job.title},
     )
-    return Response(JobListingSerializer(job).data)
+    return Response(JobListingSerializer(job, context={"employer_edit": True}).data)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([ApplicationSubmitRateThrottle])
 def apply_to_job(request, job_id):
-    job = get_object_or_404(JobListing, id=job_id, is_active=True)
+    job = get_object_or_404(JobListing.open_listings(), id=job_id)
     serializer = JobApplicationCreateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data.copy()
@@ -1081,7 +1126,7 @@ def apply_to_job(request, job_id):
     if created:
         AnalyticsService.track(name="job_applied", user=request.user, organization=job.organization, target=application, metadata={"job_id": str(job.id)})
     return _success(
-        JobApplicationSerializer(application).data,
+        JobApplicationSerializer(application, context={"request": request}).data,
         status.HTTP_201_CREATED if created else status.HTTP_200_OK,
     )
 
@@ -1236,7 +1281,7 @@ def application_stage_update(request, organization_id, application_id):
         stage=serializer.validated_data["stage"],
         message=serializer.validated_data.get("message", ""),
     )
-    return _success(JobApplicationSerializer(application).data)
+    return _success(JobApplicationSerializer(application, context={"request": request}).data)
 
 
 @api_view(["POST"])
@@ -1244,7 +1289,7 @@ def application_stage_update(request, organization_id, application_id):
 def application_withdraw(request, application_id):
     application = get_object_or_404(JobApplication, id=application_id, candidate=request.user)
     application = RecruitingService.withdraw_application(actor=request.user, application=application)
-    return _success(JobApplicationSerializer(application).data)
+    return _success(JobApplicationSerializer(application, context={"request": request}).data)
 
 
 @api_view(["POST"])
@@ -1267,7 +1312,7 @@ def bulk_stage_update(request, organization_id):
             stage=stage,
             message=serializer.validated_data.get("message", ""),
         ))
-    return _success(JobApplicationSerializer(updated, many=True).data)
+    return _success(JobApplicationSerializer(updated, many=True, context={"request": request}).data)
 
 
 @api_view(["POST"])
@@ -1282,7 +1327,7 @@ def bulk_archive(request, organization_id):
         organization=organization,
     ):
         archived.append(RecruitingService.archive_application(actor=request.user, application=application))
-    return _success(JobApplicationSerializer(archived, many=True).data)
+    return _success(JobApplicationSerializer(archived, many=True, context={"request": request}).data)
 
 
 @api_view(["POST"])
@@ -1302,7 +1347,7 @@ def bulk_reject(request, organization_id):
             stage=ApplicationStage.REJECTED,
             message=serializer.validated_data.get("message", ""),
         ))
-    return _success(JobApplicationSerializer(rejected, many=True).data)
+    return _success(JobApplicationSerializer(rejected, many=True, context={"request": request}).data)
 
 
 @api_view(["POST"])
@@ -1314,6 +1359,8 @@ def application_assign(request, organization_id, application_id):
     serializer = ApplicationAssignmentSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
+    if not RecruitingService.active_members(organization, data.values()):
+        raise PermissionError("Select active members of the hiring organization.")
     fields = []
     if "assigned_recruiter" in data:
         application.assigned_recruiter_id = data["assigned_recruiter"]
@@ -1327,7 +1374,7 @@ def application_assign(request, organization_id, application_id):
     RecruitingService.create_timeline(application, request.user, "application_assigned", message="Application assignment updated.")
     RecruitingService.create_activity(application, request.user, "application_assigned")
     AuditService.record(actor=request.user, action="application_assigned", target=application, organization=organization)
-    return _success(JobApplicationSerializer(application).data)
+    return _success(JobApplicationSerializer(application, context={"request": request}).data)
 
 
 @api_view(["GET", "POST"])
@@ -1460,7 +1507,7 @@ def candidate_search(request, organization_id):
             "is_saved": portfolio.user_id in saved_ids,
             "is_unlocked": is_unlocked,
             "can_contact": visibility.can_contact,
-            "open_to_work": getattr(getattr(portfolio.user, "privacy_settings", None), "open_to_work", False),
+            "open_to_work": PrivacyService.open_to_work(portfolio.user),
         })
     return _success(data, meta=meta)
 
@@ -1608,15 +1655,18 @@ def interview_update(request, organization_id, interview_id):
     NotificationService.notify(
         recipient=interview.application.candidate,
         notification_type=NotificationType.INTERVIEW_UPDATED,
+        event_key=f"interview-change:{interview.pk}:{interview.application.candidate_id}:{interview.updated_at.timestamp()}",
         title="Interview updated",
         body=f"Your interview for {interview.application.job.title} was updated.",
         action_url="/dashboard",
         payload={"application_id": str(interview.application_id), "interview_id": str(interview.id), "status": interview.status},
     )
-    if interview.application.assigned_recruiter_id and interview.application.assigned_recruiter_id != request.user.id:
+    if (interview.application.assigned_recruiter_id and interview.application.assigned_recruiter_id != request.user.id
+            and PermissionService.can_manage_application(interview.application.assigned_recruiter, interview.application)):
         NotificationService.notify(
             recipient=interview.application.assigned_recruiter,
             notification_type=NotificationType.INTERVIEW_UPDATED,
+            event_key=f"interview-change:{interview.pk}:{interview.application.assigned_recruiter_id}:{interview.updated_at.timestamp()}",
             title="Interview updated",
             body=f"Interview updated for {interview.application.candidate.full_name}.",
             action_url=f"/recruiter/applications/{interview.application_id}",

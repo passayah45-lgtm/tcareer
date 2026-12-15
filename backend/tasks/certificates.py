@@ -21,7 +21,7 @@ def generate_certificate(self, enrollment_id: str) -> None:
     from common.exceptions import ConflictError, ServiceError
 
     try:
-        enrollment = Enrollment.objects.select_related("user", "course").get(id=enrollment_id)
+        enrollment = Enrollment.objects.select_related("user", "course").get(id=enrollment_id, user__is_active=True)
     except Enrollment.DoesNotExist:
         logger.error("Certificate generation failed: enrollment %s not found", enrollment_id)
         return

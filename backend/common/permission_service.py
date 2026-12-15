@@ -14,6 +14,29 @@ ENTERPRISE_EXPORT_ROLES = ORGANIZATION_ADMIN_ROLES | {"export_manager"}
 
 class PermissionService:
     @staticmethod
+    def explicitly_granted(user, permission):
+        """Check actual Django grants, not a generic superuser shortcut or cached grant."""
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        app, code = permission.split(".", 1)
+        lookup = {"content_type__app_label": app, "codename": code}
+        return (user.user_permissions.filter(**lookup).exists() or
+                user.groups.filter(permissions__content_type__app_label=app,
+                                   permissions__codename=code).exists())
+
+    @staticmethod
+    def can_participate_as_learner(user):
+        return bool(user and user.is_authenticated and user.is_active and (
+            user.role == UserRole.STUDENT or
+            PermissionService.explicitly_granted(user, "courses.participate_as_learner")
+        ))
+
+    @staticmethod
+    def editorial_scopes(user, *, legacy_only=False):
+        from apps.users.staff_access import editorial_scopes
+        return editorial_scopes(user, legacy_only=legacy_only)
+
+    @staticmethod
     def is_platform_admin(user) -> bool:
         return bool(
             user
@@ -58,47 +81,32 @@ class PermissionService:
         return PermissionService.has_org_role(user, organization, ENTERPRISE_EXPORT_ROLES)
 
     @staticmethod
-    def _active_membership(user, organization):
-        if not user or not user.is_authenticated or organization is None:
-            return None
-        return user.organization_memberships.filter(
-            organization=organization, status="active"
-        ).first()
+    def _assigned_manager(user, target, role):
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        # The role and object assignment must belong to the same active membership.
+        return target.members.filter(
+            membership__user=user, membership__organization=target.organization,
+            membership__status="active", membership__role=role, role__in={"manager", "admin"},
+        ).exists()
 
     @staticmethod
     def can_manage_department(user, department) -> bool:
         if PermissionService.can_manage_organization(user, department.organization):
             return True
-        membership = PermissionService._active_membership(user, department.organization)
-        return bool(
-            membership
-            and membership.role == "department_manager"
-            and department.members.filter(
-                membership=membership, role__in={"manager", "admin"}
-            ).exists()
-        )
+        return PermissionService._assigned_manager(user, department, "department_manager")
 
     @staticmethod
     def can_manage_team(user, team) -> bool:
         if PermissionService.can_manage_organization(user, team.organization):
             return True
-        membership = PermissionService._active_membership(user, team.organization)
-        return bool(
-            membership
-            and membership.role == "team_manager"
-            and team.members.filter(membership=membership, role__in={"manager", "admin"}).exists()
-        )
+        return PermissionService._assigned_manager(user, team, "team_manager")
 
     @staticmethod
     def can_manage_cohort(user, cohort) -> bool:
         if PermissionService.can_manage_organization(user, cohort.organization):
             return True
-        membership = PermissionService._active_membership(user, cohort.organization)
-        return bool(
-            membership
-            and membership.role == "cohort_manager"
-            and cohort.members.filter(membership=membership, role__in={"manager", "admin"}).exists()
-        )
+        return PermissionService._assigned_manager(user, cohort, "cohort_manager")
 
     @staticmethod
     def can_view_organization(user, organization) -> bool:
@@ -151,25 +159,36 @@ class PermissionService:
 
     @staticmethod
     def is_academic_reviewer(user) -> bool:
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
         if PermissionService.is_academic_admin(user):
             return True
-        if not user or not user.is_authenticated:
-            return False
-        profile = getattr(user, "academic_reviewer_profile", None)
-        return bool(profile and profile.is_active)
-
-    @staticmethod
-    def can_assign_academic_review(user, course=None, organization=None) -> bool:
-        if PermissionService.is_academic_admin(user):
-            return True
-        if not user or not user.is_authenticated:
-            return False
         profile = getattr(user, "academic_reviewer_profile", None)
         if not profile or not profile.is_active:
             return False
+        if profile.organization_id:
+            return user.organization_memberships.filter(
+                organization_id=profile.organization_id, status="active"
+            ).exists()
+        return profile.reviewer_role != "organization_academic_reviewer"
+
+    @staticmethod
+    def can_assign_academic_review(user, course=None, organization=None) -> bool:
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        if PermissionService.is_academic_admin(user):
+            return True
+        if not user or not user.is_authenticated:
+            return False
+        from apps.courses.models import AcademicReviewerProfile
+        profile = AcademicReviewerProfile.objects.filter(user=user, is_active=True, user__is_active=True).first()
+        if not profile:
+            return False
         if profile.reviewer_role == "lead_reviewer":
-            if profile.organization_id and organization is not None:
-                return profile.organization_id == getattr(organization, "id", None)
+            if profile.organization_id:
+                return profile.organization_id == getattr(organization, "id", None) and user.organization_memberships.filter(
+                    organization=organization, status="active"
+                ).exists()
             return True
         return False
 
@@ -194,33 +213,55 @@ class PermissionService:
 
     @staticmethod
     def can_decide_academic_review(user, assignment) -> bool:
-        if PermissionService.is_academic_admin(user):
-            return True
-        if not user or not user.is_authenticated:
+        from apps.courses.models import AcademicReviewerProfile, ContentReviewStatus
+
+        if not user or not user.is_authenticated or not user.is_active or assignment.assigned_reviewer_id != user.pk:
             return False
-        if assignment.course_id and assignment.course.instructor_id == user.id:
+        if assignment.completed_at or assignment.review_status not in {
+            ContentReviewStatus.NEEDS_REVIEW, ContentReviewStatus.UNDER_REVIEW, ContentReviewStatus.CHANGES_REQUESTED
+        }:
             return False
-        return assignment.assigned_reviewer_id == user.id
+        if assignment.course_id and (assignment.course.instructor_id == user.pk or assignment.course.deleted_at):
+            return False
+        profile = AcademicReviewerProfile.objects.filter(user=user, is_active=True, user__is_active=True).first()
+        if not profile or (profile.organization_id and profile.organization_id != assignment.organization_id):
+            return False
+        if profile.reviewer_role == "organization_academic_reviewer" and not profile.organization_id:
+            return False
+        if assignment.organization_id and not user.organization_memberships.filter(
+            organization_id=assignment.organization_id, status="active"
+        ).exists():
+            return False
+        return not profile.subject_tags or assignment.subject.strip().casefold() in {
+            str(tag).strip().casefold() for tag in profile.subject_tags
+        }
 
     @staticmethod
     def can_access_lesson(user, lesson) -> bool:
         if PermissionService.is_platform_admin(user):
             return True
         course = lesson.course
-        if course.instructor_id == user.id:
+        authenticated = bool(user and user.is_authenticated)
+        if authenticated and course.instructor_id == user.id:
             return True
+        if course.status != "published" or not lesson.is_published or course.deleted_at or lesson.deleted_at:
+            return False
         if lesson.is_free_preview:
             return True
-        return course.enrollments.filter(user=user, status="active").exists()
+        return authenticated and course.enrollments.filter(user=user, status__in=("active", "completed")).exists()
 
     @staticmethod
     def can_manage_job(user, job) -> bool:
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        organization = getattr(job, "organization", None)
+        if organization is not None:
+            return PermissionService.has_org_role(user, organization, RECRUITER_ROLES | ORGANIZATION_ADMIN_ROLES)
         if PermissionService.is_platform_admin(user):
             return True
         if job.posted_by_id == user.id:
             return True
-        organization = getattr(job, "organization", None)
-        return PermissionService.has_org_role(user, organization, RECRUITER_ROLES)
+        return False
 
     @staticmethod
     def can_publish_job(user, job) -> bool:
@@ -228,6 +269,16 @@ class PermissionService:
 
     @staticmethod
     def can_manage_application(user, application) -> bool:
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        job_org = application.job.organization if application.job_id else None
+        org = application.organization or job_org
+        if org is not None:
+            if job_org is not None and job_org.pk != org.pk:
+                return False
+            if user.pk in (application.assigned_recruiter_id, application.hiring_manager_id):
+                return user.organization_memberships.filter(organization=org, status="active").exists()
+            return PermissionService.has_org_role(user, org, RECRUITER_ROLES | ORGANIZATION_ADMIN_ROLES)
         if PermissionService.is_platform_admin(user):
             return True
         if not user or not user.is_authenticated:
@@ -285,20 +336,8 @@ class PermissionService:
 
     @staticmethod
     def can_manage_verification(user) -> bool:
-        return bool(
-            user
-            and user.is_authenticated
-            and (
-                user.role
-                in {
-                    UserRole.ADMIN,
-                    UserRole.CONTENT_MODERATOR,
-                    UserRole.PLATFORM_ADMIN,
-                    UserRole.SUPER_ADMIN,
-                }
-                or user.is_superuser
-            )
-        )
+        return bool(user and user.is_authenticated and user.is_active and
+                    user.groups.filter(name="verification_staff").exists())
 
     @staticmethod
     def can_view_verification_record(user, verification_record) -> bool:

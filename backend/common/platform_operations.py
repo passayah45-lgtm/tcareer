@@ -1,8 +1,11 @@
 from datetime import timedelta
 
 from django.db.models import Count, Q
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from common.control_center import audit_details, audit_filters, integer
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -24,7 +27,7 @@ SENSITIVE_ACTIONS = {
 
 
 def _require_platform_admin(user):
-    return bool(PermissionService.is_platform_admin(user))
+    return bool(user.is_active and PermissionService.is_platform_admin(user))
 
 
 def _reason_from_request(request, *, required: bool = False) -> str:
@@ -103,7 +106,8 @@ def _email_item(delivery):
             "template": delivery.template_key,
             "category": delivery.category,
             "retry_count": delivery.retry_count,
-            "last_error": delivery.last_error[:240],
+            # Provider errors may contain connection strings and other private details.
+            "last_error": "Delivery error recorded" if delivery.last_error else "",
         },
         "created_at": delivery.created_at,
     }
@@ -131,9 +135,10 @@ def _audit_log_response(log):
         "target_type": log.target_type,
         "target_id": log.target_id,
         "organization_id": str(log.organization_id or ""),
-        "ip_address": log.ip_address,
-        "user_agent": log.user_agent,
-        "metadata": log.metadata or {},
+        "actor_id": str(log.actor_id or ""),
+        "ip_address": "",
+        "user_agent": "",
+        "metadata": audit_details(log.metadata),
         "created_at": log.created_at,
     }
 
@@ -152,6 +157,7 @@ def _verification_detail_response(verification):
     }
 
 
+@never_cache
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def platform_operations(request):
@@ -165,7 +171,11 @@ def platform_operations(request):
     from apps.users.models import User
     from apps.verification.models import VerificationRequest, VerificationRequestStatus
 
-    limit = min(max(int(request.query_params.get("limit", 8)), 1), 25)
+    from apps.users.staff_access import highest, protected_accounts
+    limit = integer(request.query_params,"limit",8,25)
+    users=list(User.objects.order_by("-created_at","pk")[:limit])
+    protected=set() if highest(request.user) else set(protected_accounts().filter(
+        pk__in=[u.pk for u in users]).values_list("pk",flat=True))
     pending_verification_statuses = [
         VerificationRequestStatus.SUBMITTED,
         VerificationRequestStatus.UNDER_REVIEW,
@@ -183,8 +193,9 @@ def platform_operations(request):
             "label": "User access",
             "description": "Recently created accounts and accounts needing activation review.",
             "items": [
-                _user_item(user)
-                for user in User.objects.order_by("-created_at")[:limit]
+                {**_user_item(user),"can_change_access":not user.is_superuser
+                 and user.pk!=request.user.pk and user.pk not in protected}
+                for user in users
             ],
         },
         "organizations": {
@@ -215,7 +226,7 @@ def platform_operations(request):
                 for verification in VerificationRequest.objects.select_related("submitted_by", "assigned_to")
                 .filter(status__in=pending_verification_statuses)
                 .order_by("-priority", "submitted_at")[:limit]
-            ],
+            ] if PermissionService.can_manage_verification(request.user) else [],
         },
         "email": {
             "label": "Email delivery operations",
@@ -275,7 +286,7 @@ def platform_operation_action(request, resource, object_id, action):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def platform_verification_queue(request):
-    if not _require_platform_admin(request.user):
+    if not (_require_platform_admin(request.user) and PermissionService.can_manage_verification(request.user)):
         return Response({"detail": "Platform verification access is required."}, status=status.HTTP_403_FORBIDDEN)
 
     from apps.verification.models import VerificationRequest, VerificationRequestStatus
@@ -330,7 +341,7 @@ def platform_verification_queue(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def platform_verification_detail(request, request_id):
-    if not _require_platform_admin(request.user):
+    if not (_require_platform_admin(request.user) and PermissionService.can_manage_verification(request.user)):
         return Response({"detail": "Platform verification access is required."}, status=status.HTTP_403_FORBIDDEN)
 
     from apps.verification.models import VerificationRequest
@@ -355,21 +366,30 @@ def platform_verification_action(request, request_id, action):
     return _verification_action(request, request_id, action)
 
 
+@transaction.atomic
 def _user_action(request, object_id, action):
-    from apps.users.models import User
-
-    user = get_object_or_404(User, id=object_id)
+    from apps.users.governance import accounts
+    from apps.users.staff_access import highest, protected_accounts
+    actor, user = accounts(request.user.pk, object_id)
+    if not _require_platform_admin(actor):
+        return Response({"detail":"Access restricted."}, status=403)
     if user.id == request.user.id and action == "deactivate":
         return Response({"detail": "You cannot deactivate your own account."}, status=status.HTTP_400_BAD_REQUEST)
     if action not in {"activate", "deactivate"}:
         return Response({"detail": "Unsupported user action."}, status=status.HTTP_400_BAD_REQUEST)
     next_active = action == "activate"
+    if user.is_superuser or (protected_accounts().filter(pk=user.pk).exists() and not highest(actor)):
+        # Root lifecycle belongs to the highest-trust account administration path.
+        return Response({"detail":"Use protected account administration for this account."},status=status.HTTP_403_FORBIDDEN)
     previous = user.is_active
+    if previous == next_active:
+        return Response({"item": _user_item(user)})
     reason = _reason_from_request(request)
     user.is_active = next_active
     user.save(update_fields=["is_active", "updated_at"])
-    AuditService.record(
-        actor=request.user,
+    AuditService.required(
+        actor=actor, previous=previous, result=next_active,
+        source="highest" if highest(actor) else "platform administrator",
         action=f"platform_user_{action}",
         target=user,
         request=request,
@@ -391,22 +411,26 @@ def _organization_action(request, object_id, action):
         actor=request.user,
         organization=organization,
         action=lifecycle_action,
-        metadata=request.data.get("metadata") or {"source": "platform_operations", "reason": reason},
+        metadata={"reason": reason},
     )
     return Response({"item": _organization_item(organization)})
 
 
+@transaction.atomic
 def _course_action(request, object_id, action):
     from apps.courses.models import Course, CourseStatus
 
-    course = get_object_or_404(Course.objects.select_related("instructor"), id=object_id)
+    course = get_object_or_404(Course.objects.select_for_update(), id=object_id)
     if action != "archive":
         return Response({"detail": "Unsupported course action."}, status=status.HTTP_400_BAD_REQUEST)
     previous = course.status
+    if previous == CourseStatus.ARCHIVED:
+        return Response({"item": _course_item(course)})
     reason = _reason_from_request(request)
     course.status = CourseStatus.ARCHIVED
     course.save(update_fields=["status", "updated_at"])
-    AuditService.record(
+    AuditService.required(
+        previous=previous, source="platform administrator",
         actor=request.user,
         action="platform_course_archived",
         target=course,
@@ -416,7 +440,10 @@ def _course_action(request, object_id, action):
     return Response({"item": _course_item(course)})
 
 
+@transaction.atomic
 def _verification_action(request, object_id, action):
+    if not PermissionService.can_manage_verification(request.user):
+        return Response({"detail": "Verification access is required."}, status=status.HTTP_403_FORBIDDEN)
     from apps.verification.models import VerificationRequest
     from apps.verification.services import (
         approve_verification,
@@ -425,7 +452,8 @@ def _verification_action(request, object_id, action):
         request_more_information,
     )
 
-    verification = get_object_or_404(VerificationRequest, id=object_id)
+    verification = get_object_or_404(VerificationRequest.objects.select_for_update(), id=object_id)
+    previous = verification.status
     reason = _reason_from_request(request)
     internal_notes = str(request.data.get("internal_notes") or reason or "").strip()
     reviewer_notes = str(request.data.get("reviewer_notes") or reason or "").strip()
@@ -462,8 +490,9 @@ def _verification_action(request, object_id, action):
             return Response({"detail": "Unsupported verification action."}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    AuditService.record(
+    AuditService.required(
         actor=request.user,
+        source="verification management", previous=previous,
         action=f"platform_verification_{action}",
         target=verification,
         request=request,
@@ -472,33 +501,43 @@ def _verification_action(request, object_id, action):
     return Response({"item": _verification_item(verification)})
 
 
+@transaction.atomic
 def _email_action(request, object_id, action):
     from apps.notifications.models import EmailDelivery, EmailDeliveryService, EmailDeliveryStatus
 
-    delivery = get_object_or_404(EmailDelivery.objects.select_related("recipient"), id=object_id)
+    delivery = get_object_or_404(EmailDelivery.objects.select_for_update(), id=object_id)
+    previous = delivery.status
     if action == "retry":
+        if previous in (EmailDeliveryStatus.SENT, EmailDeliveryStatus.CANCELLED):
+            return Response({"item": _email_item(delivery)})
+        AuditService.required(actor=request.user, action="platform_email_retry_authorized",
+                              target=delivery, previous=previous, result="authorized", source="platform administrator")
         delivery = EmailDeliveryService.send_email_delivery(delivery.id)
         audit_action = "platform_email_retry"
     elif action == "cancel":
+        if previous == EmailDeliveryStatus.CANCELLED:
+            return Response({"item": _email_item(delivery)})
         reason = _reason_from_request(request)
         if delivery.status == EmailDeliveryStatus.SENT:
             return Response({"detail": "Sent email deliveries cannot be cancelled."}, status=status.HTTP_400_BAD_REQUEST)
         delivery.status = EmailDeliveryStatus.CANCELLED
-        delivery.last_error = f"Cancelled by platform admin: {reason}"
+        delivery.last_error = "Cancelled by platform administrator"
         delivery.save(update_fields=["status", "last_error", "updated_at"])
         audit_action = "platform_email_cancelled"
     else:
         return Response({"detail": "Unsupported email action."}, status=status.HTTP_400_BAD_REQUEST)
-    AuditService.record(
+    AuditService.required(
+        previous=previous, source="platform administrator",
         actor=request.user,
         action=audit_action,
         target=delivery,
         request=request,
-        metadata={"recipient_email": delivery.recipient_email, "status": delivery.status, "reason": request.data.get("reason", "")},
+        metadata={"status": delivery.status, "reason": request.data.get("reason", "")},
     )
     return Response({"item": _email_item(delivery)})
 
 
+@never_cache
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def platform_audit_search(request):
@@ -507,11 +546,11 @@ def platform_audit_search(request):
 
     from apps.audit.models import AuditLog
 
-    queryset = AuditLog.objects.select_related("actor").order_by("-created_at")
+    queryset = audit_filters(AuditLog.objects.select_related("actor"),request.query_params)
+    queryset = queryset.order_by("created_at","pk") if request.query_params.get("sort")=="oldest" else queryset.order_by("-created_at","-pk")
     action = request.query_params.get("action", "").strip()
     target_type = request.query_params.get("target_type", "").strip()
     target_id = request.query_params.get("target_id", "").strip()
-    actor = request.query_params.get("actor", "").strip()
     query = request.query_params.get("q", "").strip()
     if action:
         queryset = queryset.filter(action__icontains=action)
@@ -519,12 +558,11 @@ def platform_audit_search(request):
         queryset = queryset.filter(target_type__icontains=target_type)
     if target_id:
         queryset = queryset.filter(target_id__icontains=target_id)
-    if actor:
-        queryset = queryset.filter(actor_id=actor)
     if query:
         queryset = queryset.filter(
             Q(action__icontains=query) | Q(target_type__icontains=query) | Q(target_id__icontains=query)
         )
-    limit = min(max(int(request.query_params.get("limit", 50)), 1), 200)
+    limit = integer(request.query_params,"limit",50,200)
+    start = (integer(request.query_params,"page",1,100000)-1)*limit
     total = queryset.count()
-    return Response({"total": total, "results": [_audit_log_response(log) for log in queryset[:limit]]})
+    return Response({"total": total, "results": [_audit_log_response(log) for log in queryset[start:start+limit]]})

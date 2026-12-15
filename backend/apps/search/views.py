@@ -91,11 +91,10 @@ def search(request):
         ]
 
     if search_type in ("all", "job"):
-        jobs = JobListing.objects.filter(
+        jobs = JobListing.open_listings().filter(
             Q(title__icontains=query) |
             Q(company_name__icontains=query) |
             Q(description__icontains=query),
-            is_active=True,
         )[:limit]
 
         results["jobs"] = [

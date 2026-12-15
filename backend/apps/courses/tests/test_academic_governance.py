@@ -204,6 +204,9 @@ def test_mock_malware_scan_blocks_infected_resource_approval_and_download(settin
         metadata={"malware_scan_required": True},
     )
 
+    AcademicReviewAssignmentService.assign(
+        assigner=AdminFactory(), reviewer=reviewer, target_type="resource", target_id=resource.pk,
+    )
     MalwareScanService.scan_resource(resource, actor=reviewer, provider="mock")
     resource.refresh_from_db()
 
@@ -243,6 +246,9 @@ def test_clean_scan_allows_resource_approval_and_publish_gate_progress(settings)
         metadata={"malware_scan_required": True},
     )
 
+    AcademicReviewAssignmentService.assign(
+        assigner=AdminFactory(), reviewer=reviewer, target_type="resource", target_id=resource.pk,
+    )
     MalwareScanService.scan_resource(resource, actor=reviewer, provider="mock")
     resource.refresh_from_db()
     assert resource.malware_scan_status == MalwareScanStatus.CLEAN

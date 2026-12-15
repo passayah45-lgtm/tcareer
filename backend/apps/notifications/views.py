@@ -2,6 +2,9 @@ import hashlib
 import hmac
 
 from django.conf import settings
+from django.db import transaction
+from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiParameter
+from common.openapi import success_body
 from django.utils.crypto import constant_time_compare
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -14,19 +17,44 @@ from .models import (
     EmailSuppression,
     Notification,
     NotificationCategory,
+    NotificationType,
+    TEACHER_MAIL_TYPES,
     NotificationPreference,
     NotificationUnsubscribeToken,
 )
+from .access import Inbox, selected
 from common.audit import AuditService
 from common.throttles import NotificationPreferenceRateThrottle, UnsubscribeRateThrottle
 
 
 class NotificationSerializer(serializers.ModelSerializer):
+    context_name = serializers.CharField(source="context", read_only=True)
+    unavailable = serializers.BooleanField(default=False, read_only=True)
+    payload = serializers.SerializerMethodField()
+    title = serializers.SerializerMethodField()
+
+    def get_title(self, notification):
+        return self.context.get("lesson_titles", {}).get(notification.pk, notification.title)
+
+    def get_payload(self, notification):
+        # The stored payload also feeds internal templates. Only presentation
+        # fields for known types belong in the recipient's API response.
+        fields = {
+            "quiz_passed": ("course_title", "score"),
+            "certificate_issued": ("course_title", "cert_number"),
+            "track_stage_advanced": ("track_title", "stage"),
+            "discussion_reply": ("thread_title",),
+        }.get(notification.notification_type, ())
+        data = notification.payload or {}
+        return {k: data[k] for k in fields if isinstance(data.get(k), (str, int, float))}
+
     class Meta:
         model = Notification
         fields = [
             "id",
             "notification_type",
+            "context_name",
+            "unavailable",
             "title",
             "body",
             "action_url",
@@ -50,6 +78,24 @@ class NotificationPreferenceSerializer(serializers.ModelSerializer):
 
 class EmailDeliveryHistorySerializer(serializers.ModelSerializer):
     category_display = serializers.CharField(source="get_category_display", read_only=True)
+    message = serializers.SerializerMethodField()
+
+    def get_message(self, delivery):
+        from .teacher_receipts import WORKSPACE, preview_body
+        from .lesson_templates import LESSON_KEYS, LEARNER_PATH, TEACHER_PATH
+
+        if delivery.template_key in LESSON_KEYS and delivery.notification and delivery.notification.notification_type == NotificationType.TRIAL_LESSON_ACTIVITY:
+            participant = delivery.notification.payload.get("participants", {}).get(str(delivery.recipient_id), {})
+            if participant.get("path") in (LEARNER_PATH, TEACHER_PATH):
+                return {"body": preview_body(delivery), "action_url": participant["path"]}
+            return None
+
+        if (delivery.template_key not in TEACHER_MAIL_TYPES
+                or not delivery.notification
+                or delivery.notification.notification_type != delivery.template_key
+                or delivery.notification.recipient_id != delivery.recipient_id):
+            return None
+        return {"body": preview_body(delivery), "action_url": WORKSPACE}
 
     class Meta:
         model = EmailDelivery
@@ -62,8 +108,7 @@ class EmailDeliveryHistorySerializer(serializers.ModelSerializer):
             "created_at",
             "sent_at",
             "failed_at",
-            "retry_count",
-            "last_error",
+            "message",
         ]
         read_only_fields = fields
 
@@ -91,21 +136,34 @@ def list_notifications(request):
     Returns the 20 most recent notifications for the authenticated user.
     Includes unread count.
     """
-    notifications = Notification.objects.filter(recipient=request.user).order_by("-created_at")[:20]
-
-    unread_count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+    from apps.profiles.lesson_notice import notification_titles
+    from collections import Counter
+    context = selected(request)
+    page = serializers.IntegerField(min_value=1, max_value=100000).run_validation(request.query_params.get("page", 1))
+    offset = (page - 1) * 20
+    from itertools import islice
+    inbox = Inbox(request.user)
+    counts = Counter(row.context for row in inbox.rows(unread=True))
+    counts["all"] = sum(counts.values())
+    window = list(islice(inbox.rows(context=context), offset, offset + 21))
+    notifications = window[:20]
 
     return Response(
         {
-            "unread_count": unread_count,
-            "notifications": NotificationSerializer(notifications, many=True).data,
-        }
+            "unread_count": counts[context],
+            "unread_by_context": counts,
+            "has_next": len(window) > 20,
+            "notifications": NotificationSerializer(notifications, many=True, context={
+                "lesson_titles": notification_titles(notifications, request.user),
+            }).data,
+        }, headers={"Cache-Control": "private, no-store"}
     )
 
 
 @api_view(["GET", "PATCH"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([NotificationPreferenceRateThrottle])
+@transaction.atomic
 def notification_preferences(request):
     if request.method == "GET":
         preferences = _ensure_preferences(request.user)
@@ -120,9 +178,13 @@ def notification_preferences(request):
             }
         )
 
+    if not isinstance(request.data, dict):
+        return Response({"preferences": "Expected a preference or a preferences object."}, status=400)
     updates = request.data.get("preferences", request.data)
     if isinstance(updates, dict):
         updates = [updates]
+    if not isinstance(updates, list) or not all(isinstance(row, dict) for row in updates):
+        return Response({"preferences": "Each preference must be an object."}, status=400)
     updated = []
     for item in updates:
         category = item.get("category")
@@ -131,9 +193,9 @@ def notification_preferences(request):
         pref, _ = NotificationPreference.objects.get_or_create(user=request.user, category=category)
         if category != NotificationCategory.SECURITY:
             if "email_enabled" in item:
-                pref.email_enabled = bool(item["email_enabled"])
+                pref.email_enabled = serializers.BooleanField().run_validation(item["email_enabled"])
             if "in_app_enabled" in item:
-                pref.in_app_enabled = bool(item["in_app_enabled"])
+                pref.in_app_enabled = serializers.BooleanField().run_validation(item["in_app_enabled"])
         pref.save()
         AuditService.record(
             actor=request.user,
@@ -159,12 +221,17 @@ def notification_preferences(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def delivery_history(request):
+    inbox = Inbox(request.user)
     deliveries = (
         EmailDelivery.objects.filter(recipient=request.user)
         .select_related("notification")
-        .order_by("-created_at")[:100]
+        .order_by("-created_at", "-pk")
     )
-    return Response({"deliveries": EmailDeliveryHistorySerializer(deliveries, many=True).data})
+    from itertools import islice
+    visible = (d for d in deliveries.iterator(chunk_size=100)
+               if inbox.mail_allowed(d.notification, d.template_key))
+    return Response({"deliveries": EmailDeliveryHistorySerializer(list(islice(visible, 100)), many=True).data},
+                    headers={"Cache-Control": "private, no-store"})
 
 
 def _webhook_provider(request) -> str:
@@ -204,13 +271,15 @@ def _verify_sendgrid(request) -> bool:
 
 def _verify_mailgun(request) -> bool:
     signing_key = getattr(settings, "MAILGUN_WEBHOOK_SIGNING_KEY", "")
-    timestamp = request.data.get("timestamp") or request.data.get("signature", {}).get(
-        "timestamp", ""
-    )
-    token = request.data.get("token") or request.data.get("signature", {}).get("token", "")
+    if not signing_key or not isinstance(request.data, dict):
+        return False
     signature = request.data.get("signature")
-    if isinstance(signature, dict):
-        signature = signature.get("signature", "")
+    nested = signature if isinstance(signature, dict) else {}
+    timestamp = request.data.get("timestamp") or nested.get("timestamp")
+    token = request.data.get("token") or nested.get("token")
+    signature = nested.get("signature", "") if isinstance(signature, dict) else signature
+    if not isinstance(signature, str) or not isinstance(token, str) or type(timestamp) not in (str, int):
+        return False
     expected = hmac.new(
         signing_key.encode("utf-8"), f"{timestamp}{token}".encode("utf-8"), hashlib.sha256
     ).hexdigest()
@@ -246,6 +315,24 @@ def _verify_email_webhook(request) -> tuple[bool, str]:
     ), provider or "shared_secret"
 
 
+@extend_schema(
+    description="Provider-authenticated email event; requires the configured adapter's signature. "
+                "Provider is selected by query or X-TCareer-Email-Provider, not by the payload.",
+    parameters=[OpenApiParameter("provider", str, enum=["ses", "sendgrid", "mailgun"]),
+                OpenApiParameter("X-TCareer-Email-Provider", str, OpenApiParameter.HEADER)],
+    request={"application/json": {"type":"object", "properties":{
+        "event":{"type":"string"}, "type":{"type":"string"}, "event_id":{"type":"string"},
+        "delivery_id":{"type":"string","format":"uuid"}, "message_id":{"type":"string"},
+        "provider_message_id":{"type":"string"}, "idempotency_key":{"type":"string"},
+        "provider":{"type":"string"}, "signature":{"writeOnly":True, "oneOf":[
+            {"type":"string"}, {"type":"object"}]},
+    }}},
+    responses={200: success_body("EmailCallback", detail=serializers.CharField(),
+                                 delivery_id=serializers.CharField(), processed=serializers.BooleanField()),
+               400: OpenApiResponse(description="Invalid provider event"),
+               403: OpenApiResponse(description="Signature rejected"),
+               404: OpenApiResponse(description="No matching delivery")},
+)
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def email_provider_webhook(request):
@@ -261,8 +348,15 @@ def email_provider_webhook(request):
         )
         return Response({"detail": "Invalid webhook signature."}, status=status.HTTP_403_FORBIDDEN)
     try:
+        if not isinstance(request.data, dict):
+            raise ValueError("Expected an email event object.")
         payload = dict(request.data)
-        payload.setdefault("provider", provider)
+        if provider in {"ses", "sendgrid", "mailgun"}:
+            if payload.get("provider", provider) != provider:
+                raise ValueError("Mismatched email provider.")
+            payload["provider"] = provider
+        else:
+            payload.setdefault("provider", provider)
         delivery, processed = EmailProviderWebhookService.process_event(payload)
     except ValueError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -337,11 +431,16 @@ def resubscribe(request):
     return Response({"detail": "Resubscribed.", "category": category})
 
 
+@extend_schema(request=None, responses={
+    200: success_body("LinkUnsubscribe", detail=serializers.CharField(), category=serializers.CharField()),
+    400: OpenApiResponse(description="Expired, used, invalid or non-optional notification link"),
+})
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @throttle_classes([UnsubscribeRateThrottle])
+@transaction.atomic
 def unsubscribe_token(request, token):
-    token_obj = NotificationUnsubscribeToken.validate_token(token)
+    token_obj = NotificationUnsubscribeToken.validate_token(token, for_update=True)
     if not token_obj:
         return Response({"detail": "This unsubscribe link is invalid or expired."}, status=400)
     if token_obj.category == NotificationCategory.SECURITY:
@@ -378,8 +477,12 @@ def mark_read(request, notification_id):
     """
     try:
         notification = Notification.objects.get(id=notification_id, recipient=request.user)
+        target = Inbox(request.user).project(notification)
+        if not target or selected(request) not in ("all", target[0]):
+            return Response({"detail": "Not found."}, status=404)
         notification.mark_read()
-        return Response({"detail": "Marked as read."})
+        return Response({"detail": "Marked as read.", "action_url": target[1]},
+                        headers={"Cache-Control": "private, no-store"})
     except Notification.DoesNotExist:
         return Response({"detail": "Not found."}, status=404)
 
@@ -391,7 +494,9 @@ def mark_all_read(request):
     POST /api/v1/notifications/read-all/
     Mark all notifications as read.
     """
-    Notification.objects.filter(recipient=request.user, is_read=False).update(
+    context = selected(request)
+    ids = [row.pk for row in Inbox(request.user).rows(unread=True, context=context)]
+    Notification.objects.filter(recipient=request.user, is_read=False, pk__in=ids).update(
         is_read=True, read_at=timezone.now()
     )
     return Response({"detail": "All notifications marked as read."})

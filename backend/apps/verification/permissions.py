@@ -1,17 +1,52 @@
 from rest_framework.permissions import BasePermission
+from common.permission_service import PermissionService
 from apps.profiles.models import VerificationStatus
+from .models import VerificationRequest
+
+
+def case_rows(user):
+    if PermissionService.can_manage_verification(user):
+        return VerificationRequest.objects.all()
+    return VerificationRequest.objects.filter(assigned_to=user, status__in=("submitted","under_review","more_info_required"))
+
+
+def assigned_grant(user, code):
+    return PermissionService.explicitly_granted(user, "verification." + code)
+
+
+def may_open_document(user, doc):
+    return PermissionService.can_manage_verification(user) or (
+        assigned_grant(user, "view_identityverificationdocument") and
+        case_rows(user).filter(subject_type=doc.owner_type, subject_id=doc.owner_id).exists()
+    )
+
+
+class CasePermission(BasePermission):
+    code = "view_verificationrequest"
+
+    def has_permission(self, request, view):
+        return PermissionService.can_manage_verification(request.user) or assigned_grant(request.user, self.code)
+
+
+class MayApprove(CasePermission):
+    code = "approve_assigned_case"
+
+
+class MayReject(CasePermission):
+    code = "reject_assigned_case"
+
+
+class MayRequestInfo(CasePermission):
+    code = "request_assigned_information"
+
+
+class MayOpenDocument(CasePermission):
+    code = "view_identityverificationdocument"
 
 
 class IsVerificationStaff(BasePermission):
-    # Grants access only to users in the verification_staff group or Django staff.
-    # Used for all staff-only verification endpoints.
-
     def has_permission(self, request, view):
-        if not request.user or not request.user.is_authenticated:
-            return False
-        if request.user.is_staff:
-            return True
-        return request.user.groups.filter(name="verification_staff").exists()
+        return PermissionService.can_manage_verification(request.user)
 
 
 class IsProfileOwner(BasePermission):

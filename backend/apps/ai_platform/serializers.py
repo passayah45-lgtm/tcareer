@@ -200,7 +200,7 @@ class AIJobSerializer(serializers.ModelSerializer):
         fields = ["id", "feature", "status", "progress_percentage", "retry_count", "input_payload", "failure_reason", "started_at", "completed_at", "result", "created_at"]
         read_only_fields = fields
 
-    def get_result(self, obj):
+    def get_result(self, obj) -> dict | None:
         if not hasattr(obj, "result"):
             return None
         return obj.result.content
@@ -836,17 +836,31 @@ class AIRecruiterPipelineInsightsRequestSerializer(serializers.Serializer):
     job_id = serializers.UUIDField(required=False)
 
 
-class AILearningTutorSessionSerializer(serializers.ModelSerializer):
+class LearningOutputSerializer(serializers.ModelSerializer):
+    simulated = serializers.SerializerMethodField()
+
+    def get_simulated(self, obj) -> bool:
+        provider = getattr(getattr(obj, "request", None), "provider", None)
+        return provider is not None and provider.provider_type == "mock"
+
+
+class AILearningTutorSessionSerializer(LearningOutputSerializer):
+    context = serializers.SerializerMethodField()
+
+    def get_context(self, obj) -> dict:
+        from apps.ai_platform.services import RetrievalService
+        user = getattr(self.context.get("request"), "user", None)
+        return {"retrieval": {"citations": RetrievalService.learner_citations(user, (obj.context.get("retrieval") or {}).get("citations", []))}}
     course_title = serializers.CharField(source="course.title", read_only=True, default="")
     lesson_title = serializers.CharField(source="lesson.title", read_only=True, default="")
 
     class Meta:
         model = AILearningTutorSession
-        fields = ["id", "course", "course_title", "lesson", "lesson_title", "question", "answer", "mode", "concepts", "confidence_score", "model_name", "estimated_cost", "context", "created_at"]
+        fields = ["id", "course", "course_title", "lesson", "lesson_title", "question", "answer", "mode", "concepts", "confidence_score", "model_name", "simulated", "estimated_cost", "context", "created_at"]
         read_only_fields = fields
 
 
-class AILessonIntelligenceSerializer(serializers.ModelSerializer):
+class AILessonIntelligenceSerializer(LearningOutputSerializer):
     course_title = serializers.CharField(source="course.title", read_only=True, default="")
     lesson_title = serializers.CharField(source="lesson.title", read_only=True, default="")
 
@@ -867,36 +881,36 @@ class AILessonIntelligenceSerializer(serializers.ModelSerializer):
             "learning_objectives",
             "estimated_study_time_minutes",
             "is_current",
-            "model_name",
+            "model_name", "simulated",
             "estimated_cost",
             "created_at",
         ]
         read_only_fields = fields
 
 
-class AIStudyPlanSerializer(serializers.ModelSerializer):
+class AIStudyPlanSerializer(LearningOutputSerializer):
     class Meta:
         model = AIStudyPlan
-        fields = ["id", "cadence", "pace", "available_minutes_per_day", "deadline", "title", "plan", "milestones", "weak_concepts", "recommended_lessons", "confidence_score", "model_name", "estimated_cost", "created_at"]
+        fields = ["id", "cadence", "pace", "available_minutes_per_day", "deadline", "title", "plan", "milestones", "weak_concepts", "recommended_lessons", "confidence_score", "model_name", "simulated", "estimated_cost", "created_at"]
         read_only_fields = fields
 
 
-class AIGeneratedQuizSerializer(serializers.ModelSerializer):
+class AIGeneratedQuizSerializer(LearningOutputSerializer):
     course_title = serializers.CharField(source="course.title", read_only=True, default="")
     lesson_title = serializers.CharField(source="lesson.title", read_only=True, default="")
 
     class Meta:
         model = AIGeneratedQuiz
-        fields = ["id", "course", "course_title", "lesson", "lesson_title", "title", "difficulty", "question_count", "learning_objectives", "questions", "is_instructor_reviewed", "is_published_to_students", "model_name", "estimated_cost", "created_at"]
+        fields = ["id", "course", "course_title", "lesson", "lesson_title", "title", "difficulty", "question_count", "learning_objectives", "questions", "is_instructor_reviewed", "is_published_to_students", "model_name", "simulated", "estimated_cost", "created_at"]
         read_only_fields = fields
 
 
-class AIQuizFeedbackSerializer(serializers.ModelSerializer):
+class AIQuizFeedbackSerializer(LearningOutputSerializer):
     course_title = serializers.CharField(source="course.title", read_only=True, default="")
 
     class Meta:
         model = AIQuizFeedback
-        fields = ["id", "course", "course_title", "quiz_attempt", "explanation", "correct_reasoning", "weak_topics", "recommended_lessons", "next_actions", "confidence_score", "model_name", "estimated_cost", "created_at"]
+        fields = ["id", "course", "course_title", "quiz_attempt", "explanation", "correct_reasoning", "weak_topics", "recommended_lessons", "next_actions", "confidence_score", "model_name", "simulated", "estimated_cost", "created_at"]
         read_only_fields = fields
 
 

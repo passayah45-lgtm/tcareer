@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
+from common.permission_service import PermissionService
 
 from .models import CareerTrack, UserTrackEnrollment
 from .serializers import (
@@ -60,6 +61,8 @@ def enroll_in_track(request, slug):
     """
     track = get_object_or_404(CareerTrack, slug=slug, is_active=True)
 
+    if not PermissionService.can_participate_as_learner(request.user) and not UserTrackEnrollment.objects.filter(user=request.user, track=track).exists():
+        return Response({"detail": "Learner access is required to start a track."}, status=403)
     enrollment, created = UserTrackEnrollment.objects.get_or_create(
         user=request.user,
         track=track,

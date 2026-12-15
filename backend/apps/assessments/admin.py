@@ -44,7 +44,16 @@ class QuizQuestionAdmin(admin.ModelAdmin):
 class QuizAttemptAdmin(admin.ModelAdmin):
     list_display = ["enrollment", "percentage", "passed", "attempt_number", "created_at"]
     list_filter = ["passed"]
-    readonly_fields = ["id", "created_at", "answers"]
+    actions = None
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CourseRating)

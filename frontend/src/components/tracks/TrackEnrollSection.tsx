@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth.store";
-import { enrollInTrack } from "@/lib/api/tracks.api";
+import { enrollInTrack, getTrack } from "@/lib/api/tracks.api";
+import {useQuery} from "@tanstack/react-query";
 import { formatTrackFee } from "@/lib/track-pricing";
 import type { CareerTrack } from "@/types/track.types";
 
@@ -13,9 +14,11 @@ interface TrackEnrollSectionProps {
 
 export function TrackEnrollSection({ track }: TrackEnrollSectionProps) {
   const router = useRouter();
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated,user,isLoading } = useAuthStore();
+  const participation=useQuery({queryKey:["track-participation",user?.id,track.slug],
+    queryFn:()=>getTrack(track.slug),enabled:!!user && user.role!=="internal",gcTime:0,retry:false});
   const [loading, setLoading] = useState(false);
-  const [enrolled, setEnrolled] = useState(track.is_enrolled);
+  const enrolled=participation.data?.is_enrolled;
   const [error, setError] = useState("");
 
   async function handleEnroll() {
@@ -23,16 +26,17 @@ export function TrackEnrollSection({ track }: TrackEnrollSectionProps) {
       router.push(`/register?next=/tracks/${track.slug}`);
       return;
     }
+    if(!participation.data?.can_start)return;
     setLoading(true);
     setError("");
     try {
       await enrollInTrack(track.slug);
-      setEnrolled(true);
+      await participation.refetch();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { errors?: { detail?: string } } } };
       const msg = e?.response?.data?.errors?.detail || "";
       if (msg.includes("already enrolled")) {
-        setEnrolled(true);
+        await participation.refetch();
       } else {
         setError("Could not enroll. Please try again.");
       }
@@ -75,7 +79,7 @@ export function TrackEnrollSection({ track }: TrackEnrollSectionProps) {
           <p className="text-xs text-destructive">{error}</p>
         )}
 
-        {enrolled ? (
+        {!isLoading && (enrolled ? (
           <div className="space-y-2">
             <div className="w-full text-center bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-lg text-sm font-medium">
               Enrolled in this track
@@ -87,7 +91,7 @@ export function TrackEnrollSection({ track }: TrackEnrollSectionProps) {
               Go to dashboard
             </button>
           </div>
-        ) : (
+        ) : (!isAuthenticated || participation.data?.can_start) ? (
           <button
             onClick={handleEnroll}
             disabled={loading}
@@ -95,7 +99,7 @@ export function TrackEnrollSection({ track }: TrackEnrollSectionProps) {
           >
             {loading ? "Enrolling..." : "Start this track"}
           </button>
-        )}
+        ) : null)}
 
         <p className="text-xs text-muted-foreground text-center">
           Track enrollment is free. Paid courses show in the track fee.

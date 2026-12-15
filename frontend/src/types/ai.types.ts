@@ -38,6 +38,7 @@ export interface AIChatResponse {
   retrieval?: AIRetrievalMetadata;
 }
 
+export interface LearningSource { course_title: string; lesson_title: string; passages: number[] }
 export interface AICitation {
   document_id: string;
   chunk_id: string;
@@ -587,6 +588,7 @@ export interface AIRecruiterAnalytics {
 }
 
 export interface AILearningTutorSession {
+  simulated: boolean;
   id: string;
   course: string;
   course_title: string;
@@ -598,12 +600,13 @@ export interface AILearningTutorSession {
   concepts: string[];
   confidence_score: string;
   model_name: string;
-  estimated_cost: string;
-  context: { retrieval?: AIRetrievalMetadata } & Record<string, unknown>;
+  estimated_cost?: string;
+  context: { retrieval?: {citations: LearningSource[]} } & Record<string, unknown>;
   created_at: string;
 }
 
 export interface AILessonIntelligence {
+  simulated: boolean;
   id: string;
   lesson: string;
   lesson_title: string;
@@ -619,11 +622,12 @@ export interface AILessonIntelligence {
   estimated_study_time_minutes: number;
   is_current: boolean;
   model_name: string;
-  estimated_cost: string;
+  estimated_cost?: string;
   created_at: string;
 }
 
 export interface AIStudyPlan {
+  simulated: boolean;
   id: string;
   cadence: "daily" | "weekly" | "monthly";
   pace: "relaxed" | "balanced" | "intensive";
@@ -636,11 +640,12 @@ export interface AIStudyPlan {
   recommended_lessons: Array<Record<string, unknown>>;
   confidence_score: string;
   model_name: string;
-  estimated_cost: string;
+  estimated_cost?: string;
   created_at: string;
 }
 
 export interface AIGeneratedQuiz {
+  simulated: boolean;
   id: string;
   course: string;
   course_title: string;
@@ -654,11 +659,12 @@ export interface AIGeneratedQuiz {
   is_instructor_reviewed: boolean;
   is_published_to_students: boolean;
   model_name: string;
-  estimated_cost: string;
+  estimated_cost?: string;
   created_at: string;
 }
 
 export interface AIQuizFeedback {
+  simulated: boolean;
   id: string;
   course: string;
   course_title: string;
@@ -670,7 +676,7 @@ export interface AIQuizFeedback {
   next_actions: string[];
   confidence_score: string;
   model_name: string;
-  estimated_cost: string;
+  estimated_cost?: string;
   created_at: string;
 }
 
@@ -683,11 +689,12 @@ export interface AILearningHistory {
 export interface AILearningAnalytics {
   tutor_sessions: number;
   questions_asked: number;
-  concepts_mastered: number;
+  lessons_completed: number;
   weak_concepts: string[][];
   learning_streak: number;
   study_time_minutes: number;
-  quiz_improvement: string;
+  quiz_average: number | null;
+  quiz_attempts: number;
   ai_usage: number;
   cost: string;
   confidence: string;

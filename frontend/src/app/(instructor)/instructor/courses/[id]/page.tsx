@@ -1,8 +1,11 @@
 "use client";
+import {FieldMark,RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
 import { InstructorGuard } from "@/components/shared/InstructorGuard";
 import { toast, ToastContainer } from "@/components/shared/Toast";
@@ -73,11 +76,9 @@ function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void 
   );
 }
 
-function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+function Field({ label, children, hint,required=false }: { required?:boolean; label: string; children: React.ReactNode; hint?: string }) {
   return (
-    <div className="space-y-1.5">
-      <label className="block text-sm font-medium">{label}</label>
-      {children}
+    <div className="space-y-1.5"><label className="grid gap-1.5"><span className="block text-sm font-medium">{label}<FieldMark required={required}/></span>{children}</label>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -134,8 +135,8 @@ function OverviewTab({ course, onUpdated }: { course: Course; onUpdated: (c: Cou
 
   return (
     <div className="space-y-5 max-w-2xl">
-      <Field label="Course title">
-        <input name="title" value={form.title} onChange={handleChange}
+      <RequiredFieldsKey/><Field label="Course title" required>
+        <input aria-required="true" name="title" value={form.title} onChange={handleChange}
           className="w-full h-10 px-3 text-sm rounded-lg border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-colors"
           placeholder="e.g. Python for Data Analysis" />
       </Field>
@@ -233,7 +234,7 @@ function LessonRow({ lesson, courseId, onUpdated }: { lesson: Lesson; courseId: 
   }
 
   return (
-    <div className="border border-border rounded-xl bg-card">
+    <div className="border border-border rounded-xl bg-card"><RequiredFieldsKey/>
       <div className="flex items-center gap-3 p-4">
         <div className="flex-shrink-0 text-muted-foreground/30">
           {lesson.lesson_type === "video" ? (
@@ -248,10 +249,10 @@ function LessonRow({ lesson, courseId, onUpdated }: { lesson: Lesson; courseId: 
         </div>
         <div className="flex-1 min-w-0">
           {editing ? (
-            <input value={title} onChange={(e) => setTitle(e.target.value)}
+            <FormField label="Lesson title"><input aria-required={true} value={title} onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && saveLesson()}
               className="w-full h-8 px-2 text-sm rounded border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-              autoFocus />
+              autoFocus /></FormField>
           ) : (
             <p className="text-sm font-medium truncate">{lesson.title}</p>
           )}
@@ -397,7 +398,7 @@ function CurriculumTab({ course, lessons, setLessons }: { course: Course; lesson
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4"><RequiredFieldsKey/>
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-semibold">Curriculum</h2>
@@ -419,15 +420,15 @@ function CurriculumTab({ course, lessons, setLessons }: { course: Course; lesson
         <div className="border border-primary/30 bg-primary/5 rounded-xl p-4 space-y-3">
           <h3 className="text-sm font-semibold">New lesson</h3>
           <div className="flex gap-3">
-            <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)}
+            <FormField label="New lesson title" className="flex-1"><input aria-required={true} value={newTitle} onChange={(e) => setNewTitle(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addLesson()}
               placeholder="Lesson title" autoFocus
-              className="flex-1 h-9 px-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring transition-colors" />
-            <select value={newType} onChange={(e) => setNewType(e.target.value as "video" | "text")}
+              className="flex-1 h-9 px-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring transition-colors" /></FormField>
+            <FormField label="Lesson format"><select value={newType} onChange={(e) => setNewType(e.target.value as "video" | "text")}
               className="h-9 px-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring transition-colors">
               <option value="video">Video</option>
               <option value="text">Text</option>
-            </select>
+            </select></FormField>
           </div>
           <div className="flex gap-2">
             <SaveButton saving={saving} onClick={addLesson} label="Add lesson" />
@@ -530,7 +531,7 @@ function QuizTab({ course }: { course: Course }) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6"><RequiredFieldsKey/>
       {loading ? (
         <div className="space-y-2">{[...Array(3)].map((_, i) => <div key={i} className="h-16 bg-muted rounded-xl animate-pulse" />)}</div>
       ) : questions.length > 0 ? (
@@ -584,7 +585,7 @@ function QuizTab({ course }: { course: Course }) {
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-muted-foreground">Question {qi + 1}</p>
               {forms.length > 1 && (
-                <button onClick={() => setForms((prev) => prev.filter((_, i) => i !== qi))}
+                <button type="button" aria-label={`Remove question ${qi + 1}`} onClick={() => setForms((prev) => prev.filter((_, i) => i !== qi))}
                   className="h-6 w-6 inline-flex items-center justify-center text-muted-foreground hover:text-destructive rounded transition-colors">
                   <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -592,27 +593,27 @@ function QuizTab({ course }: { course: Course }) {
                 </button>
               )}
             </div>
-            <textarea value={form.question_text}
+            <FormField label="Quiz question"><textarea aria-required={true} value={form.question_text}
               onChange={(e) => setForms((prev) => { const n = [...prev]; n[qi] = { ...n[qi], question_text: e.target.value }; return n; })}
               placeholder="Enter the question (min. 5 characters)" rows={2}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none transition-colors" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              className="w-full px-3 py-2 text-sm rounded-lg border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none transition-colors" /></FormField>
+            <fieldset role="radiogroup" aria-required="true" className="grid grid-cols-1 sm:grid-cols-2 gap-2"><legend>Correct answer<FieldMark required/></legend>
               {form.options.map((opt, oi) => (
                 <div key={oi} className="flex items-center gap-2">
-                  <input type="radio" name={`correct-${qi}`} checked={form.correct_index === oi}
+                  <FormField label={<>Correct<span className="sr-only"> answer: option {["A","B","C","D"][oi]}, question {qi+1}</span></>}><input type="radio" name={`correct-${qi}`} checked={form.correct_index === oi}
                     onChange={() => setForms((prev) => { const n = [...prev]; n[qi] = { ...n[qi], correct_index: oi }; return n; })}
-                    className="w-4 h-4 text-primary flex-shrink-0" />
-                  <input value={opt} onChange={(e) => updateOption(qi, oi, e.target.value)}
+                    className="w-4 h-4 text-primary flex-shrink-0" /></FormField>
+                  <FormField label={`Option ${["A","B","C","D"][oi]}`} className="flex-1"><input aria-required={true} value={opt} onChange={(e) => updateOption(qi, oi, e.target.value)}
                     placeholder={`Option ${["A", "B", "C", "D"][oi]}`}
-                    className={`flex-1 h-8 px-2.5 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-ring transition-colors ${form.correct_index === oi ? "border-emerald-400 bg-emerald-50 text-emerald-900" : "border-input bg-background"}`} />
+                    className={`flex-1 h-8 px-2.5 text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-ring transition-colors ${form.correct_index === oi ? "border-emerald-400 bg-emerald-50 text-emerald-900" : "border-input bg-background"}`} /></FormField>
                 </div>
               ))}
-            </div>
+            </fieldset>
             <p className="text-xs text-muted-foreground">Select the radio button next to the correct answer.</p>
-            <input value={form.explanation}
+            <FormField label="Answer explanation"><input aria-required={false} value={form.explanation}
               onChange={(e) => setForms((prev) => { const n = [...prev]; n[qi] = { ...n[qi], explanation: e.target.value }; return n; })}
               placeholder="Explanation shown after answering (optional)"
-              className="w-full h-8 px-3 text-xs rounded-lg border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-colors" />
+              className="w-full h-8 px-3 text-xs rounded-lg border border-input bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-colors" /></FormField>
           </div>
         ))}
 
@@ -693,14 +694,14 @@ function SettingsTab({ course, onUpdated }: { course: Course; onUpdated: (c: Cou
   }
 
   return (
-    <div className="space-y-6 max-w-lg">
+    <div className="space-y-6 max-w-lg"><RequiredFieldsKey/>
       <div className="border border-border rounded-xl p-5 bg-card">
         <h3 className="font-semibold mb-1 text-sm">Quiz pass threshold</h3>
         <p className="text-xs text-muted-foreground mb-3">Students must score at least this percentage to earn a certificate.</p>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <input type="number" min={1} max={100} value={passThreshold} onChange={(e) => setPassThreshold(e.target.value)}
-              className="w-20 h-9 px-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring transition-colors" />
+            <FormField label="Passing score (%)"><input aria-required={true} type="number" min={1} max={100} value={passThreshold} onChange={(e) => setPassThreshold(e.target.value)}
+              className="w-20 h-9 px-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring transition-colors" /></FormField>
             <span className="text-sm text-muted-foreground">%</span>
           </div>
           <SaveButton saving={saving} onClick={saveThreshold} label="Save" />
@@ -757,7 +758,8 @@ function SettingsTab({ course, onUpdated }: { course: Course; onUpdated: (c: Cou
 }
 
 // Main Page
-export default function CourseBuilderPage({ params }: { params: { id: string } }) {
+export default function CourseBuilderPage() {
+  const params = useParams<{ id: string }>();
   const [course, setCourse] = useState<Course | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [loading, setLoading] = useState(true);

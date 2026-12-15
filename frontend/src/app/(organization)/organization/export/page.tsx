@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useCallback, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
@@ -69,10 +71,10 @@ export default function OrganizationExportPage() {
 
   return (
     <OrganizationShell title="Data export" description="Generate organization-scoped operational exports for admins.">
-      {error && <p className="text-sm text-destructive mb-4">{error}</p>}
-      <section className="rounded-xl border border-border bg-card p-5 flex flex-col gap-3 md:flex-row md:items-end mb-6">
-        <label className="block text-sm flex-1">Export type<select className="input mt-1" value={exportType} onChange={(event) => setExportType(event.target.value)}>{EXPORT_TYPES.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-        <label className="block text-sm w-full md:w-40">Format<select className="input mt-1" value={fileFormat} onChange={(event) => setFileFormat(event.target.value)}><option value="csv">CSV</option><option value="xlsx">XLSX</option></select></label>
+      {error && <p role="alert" className="text-sm text-destructive mb-4">{error}</p>}
+      <section className="rounded-xl border border-border bg-card p-5 flex flex-col gap-3 md:flex-row md:items-end mb-6"><RequiredFieldsKey/>
+        <label className="block text-sm flex-1"><span>Export type<FieldMark required={true}/></span><select aria-required={true} className="input mt-1" value={exportType} onChange={(event) => setExportType(event.target.value)}>{EXPORT_TYPES.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+        <label className="block text-sm w-full md:w-40"><span>Format<FieldMark required={false}/></span><select aria-required={false} className="input mt-1" value={fileFormat} onChange={(event) => setFileFormat(event.target.value)}><option value="csv">CSV</option><option value="xlsx">XLSX</option></select></label>
         <button onClick={generate} className="btn-base btn-primary">Queue export</button>
       </section>
       {exports.length === 0 ? <OrgEmptyState title="No exports yet" body="Generated export jobs will appear here." /> : (
@@ -83,11 +85,11 @@ export default function OrganizationExportPage() {
               <div key={item.id} className="py-3 text-sm grid gap-1 md:grid-cols-[1fr_80px_100px_100px_120px_1fr_auto] md:items-center">
                 <span>{item.export_type.replaceAll("_", " ")}</span>
                 <span>{item.file_format}</span>
-                <span>{item.status}</span>
+                <span>{item.status === "completed" && !item.file_url ? "Generate a new copy" : item.status === "failed" ? "Export failed. Generate a new copy." : item.status}</span>
                 <span>{item.row_count} rows</span>
                 <span>{item.download_count} downloads</span>
                 <span className="text-muted-foreground">{new Date(item.created_at).toLocaleString()}</span>
-                <button disabled={item.status !== "completed"} onClick={() => download(item)} className="btn-sm btn-secondary disabled:opacity-50">Download</button>
+                <button disabled={!item.file_url} onClick={() => download(item).catch(() => setError("This export could not be downloaded. Check its availability and your access."))} className="btn-sm btn-secondary disabled:opacity-50">Download</button>
               </div>
             ))}
           </div>

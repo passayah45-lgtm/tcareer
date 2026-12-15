@@ -1,4 +1,4 @@
-import api, { getAuthCsrfHeader, refreshAccessToken } from "./client";
+import api, { endSession, LOGIN_PATH, refreshAccessToken, signInOperation } from "./client";
 import type { AuthResponse, User, UserRole } from "@/types/user.types";
 import type { ApiResponse } from "@/types/api.types";
 
@@ -18,18 +18,14 @@ export interface LoginPayload {
 }
 
 export async function register(payload: RegisterPayload): Promise<AuthResponse> {
-  const res = await api.post<ApiResponse<AuthResponse>>("/auth/register/", payload);
-  return res.data.data;
+  return signInOperation(async () => (await api.post<ApiResponse<AuthResponse>>("/auth/register/", payload)).data.data);
 }
 
 export async function login(payload: LoginPayload): Promise<AuthResponse> {
-  const res = await api.post<ApiResponse<AuthResponse>>("/auth/login/", payload);
-  return res.data.data;
+  return signInOperation(async () => (await api.post<ApiResponse<AuthResponse>>(LOGIN_PATH, payload)).data.data);
 }
 
-export async function logout(refreshToken: string): Promise<void> {
-  await api.post("/auth/logout/", { refresh: refreshToken }, { headers: getAuthCsrfHeader() });
-}
+export const logout = endSession;
 
 export async function getMe(): Promise<User> {
   const res = await api.get<ApiResponse<User>>("/auth/me/");
@@ -37,17 +33,11 @@ export async function getMe(): Promise<User> {
 }
 
 export async function googleAuth(idToken: string): Promise<AuthResponse> {
-  const res = await api.post<ApiResponse<AuthResponse>>("/auth/google/", {
+  return signInOperation(async () => (await api.post<ApiResponse<AuthResponse>>("/auth/google/", {
     id_token: idToken,
-  });
-  return res.data.data;
+  })).data.data);
 }
 
 export async function refreshToken(): Promise<{ access: string }> {
-  try {
-    const access = await refreshAccessToken();
-    return { access };
-  } catch {
-    throw new Error("Token refresh failed");
-  }
+  return { access: await refreshAccessToken() };
 }

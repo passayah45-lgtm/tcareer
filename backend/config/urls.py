@@ -12,6 +12,9 @@ def health_check(request):
 
 
 urlpatterns = [
+    path("api/v1/staff/", include("apps.users.staff_urls")),
+    path("api/v1/english/", include("apps.profiles.english_urls")),
+    path("api/v1/learning/", include("apps.profiles.learning_urls")),
     path("health/", health_check, name="health-check"),
     path("admin/", admin.site.urls),
 

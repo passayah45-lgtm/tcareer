@@ -1,0 +1,17 @@
+.stack{display:grid;gap:1.25rem;margin-block:1rem 2rem;min-width:0}
+.bar,.facts,.type,.row,.actions{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.bar{justify-content:space-between;border-bottom:1px solid hsl(var(--border));padding-bottom:.8rem}
+.type{font-weight:600;font-size:.85rem;color:hsl(var(--primary))}
+.rows{display:grid;gap:.65rem;padding:0;list-style:none}
+.row{flex-wrap:nowrap;border:1px solid hsl(var(--border));border-radius:7px;padding:1rem;color:inherit;background:hsl(var(--card))}
+.row:hover,.row:focus-visible{border-color:hsl(var(--primary));background:hsl(var(--muted))}
+.row:focus-visible,.actions a:focus-visible,.actions button:focus-visible{outline:2px solid hsl(var(--primary));outline-offset:2px}
+.copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.copy strong{display:block;margin:.2rem 0;font-size:1.05rem}
+.facts{color:hsl(var(--muted-foreground));font-size:.88rem}
+.section{border-top:1px solid hsl(var(--border));padding-top:1rem;display:grid;gap:.6rem;min-width:0}
+.section h3,.stack h2{font-weight:650}.section h3{font-size:1rem}
+.task{padding:1rem;border-left:3px solid hsl(var(--primary));background:hsl(var(--muted));display:grid;gap:.45rem}
+.answers{display:grid;gap:1.2rem;min-width:0}.answers textarea{min-height:6rem}
+.actions{margin-block:.5rem}.actions button,.actions a{min-height:40px}
+@media(max-width:600px){.row{align-items:flex-start}.bar{align-items:flex-start}.facts{gap:.4rem}}

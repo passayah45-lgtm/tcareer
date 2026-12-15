@@ -109,6 +109,10 @@ class TestAcademicAuthoringReview:
         assert "Final project" in " ".join(CourseService.publish_validation_errors(course))
 
         reviewer = UserFactory(role=UserRole.CONTENT_MODERATOR, is_verified=True)
+        from apps.courses.services import AcademicReviewAssignmentService
+        from apps.users.tests.factories import AdminFactory
+        AcademicReviewAssignmentService.ensure_reviewer_profile(reviewer)
+        AcademicReviewAssignmentService.assign(assigner=AdminFactory(), reviewer=reviewer, target_type="project", target_id=project.pk)
         CourseProjectService.review(project, reviewer, status=ContentReviewStatus.APPROVED)
 
         assert CourseService.publish_validation_errors(course) == []

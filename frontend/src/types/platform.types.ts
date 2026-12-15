@@ -26,6 +26,7 @@ export interface PlatformActivity {
 }
 
 export interface PlatformOperationItem {
+  can_change_access?: boolean;
   id: string;
   label: string;
   subtitle: string;

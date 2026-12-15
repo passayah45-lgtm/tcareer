@@ -1,4 +1,5 @@
 "use client";
+import {FieldMark,RequiredFieldsKey} from "@/components/shared/FieldMark";
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -49,23 +50,23 @@ const SOURCE_COLORS: Record<string, string> = {
   course: "bg-green-50 text-green-700 border-green-200",
 };
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, children,required=false }: { required?:boolean; label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <label className="text-sm font-medium">{label}</label>
-      {children}
+    <div className="space-y-1.5"><label className="grid gap-1.5"><span className="text-sm font-medium">{label}<FieldMark required={required}/></span>{children}</label>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
 function Input({
+  compulsory=false,
   value,
   onChange,
   placeholder,
   type = "text",
   disabled,
 }: {
+  compulsory?: boolean;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
@@ -73,7 +74,7 @@ function Input({
   disabled?: boolean;
 }) {
   return (
-    <input
+    <input aria-required={compulsory}
       type={type}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -250,10 +251,10 @@ function SkillsSection({
     >
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="flex-1">
-          <Input value={name} onChange={setName} placeholder="Skill name, e.g. Python" disabled={adding} />
+          <Field label="Skill name" required><Input compulsory value={name} onChange={setName} placeholder="Skill name, e.g. Python" disabled={adding} /></Field>
         </div>
         <div className="flex-1">
-          <Input value={category} onChange={setCategory} placeholder="Category (optional)" disabled={adding} />
+          <Field label="Skill category"><Input value={category} onChange={setCategory} placeholder="Category (optional)" disabled={adding} /></Field>
         </div>
         <button
           onClick={handleAdd}
@@ -398,8 +399,8 @@ function ProjectModal({
           {initial.title ? "Edit project" : "Add project"}
         </h3>
 
-        <Field label="Title *">
-          <Input value={form.title} onChange={(v) => set("title", v)} placeholder="e.g. E-commerce Platform" disabled={saving} />
+        <Field label="Title" required>
+          <Input compulsory value={form.title} onChange={(v) => set("title", v)} placeholder="e.g. E-commerce Platform" disabled={saving} />
         </Field>
 
         <Field label="Description">
@@ -711,7 +712,7 @@ export default function PortfolioEditPage() {
 
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold">Edit Portfolio</h1>
+            <h1 className="text-2xl font-bold">Edit Portfolio</h1><RequiredFieldsKey/>
             <p className="text-sm text-muted-foreground mt-1">
               Update your public career profile.
             </p>
@@ -809,12 +810,13 @@ export default function PortfolioEditPage() {
             />
           </Field>
 
-          <Field label="Visibility" hint="Control who can see your portfolio.">
+          <fieldset><legend className="text-sm font-medium">Portfolio visibility</legend>
             <div className="space-y-2">
               {VISIBILITY_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={form.visibility === opt.value}
                   onClick={() => set("visibility", opt.value)}
                   disabled={saving}
                   className={`w-full flex items-start gap-3 px-4 py-3 rounded-lg border text-left transition-colors disabled:opacity-50 ${
@@ -835,7 +837,7 @@ export default function PortfolioEditPage() {
                 </button>
               ))}
             </div>
-          </Field>
+          </fieldset>
 
           <div className="flex justify-end pt-2">
             <button

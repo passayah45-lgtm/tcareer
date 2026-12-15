@@ -26,7 +26,7 @@ const SOURCE_COLORS: Record<string, string> = {
 async function fetchPortfolio(username: string): Promise<PublicPortfolio | null> {
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/careers/portfolio/${username}/`,
+      `${process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL}/careers/portfolio/${encodeURIComponent(username)}/`,
       { next: { revalidate: 300 } }
     );
     if (!res.ok) return null;
@@ -40,9 +40,10 @@ async function fetchPortfolio(username: string): Promise<PublicPortfolio | null>
 export async function generateMetadata({
   params,
 }: {
-  params: { username: string };
+  params: Promise<{ username: string }>;
 }): Promise<Metadata> {
-  const portfolio = await fetchPortfolio(params.username);
+  const { username } = await params;
+  const portfolio = await fetchPortfolio(username);
   if (!portfolio) return { title: "Portfolio not found" };
   return {
     title: `${portfolio.full_name} - T-Career Portfolio`,
@@ -154,9 +155,10 @@ function SectionCard({ title, children }: { title: string; children: React.React
 export default async function PublicPortfolioPage({
   params,
 }: {
-  params: { username: string };
+  params: Promise<{ username: string }>;
 }) {
-  const portfolio = await fetchPortfolio(params.username);
+  const { username } = await params;
+  const portfolio = await fetchPortfolio(username);
   if (!portfolio) notFound();
 
   const skills = portfolio.skills ?? [];

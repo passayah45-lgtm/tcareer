@@ -7,8 +7,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from django.conf import settings
+from rest_framework.exceptions import APIException
 
 from apps.ai_platform.models import AIProviderType
+
+
+class AIUnavailable(APIException):
+    status_code = 503
+    default_detail = "AI assistance is unavailable right now. You can continue your lesson."
+    default_code = "service_unavailable"
 
 
 @dataclass
@@ -25,6 +32,8 @@ class BaseAIProvider:
     provider_type = ""
 
     def __init__(self, provider_record, model_configuration):
+        if self.provider_type not in settings.AI_AUTHORIZED_PROVIDER_TYPES:
+            raise RuntimeError("AI assistance is currently unavailable.")
         self.provider_record = provider_record
         self.model_configuration = model_configuration
 
@@ -33,8 +42,7 @@ class BaseAIProvider:
 
     def stream_text(self, *, messages, max_tokens=None, temperature=None):
         result = self.generate_text(messages=messages, max_tokens=max_tokens, temperature=temperature)
-        for token in result.text.split(" "):
-            yield token + " "
+        yield result.text
 
     def embed(self, *, text: str) -> ProviderResult:
         vector = deterministic_embedding(text)
@@ -49,12 +57,7 @@ class MockAIProvider(BaseAIProvider):
     provider_type = AIProviderType.MOCK
 
     def generate_text(self, *, messages, max_tokens=None, temperature=None, tools=None) -> ProviderResult:
-        user_content = ""
-        for message in reversed(messages):
-            if message.get("role") == "user":
-                user_content = message.get("content", "")
-                break
-        text = f"Mock AI response: {user_content[:500]}"
+        text = "Mock AI response: Simulated for testing. No educational AI provider is active."
         return ProviderResult(
             text=text,
             input_tokens=sum(max(len(message.get("content", "").split()), 1) for message in messages),
@@ -150,8 +153,11 @@ class OpenAICompatibleProvider(BaseAIProvider):
         data = self._post_json("/v1/chat/completions", payload, headers)
         choice = (data.get("choices") or [{}])[0]
         usage = data.get("usage") or {}
+        content = (choice.get("message") or {}).get("content") or choice.get("text") or ""
+        if self.provider_type == AIProviderType.LOCAL and not tools and (not isinstance(content, str) or not content.strip()):
+            raise AIUnavailable()
         return ProviderResult(
-            text=((choice.get("message") or {}).get("content") or choice.get("text") or ""),
+            text=content,
             input_tokens=usage.get("prompt_tokens", 0),
             output_tokens=usage.get("completion_tokens", 0),
             raw=data,

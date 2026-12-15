@@ -19,12 +19,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements/base.txt requirements/base.txt
-RUN pip install -r requirements/base.txt
-
-
 FROM base AS development
 
+COPY requirements/base.txt requirements/classroom.txt requirements/
 COPY requirements/development.txt requirements/development.txt
 RUN pip install -r requirements/development.txt
 
@@ -37,8 +34,8 @@ CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 
 FROM base AS production
 
-COPY requirements/production.txt requirements/production.txt
-RUN pip install -r requirements/production.txt
+COPY requirements/linux-production.lock requirements/linux-production.lock
+RUN pip install --only-binary=:all: --require-hashes -r requirements/linux-production.lock && pip check
 
 COPY . .
 

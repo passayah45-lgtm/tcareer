@@ -125,3 +125,4 @@ token.json
 *.tgz
 *.zip
 *.7z
+/frontend/public/classroom-assets/

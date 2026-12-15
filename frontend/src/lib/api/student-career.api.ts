@@ -1,4 +1,5 @@
 import api from "@/lib/api/client";
+import type { LearnerHome } from "@/types/learner-home";
 import type { ApiResponse } from "@/types/api.types";
 import type {
   SavedJob,
@@ -26,6 +27,13 @@ function query(params: Record<string, string | number | boolean | undefined | nu
   return out.toString();
 }
 
+export async function getLearnerHome(page: number, signal: AbortSignal): Promise<LearnerHome> {
+  const response = await api.get<ApiResponse<LearnerHome>>("/jobs/student/dashboard/", {
+    params: { summary_only: 1, course_page: page }, signal,
+  });
+  return response.data.data;
+}
+
 export async function getStudentDashboard(): Promise<StudentDashboard> {
   const res = await api.get<ApiResponse<StudentDashboard>>("/jobs/student/dashboard/");
   return res.data.data;
@@ -33,8 +41,11 @@ export async function getStudentDashboard(): Promise<StudentDashboard> {
 
 export async function browseJobs(params: Record<string, string | number | boolean | undefined | null>) {
   const res = await api.get(`/jobs/${query(params) ? `?${query(params)}` : ""}`);
-  const payload = dataOrRaw<{ count: number; results: StudentJob[]; meta?: { page: number; page_size: number } }>(res.data);
-  return { count: payload.count ?? payload.results?.length ?? 0, results: payload.results ?? [], meta: payload.meta };
+  type LegacyPage = {count:number;results:StudentJob[];meta?:{page:number;page_size:number}};
+  const payload = dataOrRaw<StudentJob[] | LegacyPage>(res.data);
+  if(Array.isArray(payload))return {count:res.data.meta?.count ?? payload.length,results:payload,meta:res.data.meta};
+  if(!payload || !Array.isArray(payload.results))throw new Error("Job listings are unavailable.");
+  return {count:payload.count ?? payload.results.length,results:payload.results,meta:payload.meta};
 }
 
 export async function getJob(jobId: string): Promise<StudentJob> {
