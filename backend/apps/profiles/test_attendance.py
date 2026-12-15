@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from uuid import uuid4
 import pytest
@@ -130,7 +131,9 @@ def test_participation_ignores_drafts_and_teacher_only_ends(live):
     assert data["minutes"]==30 and data["extra_minutes"]==15 and data["can_confirm"]
     assert data["learner"]["connected_seconds"]==0 and not data["outcome"]
     assert gate({"op":"observe","members":[]}).status_code==200
-    assert data["closing_time"]==clock[0] and data["local_qa"]
+    assert data["closing_time"] == clock[0]
+    # A simulated lesson in the standard suite must not opt into the local QA clock.
+    assert data["local_qa"] is (os.environ["DJANGO_SETTINGS_MODULE"] == "classroom_settings")
 
 
 @pytest.mark.parametrize("shared,teacher,learner,covered,expected",[
