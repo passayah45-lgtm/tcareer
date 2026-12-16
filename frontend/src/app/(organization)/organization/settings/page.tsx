@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { FormEvent, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
@@ -62,18 +64,12 @@ export default function OrganizationSettingsPage() {
       {!settings ? <OrgEmptyState title="Loading settings" body="Organization settings are being loaded." /> : (
         <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
           <form onSubmit={save} className="rounded-xl border border-border bg-card p-5 space-y-4">
-            <h2 className="font-semibold">Organization profile</h2>
-            <label className="block text-sm">
-              Name
-              <input className="input mt-1" value={name} onChange={(event) => setName(event.target.value)} />
+            <h2 className="font-semibold">Organization profile</h2><RequiredFieldsKey/>
+            <label className="block text-sm"><span>Name<FieldMark required={true}/></span><input aria-required={true} className="input mt-1" value={name} onChange={(event) => setName(event.target.value)} />
             </label>
-            <label className="block text-sm">
-              Website
-              <input className="input mt-1" value={websiteUrl} onChange={(event) => setWebsiteUrl(event.target.value)} />
+            <label className="block text-sm"><span>Website<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={websiteUrl} onChange={(event) => setWebsiteUrl(event.target.value)} />
             </label>
-            <label className="block text-sm">
-              Country code
-              <input className="input mt-1" value={countryCode} maxLength={2} onChange={(event) => setCountryCode(event.target.value.toUpperCase())} />
+            <label className="block text-sm"><span>Country code<FieldMark required={false}/></span><input aria-required={false} className="input mt-1" value={countryCode} maxLength={2} onChange={(event) => setCountryCode(event.target.value.toUpperCase())} />
             </label>
             <button disabled={saving} className="btn-base btn-primary">{saving ? "Saving..." : "Save settings"}</button>
           </form>

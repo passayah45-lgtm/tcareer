@@ -1,0 +1,25 @@
+name: tcareer-local-classroom
+services:
+  media:
+    restart: "on-failure:3"
+    build: .
+    env_file: ${CLASSROOM_ENV_FILE:?Set the private local environment file}
+    environment:
+      TCAREER_WORKSPACE_REVIEW: ${TCAREER_WORKSPACE_REVIEW:-0}
+      TCAREER_ACADEMIC_REVIEW: ${TCAREER_ACADEMIC_REVIEW:-0}
+      CLASSROOM_MEDIA_IP: ${CLASSROOM_MEDIA_IP:?Host-only media adapter required}
+    ports:
+      - "127.0.0.1:7890:7890"
+      - "${CLASSROOM_MEDIA_IP}:7882:7882/udp"
+      - "${CLASSROOM_MEDIA_IP}:7881:7881"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [classroom]
+networks:
+  classroom:
+    ipam:
+      config:
+        - subnet: 192.168.238.0/28

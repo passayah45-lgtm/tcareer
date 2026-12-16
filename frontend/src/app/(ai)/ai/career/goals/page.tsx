@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useEffect, useState } from "react";
 import { createCareerGoal, getCareerGoals, updateCareerGoal } from "@/lib/api/ai.api";
 import type { AICareerGoal } from "@/types/ai.types";
@@ -60,9 +63,9 @@ export default function AICareerGoalsPage() {
           <p className="text-sm text-muted-foreground">Track target roles, milestones, progress, and coaching history.</p>
         </header>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <section className="card p-5">
+        <section className="card p-5"><RequiredFieldsKey/>
           <div className="flex flex-col gap-3 md:flex-row">
-            <input className="input" value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
+            <FormField label="Target career role"><input aria-required={true} className="input" value={targetRole} onChange={(event) => setTargetRole(event.target.value)} /></FormField>
             <button className="btn-base btn-primary" disabled={busy !== ""} onClick={() => void addGoal()}>{busy === "create" ? "Creating..." : "Create goal"}</button>
           </div>
         </section>

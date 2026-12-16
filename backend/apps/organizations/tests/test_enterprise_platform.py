@@ -1,4 +1,7 @@
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from django.db import connections, IntegrityError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.files.base import ContentFile
 from django.core.management import call_command
@@ -65,6 +68,40 @@ def enterprise_org():
     }
 
 
+def test_summary_projections_respect_tenant_scope_and_preserve_audit_history(api_client, enterprise_org):
+    org = enterprise_org["organization"]
+    manager = enterprise_org["admin"]
+    viewer = enterprise_org["student"]
+    membership = enterprise_org["student_membership"]
+    membership.role = OrganizationRole.REPORT_VIEWER
+    membership.save(update_fields=["role"])
+    job = BulkImportJob.objects.create(organization=org, import_type="students", created_by=manager)
+    event = AuditLog.objects.create(organization_id=org.id, action="example", metadata={
+        "severity": "warning", "internal_remarks": "private synthetic note",
+    })
+    foreign = Organization.objects.create(name="Separate faculty", organization_type=OrganizationType.ENTERPRISE)
+    AuditLog.objects.create(organization_id=foreign.id, action="foreign-event")
+    dash = reverse("organizations:enterprise-dashboard", args=[org.id])
+    api_client.force_authenticate(viewer)
+    data = api_client.get(dash).json()["data"]
+    assert data["recent_imports"] == []
+    assert [r["action"] for r in data["recent_audit_activity"]] == ["example"]
+    assert data["recent_audit_activity"][0]["metadata"] == {"severity": "warning"}
+    assert api_client.get(reverse("organizations:enterprise-import-jobs", args=[org.id])).status_code == 403
+    assert api_client.get(reverse("organizations:enterprise-dashboard", args=[foreign.id])).status_code == 403
+    membership.status = "removed"
+    membership.save(update_fields=["status"])
+    assert api_client.get(dash).status_code == 403
+    api_client.force_authenticate(manager)
+    data = api_client.get(dash).json()["data"]
+    assert [r["id"] for r in data["recent_imports"]] == [str(job.id)]
+    for route, key in [("organization-recruiter-settings", "recent_audit_activity"), ("enterprise-audit-center", "events")]:
+        response = api_client.get(reverse("organizations:" + route, args=[org.id]))
+        assert response.json()["data"][key][0]["metadata"] == {"severity": "warning"}
+    event.refresh_from_db()
+    assert event.metadata["internal_remarks"] == "private synthetic note"
+
+
 def test_enterprise_dashboard_returns_hierarchy_branding_policy(api_client, enterprise_org):
     api_client.force_authenticate(user=enterprise_org["admin"])
     Department.objects.create(organization=enterprise_org["organization"], name="Data")
@@ -77,6 +114,180 @@ def test_enterprise_dashboard_returns_hierarchy_branding_policy(api_client, ente
     assert data["hierarchy"]["departments"] == 1
     assert "analytics" in data
     assert data["can_manage"] is True
+
+
+def test_historical_import_public_contract_and_download(api_client, enterprise_org, tmp_path, settings):
+    settings.MEDIA_ROOT = tmp_path
+    org = enterprise_org["organization"]
+    marker = "private-operation-marker"
+    job = BulkImportJob.objects.create(
+        organization=org, import_type="departments", status="completed", success_count=1, error_count=2,
+        source_filename=marker, failure_reason=marker, preview_rows=[{"private": marker}],
+        partial_success_report=[{"private": marker, "created_count": 1}],
+        error_report=[{"row": 2, "field": "name", "message": "name is required."},
+                      {"row": 3, "field": marker, "message": marker}],
+    )
+    job.error_file.save("old.csv", ContentFile(marker.encode()))
+    job.summary_file.save("old-summary.csv", ContentFile(marker.encode()))
+    api_client.force_authenticate(enterprise_org["admin"])
+    history = reverse("organizations:enterprise-import-jobs", args=[org.pk])
+    response = api_client.get(history)
+    assert response.status_code == 200 and marker.encode() not in response.content
+    entry, = response.json()["data"]
+    assert entry["outcome_message"].startswith("Some rows were imported")
+    assert entry["partial_success_report"] == [{"created_count": 1, "success_count": 1, "error_count": 2}]
+    assert entry["error_report"][0] == {"row": 2, "field": "name", "message": "Enter a value for name."}
+    assert entry["error_report"][1]["field"] == "row"
+    for key in ("error_file_url", "summary_file_url"):
+        download = api_client.get(entry[key])
+        assert download.status_code == 200 and marker.encode() not in download.content
+        assert "no-store" in download["Cache-Control"]
+    assert b"Enter a value for name." in api_client.get(entry["error_file_url"]).content
+    job.refresh_from_db()
+    assert job.failure_reason == marker
+    BulkImportJob.objects.filter(pk=job.pk).update(validation_errors=job.error_report, error_report=[])
+    historical = api_client.get(history)
+    assert historical.json()["data"][0]["error_report"] == entry["error_report"]
+    assert marker.encode() not in historical.content
+    api_client.force_authenticate(enterprise_org["student"])
+    for url in (history, entry["error_file_url"], entry["summary_file_url"]):
+        denied = api_client.get(url)
+        assert denied.status_code == 403 and set(denied.json()["errors"]) == {"detail"}
+
+
+@pytest.mark.parametrize(("csv_text", "row", "correction"), [
+    ('name\n"unfinished', 2, "quotation marks"),
+    ("name,name\nFirst,Second", 1, "distinct"),
+    ("name\nFirst,Second", 2, "number of values"),
+    ("name", 2, "at least one row"),
+])
+def test_invalid_csv_never_imports_rows(api_client, enterprise_org, settings, tmp_path, csv_text, row, correction):
+    settings.MEDIA_ROOT = tmp_path
+    org = enterprise_org["organization"]
+    api_client.force_authenticate(enterprise_org["admin"])
+    response = api_client.post(reverse("organizations:enterprise-bulk-import", args=[org.pk]),
+                               {"import_type": "departments", "csv_content": csv_text, "commit": True}, format="json")
+    assert response.status_code == 201  # A validation-result job was created, not a department.
+    entry = response.json()["data"]
+    assert entry["status"] == "failed_validation" and entry["success_count"] == 0
+    assert entry["error_report"][0]["row"] == row and correction in entry["error_report"][0]["message"]
+    assert correction.encode() in api_client.get(entry["error_file_url"]).content
+    assert not Department.objects.filter(organization=org).exists()
+
+
+def test_export_download_auth_expiry_and_cache_headers(api_client, enterprise_org, settings, tmp_path):
+    from uuid import uuid4
+    settings.MEDIA_ROOT = tmp_path
+    org = enterprise_org["organization"]
+    job = DataExportJob.objects.create(organization=org, export_type="students", status="completed",
+                                       metadata={"recipient_format": 1})
+    job.file.save("fixture.csv", ContentFile(b"local-fixture-content"))
+    route = lambda pk: reverse("organizations:enterprise-export-download", args=[org.pk, pk])
+
+    def check(pk, status):
+        response = api_client.get(route(pk))
+        assert response.status_code == status
+        for directive in ("private", "no-store"):
+            assert directive in response["Cache-Control"]
+        assert (b"local-fixture-content" in response.content) == (status == 200)
+        if status != 200:
+            assert b"trace_id" not in response.content and b"exception" not in response.content.lower()
+        return response
+
+    check(job.pk, 401)
+    api_client.force_authenticate(enterprise_org["student"])
+    check(job.pk, 403)
+    api_client.force_authenticate(enterprise_org["admin"])
+    assert "attachment;" in check(job.pk, 200)["Content-Disposition"]
+    check(uuid4(), 404)
+    job.expires_at = timezone.now() - timezone.timedelta(minutes=1)
+    job.save(update_fields=["expires_at"])
+    assert b"generate a new copy" in check(job.pk, 409).content
+
+
+def test_legacy_export_must_be_regenerated(api_client, enterprise_org, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    org = enterprise_org["organization"]
+    job = DataExportJob.objects.create(organization=org, export_type="students", file_format="csv",
+        status="completed", last_error="protected-marker", metadata={"error": "protected-marker"})
+    job.file.save("old.csv", ContentFile(b"protected-marker"))
+    api_client.force_authenticate(enterprise_org["admin"])
+    resp = api_client.get(reverse("organizations:enterprise-exports", args=[org.pk]))
+    assert b"protected-marker" not in resp.content
+    assert not resp.json()["data"][0]["file_url"]
+    url = reverse("organizations:enterprise-export-download", args=[org.pk, job.pk])
+    assert api_client.get(url).status_code == 409
+    current = EnterpriseOrganizationService.queue_export(actor=enterprise_org["admin"], organization=org,
+                                                          export_type="students", file_format="csv")
+    EnterpriseOrganizationService.process_export(current)
+    url = reverse("organizations:enterprise-export-download", args=[org.pk, current.pk])
+    assert api_client.get(url).status_code == 200
+    viewer = UserFactory()
+    OrganizationMembership.objects.create(organization=org, user=viewer, role=OrganizationRole.REPORT_VIEWER)
+    api_client.force_authenticate(viewer)
+    assert api_client.get(url).status_code == 403
+
+
+def test_failed_export_keeps_diagnostics_protected(api_client, enterprise_org, monkeypatch):
+    org = enterprise_org["organization"]
+    actor = enterprise_org["admin"]
+    service = EnterpriseOrganizationService
+    export = service.queue_export(actor=actor, organization=org, export_type="students", file_format="csv", correlation="private-trace")
+    def unavailable(*args):
+        raise OSError("private-storage-detail")
+    monkeypatch.setattr(service, "export_rows", unavailable)
+    service.process_export(export)
+    export.refresh_from_db()
+    assert export.status == "failed" and export.last_error == "OSError"
+    report = service.queue_report(actor=actor, organization=org, report_type="organization_summary_report", correlation="private-trace")
+    service.process_report(report)
+    report.refresh_from_db()
+    assert report.status == "failed"
+    api_client.force_authenticate(actor)
+    for name in ("enterprise-exports", "enterprise-reports", "enterprise-worker-jobs"):
+        response = api_client.get(reverse("organizations:" + name, args=[org.pk]))
+        assert response.status_code == 200
+        for private in (b"private-storage-detail", b"private-trace", b"OSError", b"failure_reason", b"last_error"):
+            assert private not in response.content
+
+
+def test_partial_row_rollback_and_safe_feedback(api_client, enterprise_org, monkeypatch):
+    org = enterprise_org["organization"]
+    original = Department.objects.update_or_create
+    def write(**kwargs):
+        result = original(**kwargs)
+        if kwargs["name"] == "Unavailable":
+            raise IntegrityError("private-operation-marker")
+        return result
+    monkeypatch.setattr(Department.objects, "update_or_create", write)
+    api_client.force_authenticate(enterprise_org["admin"])
+    args = {"import_type":"departments","csv_content":"name\nReady\nUnavailable","commit":True}
+    url = reverse("organizations:enterprise-bulk-import", args=[org.pk])
+    response = api_client.post(url, args, format="json")
+    assert response.status_code == 201 and b"private-operation-marker" not in response.content
+    result = response.json()["data"]
+    assert (result["success_count"], result["error_count"]) == (1, 1)
+    assert result["error_report"][0]["row"] == 3
+    assert result["outcome_message"].startswith("Some rows were imported")
+    assert list(org.departments.values_list("name", flat=True)) == ["Ready"]
+    assert api_client.post(url, args, format="json").json()["data"]["id"] == result["id"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_commits_process_one_import(enterprise_org, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    barrier = Barrier(2)
+    def submit():
+        try:
+            barrier.wait(timeout=10)
+            return EnterpriseOrganizationService.bulk_import(actor=enterprise_org["admin"],
+                organization=enterprise_org["organization"], csv_content="name\nDuplicate check", import_type="departments", commit=True).pk
+        finally:
+            connections.close_all()
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        jobs = [workers.submit(submit) for _ in range(2)]
+        assert jobs[0].result(timeout=15) == jobs[1].result(timeout=15)
+    assert enterprise_org["organization"].bulk_imports.count() == 1
 
 
 def test_enterprise_dashboard_denies_non_admin_member(api_client, enterprise_org):

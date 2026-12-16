@@ -1,5 +1,7 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+import { FormField } from "@/components/shared/FormField";
 import Link from "next/link";
 import { useState } from "react";
 import { analyzeRecruiterCandidate, compareRecruiterCandidates, rankRecruiterCandidates } from "@/lib/api/ai.api";
@@ -70,18 +72,18 @@ export default function AIRecruiterCandidatesPage() {
 
         <section className="grid gap-6 lg:grid-cols-[0.8fr_1fr]">
           <div className="card p-5">
-            <h2 className="font-semibold">Inputs</h2>
+            <h2 className="font-semibold">Inputs</h2><RequiredFieldsKey/>
             <div className="mt-4 space-y-3">
-              <input className="input w-full" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" />
-              <input className="input w-full" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Job ID" />
-              <input className="input w-full" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} placeholder="Single candidate ID" />
-              <textarea className="input min-h-24 w-full" value={candidateIds} onChange={(event) => setCandidateIds(event.target.value)} placeholder="Candidate IDs for ranking/comparison, comma-separated" />
-              <select className="input w-full" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}>
+              <FormField label="Organization ID"><input aria-required={false} className="input w-full" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" /></FormField>
+              <FormField label="Job ID for ranking"><input aria-required={true} className="input w-full" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Job ID" /></FormField>
+              <FormField label="Candidate ID for analysis"><input aria-required={true} className="input w-full" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} placeholder="Single candidate ID" /></FormField>
+              <FormField label="Candidate IDs for ranking or comparison"><textarea aria-required={true} className="input min-h-24 w-full" value={candidateIds} onChange={(event) => setCandidateIds(event.target.value)} placeholder="Candidate IDs for ranking/comparison, comma-separated" /></FormField>
+              <FormField label="Rank candidates by"><select aria-required={false} className="input w-full" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}>
                 <option value="best_fit">Best fit</option>
                 <option value="highest_confidence">Highest confidence</option>
                 <option value="highest_growth_potential">Highest growth potential</option>
                 <option value="highest_learning_activity">Highest learning activity</option>
-              </select>
+              </select></FormField>
               <div className="flex flex-wrap gap-2">
                 <button className="btn-base btn-primary" disabled={busy !== "" || !candidateId.trim()} onClick={() => void run("analysis")}>{busy === "analysis" ? "Analyzing..." : "Analyze"}</button>
                 <button className="btn-base btn-secondary" disabled={busy !== "" || !jobId.trim() || splitIds(candidateIds).length === 0} onClick={() => void run("ranking")}>Rank</button>

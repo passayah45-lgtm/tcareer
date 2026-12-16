@@ -4,6 +4,7 @@ from django.core.management.base import CommandError
 from django.test import override_settings
 
 from apps.analytics.models import AnalyticsEvent
+from apps.audit.models import AuditLog
 from apps.careers.models import Portfolio, Resume
 from apps.jobs.management.commands.recruiter_demo import SOURCE
 from apps.jobs.models import Interview, JobApplication, JobListing, SavedCandidate, TalentPool
@@ -68,9 +69,12 @@ def test_seed_recruiter_demo_is_idempotent(monkeypatch):
 def test_reset_recruiter_demo_removes_demo_data(monkeypatch):
     enable_demo(monkeypatch)
     call_command("seed_recruiter_demo")
+    history = set(AuditLog.objects.filter(metadata__source=SOURCE).values_list("pk", flat=True))
+    assert history
 
     call_command("reset_recruiter_demo")
 
+    assert set(AuditLog.objects.filter(pk__in=history).values_list("pk", flat=True)) == history
     assert not User.objects.filter(email__endswith="@tcareer.demo").exists()
     assert not Organization.objects.filter(slug__in=["technova-africa-demo", "conakry-digital-university-demo"]).exists()
     assert not JobApplication.objects.filter(source=SOURCE).exists()

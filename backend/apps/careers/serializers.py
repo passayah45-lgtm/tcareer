@@ -13,6 +13,7 @@ from rest_framework import serializers
 from apps.certificates.models import Certificate
 from apps.courses.models import Enrollment, EnrollmentStatus
 from common.uploads import UploadValidationService
+from common.privacy import PrivacyService
 from .models import (
     CareerResume,
     Portfolio,
@@ -70,7 +71,7 @@ class PortfolioProjectSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
-    def get_media(self, obj):
+    def get_media(self, obj) -> list[dict]:
         media = obj.media.all()
         request = self.context.get("request")
         if not request or request.user != obj.portfolio.user:
@@ -226,19 +227,19 @@ class PublicPortfolioSerializer(serializers.ModelSerializer):
             "certificates", "completed_courses", "career_tracks",
         ]
 
-    def get_certificates(self, obj):
+    def get_certificates(self, obj) -> list[dict]:
         certs = Certificate.objects.filter(
             user=obj.user, is_revoked=False
         ).select_related("course").order_by("-issued_at")
         return PublicCertificateSerializer(certs, many=True).data
 
-    def get_completed_courses(self, obj):
+    def get_completed_courses(self, obj) -> list[dict]:
         enrollments = Enrollment.objects.filter(
             user=obj.user, status=EnrollmentStatus.COMPLETED
         ).select_related("course").order_by("-completed_at")
         return PublicCompletedCourseSerializer(enrollments, many=True).data
 
-    def get_career_tracks(self, obj):
+    def get_career_tracks(self, obj) -> list[dict]:
         from apps.tracks.serializers import UserTrackEnrollmentSerializer
         from apps.tracks.models import UserTrackEnrollment
         track_enrollments = UserTrackEnrollment.objects.filter(
@@ -246,23 +247,24 @@ class PublicPortfolioSerializer(serializers.ModelSerializer):
         ).select_related("track").order_by("-created_at")
         return UserTrackEnrollmentSerializer(track_enrollments, many=True).data
 
-    def get_education(self, obj):
+    def get_education(self, obj) -> list:
         resume = CareerResume.objects.filter(user=obj.user, is_default=True, is_archived=False).first()
         return resume.education if resume else []
 
-    def get_experience(self, obj):
+    def get_experience(self, obj) -> list:
         resume = CareerResume.objects.filter(user=obj.user, is_default=True, is_archived=False).first()
         return resume.experience if resume else []
 
-    def get_availability(self, obj):
+    def get_availability(self, obj) -> dict:
         return {
             "remote_preference": obj.remote_preference,
             "relocation_willingness": obj.relocation_willingness,
             "preferred_work_country": obj.preferred_work_country,
         }
 
-    def get_open_to_work(self, obj):
-        return obj.visibility == VisibilityChoice.PUBLIC
+    def get_open_to_work(self, obj) -> bool:
+        # The setting names recruiters, not anonymous portfolio visitors.
+        return self.context.get("owner") == obj.user_id and PrivacyService.open_to_work(obj.user)
 
 
 class RecruiterPortfolioSerializer(PublicPortfolioSerializer):
@@ -277,27 +279,30 @@ class RecruiterPortfolioSerializer(PublicPortfolioSerializer):
     project_count = serializers.SerializerMethodField()
     profile_completeness = serializers.SerializerMethodField()
 
+    def get_open_to_work(self, obj) -> bool:
+        return PrivacyService.open_to_work(obj.user)
+
     class Meta(PublicPortfolioSerializer.Meta):
         fields = PublicPortfolioSerializer.Meta.fields + [
             "certificate_count", "completed_course_count",
             "skill_count", "project_count", "profile_completeness",
         ]
 
-    def get_certificate_count(self, obj):
+    def get_certificate_count(self, obj) -> int:
         return Certificate.objects.filter(user=obj.user, is_revoked=False).count()
 
-    def get_completed_course_count(self, obj):
+    def get_completed_course_count(self, obj) -> int:
         return Enrollment.objects.filter(
             user=obj.user, status=EnrollmentStatus.COMPLETED
         ).count()
 
-    def get_skill_count(self, obj):
+    def get_skill_count(self, obj) -> int:
         return obj.skills.count()
 
-    def get_project_count(self, obj):
+    def get_project_count(self, obj) -> int:
         return obj.projects.count()
 
-    def get_profile_completeness(self, obj):
+    def get_profile_completeness(self, obj) -> int:
         """
         Returns a completeness score from 0-100.
         Used by recruiters to assess how complete a profile is.
@@ -402,13 +407,13 @@ class ResumeSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "pdf_url", "last_generated_at", "created_at", "updated_at"]
 
-    def get_certificates(self, obj):
+    def get_certificates(self, obj) -> list[dict]:
         certs = Certificate.objects.filter(
             user=obj.user, is_revoked=False
         ).select_related("course").order_by("-issued_at")
         return PublicCertificateSerializer(certs, many=True).data
 
-    def get_skills(self, obj):
+    def get_skills(self, obj) -> list[dict]:
         try:
             portfolio = obj.user.portfolio
             return PortfolioSkillSerializer(
@@ -513,10 +518,10 @@ class CareerResumeSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
-    def get_ai_reviews(self, obj):
+    def get_ai_reviews(self, obj) -> list[dict]:
         return ResumeAIReviewSerializer(obj.ai_reviews.all()[:5], many=True).data
 
-    def get_analytics_summary(self, obj):
+    def get_analytics_summary(self, obj) -> dict:
         return {
             "views": obj.analytics.filter(event_type=ResumeAnalytics.EventType.VIEWED_BY_RECRUITER).count(),
             "downloads": obj.analytics.filter(event_type=ResumeAnalytics.EventType.DOWNLOADED).count(),

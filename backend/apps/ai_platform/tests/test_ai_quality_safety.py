@@ -134,3 +134,22 @@ def test_malicious_prompt_is_blocked_by_ai_service():
 
     with pytest.raises(PermissionError):
         AIService.generate_text(user=user, feature=AIFeature.CHAT, input_text="<script>alert(1)</script>")
+
+
+def test_quality_dashboard_distinguishes_personal_and_platform_data(api_client):
+    learner, instructor, admin = (UserFactory(role=r) for r in ("student", "instructor", "admin"))
+    AIRequest.objects.create(user=learner, feature=AIFeature.CHAT, status="failed")
+    AIRequest.objects.create(user=instructor, feature=AIFeature.CHAT, status="blocked")
+    for actor in (learner, instructor, admin):
+        api_client.force_authenticate(user=actor)
+        links = api_client.get("/api/v1/staff/workspaces/").data["navigation"]["links"]
+        assert ("AI evaluation" in links) == (actor != learner)
+        assert ("LMS Review" in links) == (actor == admin)  # Existing global oversight only.
+        result = api_client.get(reverse("ai_platform:quality-dashboard"))
+        assert result.status_code == 200
+        if actor == admin:
+            assert "audit_exports" in result.data and "reviewer_queue" in result.data
+            assert result.data["request_count"] == 2
+        else:
+            assert result.data == {"request_count": 1, "failure_rate": int(actor == learner),
+                                   "blocked_rate": int(actor == instructor), "feedback": {"total": 0}}

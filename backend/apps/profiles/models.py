@@ -1,9 +1,59 @@
 from django.conf import settings
 from django.db import models
 from common.models import BaseModel
+from .calendar_models import CalendarDay, CalendarWindow, TeachingCalendar  # noqa: F401
+from .education_models import EnglishResource, PracticeAttempt, StudySequence, TeacherRating, RatingEvent  # noqa: F401
+from .postlesson_models import LessonReportVersion  # noqa: F401
+from .booking_models import TrialActivity, TrialBooking, TrialProposal, TrialRequest  # noqa: F401
+from .shared_schedule import LessonSchedule  # noqa: F401
 
 
 # ── Shared enums ──────────────────────────────────────────────────────────────
+
+class LanguageTeachingOffer(BaseModel):
+    instructor = models.ForeignKey("InstructorProfile", on_delete=models.CASCADE)
+    language = models.ForeignKey("geo.Language", on_delete=models.PROTECT)
+    display_name = models.CharField(max_length=80)
+    biography = models.CharField(max_length=1000)
+    qualifications = models.CharField(max_length=400)
+    experience_years = models.PositiveSmallIntegerField()
+    levels = models.JSONField()
+    specializations = models.JSONField()
+    exam_codes = models.JSONField(default=list, blank=True)
+    trial_minutes = models.PositiveSmallIntegerField()
+    price = models.DecimalField(max_digits=11, decimal_places=3)
+    currency = models.ForeignKey("geo.Currency", on_delete=models.PROTECT)
+    timezone = models.CharField(max_length=64)
+    opted_in = models.BooleanField(default=False)
+    state = models.CharField(max_length=12, default="draft")
+    revision = models.PositiveIntegerField(default=1)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    reviewed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        permissions = [("review_english_offer", "Review English teaching capability and public offers")]
+        constraints = [
+            models.UniqueConstraint(fields=["instructor", "language"], name="unique_instructor_language_offer"),
+            models.CheckConstraint(condition=models.Q(price__gte=0, trial_minutes__gte=5, trial_minutes__lte=120),
+                                   name="teaching_offer_valid_terms"),
+            models.CheckConstraint(condition=models.Q(state="draft") | models.Q(
+                state__in=["approved", "published", "suspended", "rejected", "updates"], reviewer__isnull=False,
+                reviewed_at__isnull=False), name="teaching_offer_review_state"),
+        ]
+        indexes = [models.Index(fields=["language","state","opted_in"])]
+
+
+class TeachingOfferCorrection(BaseModel):
+    offer = models.ForeignKey(LanguageTeachingOffer, related_name="correction_requests", on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    items = models.JSONField()
+    deadline = models.DateField(null=True, blank=True)
+    confidential_note = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["offer", "revision"], name="english_correction_per_revision")]
+
 
 class VerificationStatus(models.TextChoices):
     PENDING = "pending", "Pending"
@@ -373,6 +423,27 @@ class RecruiterProfile(BaseModel):
 
 # ── Learner Profile ───────────────────────────────────────────────────────────
 
+class LearnerLanguageProfile(BaseModel):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    language = models.ForeignKey("geo.Language", on_delete=models.PROTECT)
+    current_level = models.CharField(max_length=32, null=True)
+    target_level = models.CharField(max_length=32)
+    is_primary = models.BooleanField(default=False)
+    weekly_sessions = models.PositiveSmallIntegerField(null=True)
+    goal = models.CharField(max_length=32)
+    skills = models.JSONField(default=list)
+    preferences = models.JSONField(default=list)
+    schedule = models.CharField(max_length=120)
+    timezone = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "language"], name="unique_learner_language"),
+            models.UniqueConstraint(fields=["user"], condition=models.Q(is_primary=True),
+                                    name="one_primary_learning_language"),
+        ]
+
+
 class LearnerProfile(BaseModel):
     # Extended profile for students and learners.
     # Holds career preferences and availability for recruiter search.
@@ -443,3 +514,33 @@ class LearnerProfile(BaseModel):
 
     def __str__(self):
         return f"LearnerProfile({self.user.email})"
+
+
+from .classroom_models import Classroom, ClassroomEvent, ClassroomLease  # noqa: E402,F401
+
+
+class EnglishConversation(BaseModel):
+    learner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    offer = models.ForeignKey(LanguageTeachingOffer, on_delete=models.PROTECT)
+    blocked = models.BooleanField(default=False)
+    sequence = models.PositiveIntegerField(default=0)
+    learner_read = models.PositiveIntegerField(default=0)
+    teacher_read = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["learner", "offer"], name="english_chat_pair")]
+
+
+class EnglishMessage(BaseModel):
+    conversation = models.ForeignKey(EnglishConversation, on_delete=models.PROTECT, related_name="messages")
+    from_teacher = models.BooleanField()
+    sequence = models.PositiveIntegerField()
+    request_key = models.UUIDField()
+    body = models.CharField(max_length=2000)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["conversation", "sequence"], name="english_chat_order"),
+            models.UniqueConstraint(fields=["conversation", "from_teacher", "request_key"], name="english_chat_retry"),
+            models.CheckConstraint(condition=models.Q(sequence__gt=0) & ~models.Q(body=""), name="english_chat_content"),
+        ]

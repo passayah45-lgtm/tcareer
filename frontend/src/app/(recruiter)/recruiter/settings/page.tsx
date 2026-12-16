@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
 import {
@@ -100,8 +103,8 @@ function SettingsContent() {
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between mb-4">
           <h2 className="font-semibold">Members and roles</h2>
           {settings.can_manage && (
-            <form onSubmit={invite} className="flex gap-2">
-              <input className="input" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="recruiter@example.com" type="email" />
+            <form onSubmit={invite} className="flex gap-2"><RequiredFieldsKey/>
+              <FormField label="Team member email"><input aria-required={true} className="input" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="recruiter@example.com" type="email" /></FormField>
               <button disabled={saving} className="btn-base btn-primary" type="submit">Invite</button>
             </form>
           )}
@@ -114,9 +117,9 @@ function SettingsContent() {
                 <p className="text-xs text-muted-foreground">{member.user_email} - {member.status}</p>
               </div>
               <div className="flex gap-2">
-                <select disabled={!settings.can_manage} className="input-sm border rounded" value={member.role} onChange={(event) => changeRole(member.id, event.target.value)}>
+                <FormField label="Team member role"><select aria-required={true} disabled={!settings.can_manage} className="input-sm border rounded" value={member.role} onChange={(event) => changeRole(member.id, event.target.value)}>
                   {[member.role, ...MEMBER_ROLES.filter((role) => role !== member.role)].map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
-                </select>
+                </select></FormField>
                 {settings.can_manage && <button onClick={() => removeMember(member.id)} className="btn-sm btn-secondary">Remove</button>}
               </div>
             </div>

@@ -95,10 +95,10 @@ export async function getReviewerDashboard(): Promise<ReviewerDashboard> {
   return res.data.data;
 }
 
-export async function getReviewerQueue(params?: Record<string, string>): Promise<{ count: number; results: ReviewAssignment[] }> {
+export async function getReviewerQueue(params?: Record<string, string>): Promise<{ count: number; next:boolean; results: ReviewAssignment[] }> {
   const search = new URLSearchParams(params ?? {});
   const res = await api.get<ApiResponse<ReviewAssignment[]>>(`/courses/reviewer/queue/?${search.toString()}`);
-  return { count: res.data.meta.count || 0, results: res.data.data as ReviewAssignment[] };
+  return { count: res.data.meta.count || 0, next:Boolean(res.data.meta.next), results: res.data.data as ReviewAssignment[] };
 }
 
 export async function createReviewAssignment(payload: {
@@ -168,6 +168,11 @@ export async function reviewLesson(
 ): Promise<Lesson> {
   const res = await api.post<ApiResponse<Lesson>>(`/courses/${courseId}/lessons/${lessonId}/review/`, payload);
   return res.data.data;
+}
+
+export async function getReviewLessonPreview(lesson: string, course: string | null) {
+  type Preview = {course:string;course_title:string;title:string;content:string;type:string;status:string};
+  return (await api.get<ApiResponse<Preview>>(`/courses/reviewer/lessons/${lesson}/preview/`, {params: course ? {course} : {}})).data.data;
 }
 
 export async function structuredLessonReview(
@@ -298,9 +303,17 @@ export async function enroll(courseId: string): Promise<Enrollment> {
   return res.data.data;
 }
 
-export async function getMyEnrollments(): Promise<PaginatedCourses> {
-  const res = await api.get<ApiResponse<Enrollment[]>>("/courses/enrollments/");
-  return { count: res.data.meta.count || 0, next: res.data.meta.next || null, previous: res.data.meta.previous || null, results: res.data.data as unknown as Course[] };
+export async function getMyEnrollments(course?: string) {
+  const res = await api.get<ApiResponse<Enrollment[]>>("/courses/enrollments/", {params: {course}});
+  return { count: res.data.meta.count || 0, next: res.data.meta.next || null, previous: res.data.meta.previous || null, results: res.data.data };
+}
+
+export async function getCourseParticipation(id: string) {
+  return (await api.get<ApiResponse<{enrollment: string | null; can_enroll: boolean; learner: boolean; can_preview: boolean}>>(`/courses/${id}/participation/`)).data.data;
+}
+
+export async function getAcademicPreview(id: string) {
+  return (await api.get<ApiResponse<{title: string; lessons: {title: string; type: string; text: string}[]}>>(`/courses/${id}/academic-preview/`)).data.data;
 }
 
 export async function updateProgress(courseId: string, lessonId: string, watchPercentage: number, lastPositionSeconds?: number): Promise<void> {

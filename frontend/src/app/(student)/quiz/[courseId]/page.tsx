@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
 import { useAuthStore } from "@/stores/auth.store";
 import { getQuizQuestions, canAttemptQuiz, submitQuiz, getAttemptHistory } from "@/lib/api/assessments.api";
@@ -96,7 +96,7 @@ function ResultsView({ result, courseId, onRetake }: { result: QuizResult; cours
         <ScoreRing percentage={result.percentage} passed={result.passed} />
         <div className="mt-4 space-y-1">
           <p className="text-lg font-bold">{result.passed ? "You passed!" : "Not quite there yet"}</p>
-          <p className="text-sm text-muted-foreground">{result.score} out of {result.total_questions} correct · Pass threshold: {result.pass_threshold}%</p>
+          <p className="text-sm text-muted-foreground">{result.score} out of {result.total_questions} correct{result.pass_threshold != null && ` · Pass threshold: ${result.pass_threshold}%`}</p>
           <p className="text-xs text-muted-foreground">Attempt {result.attempt_number}</p>
         </div>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
@@ -128,6 +128,7 @@ function ResultsView({ result, courseId, onRetake }: { result: QuizResult; cours
           {result.question_results.map((qr, i) => (
             <QuestionResultCard key={qr.question_id} result={qr} index={i} />
           ))}
+          {!result.question_results.length && <p>Detailed feedback is unavailable for this earlier attempt. Your score is preserved.</p>}
         </div>
       </div>
     </div>
@@ -146,7 +147,7 @@ function QuizView({ meta, courseId, onSubmit }: { meta: QuizMeta; courseId: stri
   async function handleSubmit() {
     if (!allAnswered) { setError("Answer all " + total + " questions before submitting."); return; }
     setSubmitting(true); setError("");
-    try { const result = await submitQuiz(courseId, answers); onSubmit(result); }
+    try { const result = await submitQuiz(courseId, answers, meta.start_id); onSubmit(result); }
     catch { setError("Submission failed. Check your connection and try again."); setSubmitting(false); }
   }
 
@@ -165,7 +166,8 @@ function QuizView({ meta, courseId, onSubmit }: { meta: QuizMeta; courseId: stri
       <div className="border border-border rounded-xl p-5 bg-card min-h-64">
         <p className="font-medium mb-5 text-base leading-relaxed">{q.question_text}</p>
         <div className="space-y-2">
-          {q.options.filter(opt => opt.trim()).map((opt, i) => {
+          {q.options.map((opt, i) => {
+            if (!opt.trim()) return null;
             const selected = answers[q.id] === i;
             return (
               <button key={i} onClick={() => setAnswers(prev => ({ ...prev, [q.id]: i }))}
@@ -205,26 +207,31 @@ function QuizView({ meta, courseId, onSubmit }: { meta: QuizMeta; courseId: stri
   );
 }
 
-export default function QuizPage({ params }: { params: { courseId: string } }) {
+export default function QuizPage() {
+  const identity = useAuthStore(state => state.user?.id);
+  return <LearnerQuiz key={identity ?? "guest"} />;
+}
+
+function LearnerQuiz() {
+  const params = useParams<{ courseId: string }>();
   const { isAuthenticated, isLoading } = useAuthStore();
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("loading");
   const [meta, setMeta] = useState<QuizMeta | null>(null);
   const [result, setResult] = useState<QuizResult | null>(null);
   const [lockReason, setLockReason] = useState("");
-  const [latestAttempt, setLatestAttempt] = useState<QuizResult | null>(null);
+  const [history, setHistory] = useState<QuizResult[]>([]);
+  const latestAttempt = history[0];
 
   const load = useCallback(async () => {
     try {
-      const [canData, quizData, historyData] = await Promise.all([
+      const [canData, historyData] = await Promise.all([
         canAttemptQuiz(params.courseId),
-        getQuizQuestions(params.courseId),
         getAttemptHistory(params.courseId).catch(() => []),
       ]);
-      setMeta(quizData);
-      if (historyData.length > 0) setLatestAttempt(historyData[0]);
+      setHistory(historyData);
       if (!canData.can_attempt) { setLockReason(canData.reason); setPhase("locked"); }
-      else setPhase("quiz");
+      else { setMeta(await getQuizQuestions(params.courseId)); setPhase("quiz"); }
     } catch {
       setLockReason("Could not load the quiz. Make sure you are enrolled in this course.");
       setPhase("locked");
@@ -270,7 +277,11 @@ export default function QuizPage({ params }: { params: { courseId: string } }) {
           </div>
         )}
         {phase === "quiz" && meta && <QuizView meta={meta} courseId={params.courseId} onSubmit={(r) => { setResult(r); setPhase("results"); }} />}
-        {phase === "results" && result && <ResultsView result={result} courseId={params.courseId} onRetake={() => { setResult(null); setPhase("quiz"); }} />}
+        {history.length > 0 && <details className="my-4"><summary>Previous attempts ({history.length})</summary>
+          <ul>{history.map(attempt=><li key={attempt.id}><button type="button" className="btn-base" onClick={()=>{setResult(attempt);setPhase("results");}}>
+            Review attempt {attempt.attempt_number}: {attempt.percentage}%</button></li>)}</ul>
+        </details>}
+        {phase === "results" && result && <ResultsView result={result} courseId={params.courseId} onRetake={() => { setResult(null); setPhase("loading"); void load(); }} />}
       </main>
     </>
   );

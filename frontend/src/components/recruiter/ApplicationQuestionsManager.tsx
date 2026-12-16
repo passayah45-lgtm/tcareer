@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
@@ -130,9 +132,9 @@ export function ApplicationQuestionsManager({ organizationId, jobId }: Props) {
 
       {error && <div className="alert-error mt-4">{error}</div>}
 
-      <form onSubmit={submit} className="mt-5 grid gap-3">
+      <form onSubmit={submit} className="mt-5 grid gap-3"><RequiredFieldsKey/>
         <label className="grid gap-1 text-sm">
-          <span className="font-medium">Question</span>
+          <span className="font-medium">Question<FieldMark required={true}/></span>
           <input
             className="input"
             value={form.question_text}
@@ -142,8 +144,8 @@ export function ApplicationQuestionsManager({ organizationId, jobId }: Props) {
         </label>
         <div className="grid gap-3 md:grid-cols-4">
           <label className="grid gap-1 text-sm md:col-span-2">
-            <span className="font-medium">Type</span>
-            <select
+            <span className="font-medium">Type<FieldMark required={false}/></span>
+            <select aria-required={false}
               className="input"
               value={form.question_type}
               onChange={(event) => setForm((current) => ({ ...current, question_type: event.target.value as ApplicationQuestionType }))}
@@ -156,8 +158,8 @@ export function ApplicationQuestionsManager({ organizationId, jobId }: Props) {
             </select>
           </label>
           <label className="grid gap-1 text-sm">
-            <span className="font-medium">Position</span>
-            <input
+            <span className="font-medium">Position<FieldMark required={false}/></span>
+            <input aria-required={false}
               className="input"
               type="number"
               min={0}
@@ -171,12 +173,12 @@ export function ApplicationQuestionsManager({ organizationId, jobId }: Props) {
               checked={form.is_required}
               onChange={(event) => setForm((current) => ({ ...current, is_required: event.target.checked }))}
             />
-            <span>Required</span>
+            <span>Applicants must answer this question</span>
           </label>
         </div>
         {form.question_type === "multiple_choice" && (
           <label className="grid gap-1 text-sm">
-            <span className="font-medium">Choices</span>
+            <span className="font-medium">Choices<FieldMark required={true}/></span>
             <input
               className="input"
               value={(form.choices || []).join(", ")}

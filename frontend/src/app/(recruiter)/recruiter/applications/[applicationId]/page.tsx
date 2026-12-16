@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
@@ -146,7 +149,7 @@ function ApplicationDetailContent() {
     <div className="space-y-5">
       {error && <EmptyState title="Application action failed" body={error} />}
 
-      <section className="border border-border rounded-xl bg-card p-6">
+      <section className="border border-border rounded-xl bg-card p-6"><RequiredFieldsKey/>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="text-sm text-muted-foreground">{job.title} at {job.company_name}</p>
@@ -163,15 +166,15 @@ function ApplicationDetailContent() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 mt-6">
-          <select
+          <FormField label="Application stage"><select aria-required={true}
             className="input"
             value={application.stage}
             disabled={actionLoading === "stage"}
             onChange={(event) => setStage(event.target.value as ApplicationStage)}
           >
             {STAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-          <select
+          </select></FormField>
+          <FormField label="Assigned recruiter"><select aria-required={false}
             className="input"
             value={application.assigned_recruiter || ""}
             disabled={actionLoading === "assign"}
@@ -179,8 +182,8 @@ function ApplicationDetailContent() {
           >
             <option value="">Unassigned recruiter</option>
             {members.map((member) => <option key={member.id} value={member.user}>{member.user_full_name} ({member.role})</option>)}
-          </select>
-          <select
+          </select></FormField>
+          <FormField label="Hiring manager"><select aria-required={false}
             className="input"
             value={application.hiring_manager || ""}
             disabled={actionLoading === "assign"}
@@ -188,7 +191,7 @@ function ApplicationDetailContent() {
           >
             <option value="">No hiring manager</option>
             {members.map((member) => <option key={member.id} value={member.user}>{member.user_full_name} ({member.role})</option>)}
-          </select>
+          </select></FormField>
           <div className="flex gap-2">
             <button onClick={() => setStage("rejected")} disabled={actionLoading !== ""} className="btn-base btn-secondary flex-1">Reject</button>
             <button onClick={archive} disabled={actionLoading !== ""} className="btn-base btn-secondary flex-1">Archive</button>
@@ -213,8 +216,8 @@ function ApplicationDetailContent() {
           </Section>
 
           <Section title="Recruiter notes">
-            <form onSubmit={addNote} className="flex flex-col gap-2 sm:flex-row mb-4">
-              <input className="input" value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add an internal note..." />
+            <form onSubmit={addNote} className="flex flex-col gap-2 sm:flex-row mb-4"><RequiredFieldsKey/>
+              <FormField label="Internal note"><input aria-required={true} className="input" value={noteBody} onChange={(event) => setNoteBody(event.target.value)} placeholder="Add an internal note..." /></FormField>
               <button className="btn-base btn-primary" disabled={actionLoading === "note"} type="submit">Add</button>
             </form>
             {detail.notes.length === 0 ? <p className="text-sm text-muted-foreground">No notes yet.</p> : (
@@ -304,9 +307,9 @@ function ApplicationDetailContent() {
           </Section>
 
           <Section title="Schedule interview">
-            <form onSubmit={schedule} className="space-y-3">
-              <input className="input" type="datetime-local" value={interviewStart} onChange={(event) => setInterviewStart(event.target.value)} required />
-              <input className="input" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" />
+            <form onSubmit={schedule} className="space-y-3"><RequiredFieldsKey/>
+              <FormField label="Interview start (local time)"><input className="input" type="datetime-local" value={interviewStart} onChange={(event) => setInterviewStart(event.target.value)} required /></FormField>
+              <FormField label="Meeting link"><input aria-required={false} className="input" value={meetingLink} onChange={(event) => setMeetingLink(event.target.value)} placeholder="Meeting link" /></FormField>
               <button className="btn-base btn-primary w-full" disabled={actionLoading === "interview"} type="submit">Schedule</button>
             </form>
           </Section>

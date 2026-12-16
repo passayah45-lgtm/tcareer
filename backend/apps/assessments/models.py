@@ -22,14 +22,52 @@ Design decisions:
 5. attempt_number is computed at creation time and stored.
    Avoids a COUNT query on every attempt check.
 
-6. Daily attempt limiting is enforced in the service layer via Redis,
-   not the database, for performance.
+6. Submissions are serialized per enrollment; committed attempts enforce the daily limit.
 """
 
 from django.conf import settings
 from django.db import models
 
 from common.models import BaseModel
+
+
+class PlacementForm(BaseModel):
+    """A versioned, bounded item bank and raw-score rubric, independent of courses."""
+    language = models.ForeignKey("geo.Language", on_delete=models.PROTECT)
+    version = models.SlugField(max_length=40)
+    items = models.JSONField()
+    bands = models.JSONField()
+    revision = models.PositiveIntegerField(default=1)
+    state = models.CharField(max_length=10, default="draft")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", null=True)
+    reviewed_at = models.DateTimeField(null=True)
+    answer_key_approved = models.BooleanField(default=False)
+
+    class Meta:
+        permissions = [("review_english_placement", "Independently approve English placement keys and rubric")]
+        constraints = [
+            models.UniqueConstraint(fields=["language","version"], name="unique_placement_version"),
+            models.UniqueConstraint(fields=["language"], condition=models.Q(state="active"),
+                                    name="one_active_placement_form"),
+            models.CheckConstraint(condition=models.Q(state="draft") | (
+                models.Q(state__in=["active","retired"], answer_key_approved=True,
+                         reviewed_at__isnull=False, reviewer__isnull=False)
+                & ~models.Q(author=models.F("reviewer"))), name="independent_placement_approval"),
+        ]
+
+
+class PlacementAttempt(BaseModel):
+    form = models.ForeignKey(PlacementForm, on_delete=models.PROTECT)
+    learner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    operation_key = models.UUIDField()
+    responses = models.JSONField(default=dict)
+    result = models.JSONField(null=True)
+    submitted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["learner","operation_key"], name="unique_placement_start")]
+        indexes = [models.Index(fields=["learner","-created_at"])]
 
 
 class QuestionReviewStatus(models.TextChoices):
@@ -113,6 +151,25 @@ class QuizQuestion(BaseModel):
             raise ValidationError("correct_index must be between 0 and 3.")
 
 
+class QuizStart(BaseModel):
+    """Insert-only question set issued to one learner through their enrollment."""
+
+    enrollment = models.ForeignKey("courses.Enrollment", on_delete=models.PROTECT)
+    ordinal = models.PositiveIntegerField()
+    revision = models.CharField(max_length=64, editable=False)
+    grading_rule = models.CharField(max_length=64, editable=False)
+    pass_threshold = models.PositiveSmallIntegerField(editable=False)
+    questions = models.JSONField(editable=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["enrollment", "ordinal"], name="quiz_start_once")]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("An issued quiz cannot be edited.")
+        return super().save(*args, **kwargs)
+
+
 class QuizAttempt(BaseModel):
     """
     Records one student attempt at a course quiz.
@@ -128,6 +185,7 @@ class QuizAttempt(BaseModel):
         related_name="quiz_attempts",
         db_index=True,
     )
+    start = models.OneToOneField(QuizStart, null=True, editable=False, on_delete=models.PROTECT)
     answers = models.JSONField(
         help_text="Dict mapping question_id (str) to selected_index (int). Example: {'uuid': 2}"
     )

@@ -90,6 +90,8 @@ def test_storage_resume_upload_validates_file_type_and_size(api_client):
 
 
 def test_resume_download_requires_owner_or_admin(api_client):
+    from django.contrib.auth.models import Permission
+    from apps.organizations.models import Organization, OrganizationMembership, CandidateProfileUnlock
     owner = UserFactory()
     stranger = UserFactory()
     admin = AdminFactory()
@@ -108,6 +110,14 @@ def test_resume_download_requires_owner_or_admin(api_client):
 
     api_client.force_authenticate(user=admin)
     response = api_client.post(reverse("careers:career-resume-download", args=[resume.id]))
+    assert response.status_code == 403
+    org = Organization.objects.create(name="QA Resume Scope",organization_type="company")
+    OrganizationMembership.objects.create(organization=org,user=admin,role="university_admin",status="active")
+    admin.user_permissions.add(Permission.objects.get(content_type__app_label="careers",codename="view_careerresume"))
+    url = reverse("careers:career-resume-download", args=[resume.id]) + f"?organization_id={org.pk}"
+    assert api_client.post(url).status_code == 403
+    CandidateProfileUnlock.objects.create(organization=org,candidate=owner,unlocked_by=admin)
+    response = api_client.post(url)
     assert response.status_code == 200
     assert response.json()["data"]["download_url"] == "https://example.com/private.pdf"
 

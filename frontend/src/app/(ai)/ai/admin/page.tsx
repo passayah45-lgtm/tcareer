@@ -1,5 +1,6 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import { useEffect, useState } from "react";
 import { actOnAIReleaseGate, createAIAuditExport, createAIComparison, createAIReleaseGate, getAIAdminOverview, getAICostSummary, getAIEvaluations, getAIFeatureFlags, getAIProviderStatus, getAIQualityDashboard, getAIReleaseGates, getKnowledgeEmbeddingStatus, getKnowledgeIndexStatus, reindexKnowledge, runFilteredEvaluations, searchKnowledge } from "@/lib/api/ai.api";
 import type { AIAdminOverview, AICostSummary, AIEvaluationSummary, AIFeatureFlag, AIKnowledgeEmbeddingStatus, AIKnowledgeIndexStatus, AIKnowledgeSearchResult, AIProviderStatus, AIQualityDashboard, AIReleaseGate } from "@/types/ai.types";
@@ -206,7 +207,7 @@ export default function AIAdminPage() {
             <div className="rounded-lg border border-border p-3 text-sm"><strong className="block text-xl text-primary">{Math.round(Number(knowledgeStatus?.freshness.avg_freshness ?? 0))}%</strong><span className="text-muted-foreground">Freshness</span></div>
           </div>
           <div className="mt-4 flex flex-col gap-3 md:flex-row">
-            <input className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} placeholder="Search indexed knowledge..." />
+            <FormField label="Indexed knowledge search" className="flex-1"><input aria-required={false} className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} placeholder="Search indexed knowledge..." /></FormField>
             <button disabled={busy !== "" || !knowledgeQuery.trim()} onClick={() => void testRetrieval()} className="btn-base btn-primary">{busy === "knowledge-search" ? "Searching..." : "Test retrieval"}</button>
             <button disabled={busy !== ""} onClick={() => void createSampleKnowledge()} className="btn-base btn-secondary">{busy === "knowledge-reindex" ? "Indexing..." : "Index sample"}</button>
           </div>

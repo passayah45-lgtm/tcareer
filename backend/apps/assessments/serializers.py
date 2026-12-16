@@ -126,6 +126,7 @@ class QuizSubmitSerializer(serializers.Serializer):
     Example: { "answers": { "abc-uuid": 2, "def-uuid": 0 } }
     """
 
+    start_id = serializers.UUIDField()
     answers = serializers.DictField(
         child=serializers.IntegerField(min_value=0, max_value=3),
         allow_empty=False,
@@ -163,31 +164,31 @@ class QuizAttemptSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_pass_threshold(self, obj):
-        return obj.enrollment.course.pass_threshold
+    def get_pass_threshold(self, obj) -> int | None:
+        return obj.start.pass_threshold if obj.start_id else None
 
-    def get_question_results(self, obj):
+    def get_question_results(self, obj) -> list[dict]:
         """
         Return per-question feedback so students know what they got wrong.
         Includes the correct answer and explanation after submission.
         """
-        from apps.assessments.models import QuizQuestion
-
-        questions = QuizQuestion.objects.filter(course=obj.enrollment.course).order_by("position")
+        if not obj.start_id:
+            return []
+        questions = obj.start.questions
 
         results = []
         for q in questions:
-            selected = obj.answers.get(str(q.id))
-            is_correct = selected is not None and int(selected) == q.correct_index
+            selected = obj.answers.get(q["id"])
+            is_correct = selected is not None and int(selected) == q["correct_index"]
             results.append(
                 {
-                    "question_id": str(q.id),
-                    "question_text": q.question_text,
-                    "options": q.options,
+                    "question_id": q["id"],
+                    "question_text": q["question_text"],
+                    "options": q["options"],
                     "selected_index": selected,
-                    "correct_index": q.correct_index,
+                    "correct_index": q["correct_index"],
                     "is_correct": is_correct,
-                    "explanation": q.explanation,
+                    "explanation": q["explanation"],
                 }
             )
         return results

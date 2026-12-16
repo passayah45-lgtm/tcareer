@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
@@ -121,16 +124,16 @@ function PipelineContent() {
   return (
     <div className="space-y-5">
       <div className="border border-border rounded-xl bg-card p-4 flex flex-col gap-3 lg:flex-row lg:items-center">
-        <input className="input lg:max-w-xs" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && load()} placeholder="Search candidate, email, or job..." />
-        <select className="input lg:max-w-52" value={stage} onChange={(event) => setStage(event.target.value)}>
+        <FormField label="Application search" className="lg:max-w-xs"><input aria-required={false} className="input lg:max-w-xs" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && load()} placeholder="Search candidate, email, or job..." /></FormField>
+        <FormField label="Application stage" className="lg:max-w-52"><select aria-required={false} className="input lg:max-w-52" value={stage} onChange={(event) => setStage(event.target.value)}>
           <option value="">All stages</option>
           {STAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-        <select className="input lg:max-w-52" value={sort} onChange={(event) => setSort(event.target.value)}>
+        </select></FormField>
+        <FormField label="Sort applications by" className="lg:max-w-52"><select className="input lg:max-w-52" value={sort} onChange={(event) => setSort(event.target.value)}>
           <option value="-created_at">Newest</option>
           <option value="created_at">Oldest</option>
           <option value="stage">Stage</option>
-        </select>
+        </select></FormField>
         <button onClick={load} className="btn-base btn-secondary">Filter</button>
         <div className="lg:ml-auto flex gap-2">
           <button onClick={bulkReject} disabled={selected.size === 0} className="btn-sm btn-secondary">Reject selected</button>
@@ -148,7 +151,7 @@ function PipelineContent() {
           const items = grouped.get(column.id) || [];
           if (stage && stage !== column.id) return null;
           return (
-            <section key={column.id} className="border border-border rounded-xl bg-muted/30 min-h-52">
+            <section key={column.id} className="border border-border rounded-xl bg-muted/30 min-h-52"><RequiredFieldsKey/>
               <div className="p-3 border-b border-border flex items-center justify-between">
                 <h2 className="text-sm font-semibold">{column.label}</h2>
                 <span className="badge-default">{items.length}</span>
@@ -156,24 +159,25 @@ function PipelineContent() {
               <div className="p-3 space-y-3">
                 {items.map((application) => (
                   <div key={application.id} className="bg-card border border-border rounded-xl p-4">
-                    <div className="flex items-start gap-2">
+                    <label className="flex cursor-pointer items-start gap-2">
                       <input type="checkbox" className="mt-1" checked={selected.has(application.id)} onChange={() => toggleSelected(application.id)} />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-sm truncate">{application.candidate_name}</p>
-                        <p className="text-xs text-muted-foreground truncate">{application.job_title}</p>
-                        <p className="text-xs text-muted-foreground mt-1">{new Date(application.created_at).toLocaleDateString()}</p>
-                      </div>
-                    </div>
+                      <span className="min-w-0 flex-1">
+                        <span className="sr-only">Select application: </span>
+                        <span className="block truncate text-sm font-medium">{application.candidate_name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{application.job_title}</span>
+                        <span className="mt-1 block text-xs text-muted-foreground">{new Date(application.created_at).toLocaleDateString()}</span>
+                      </span>
+                    </label>
                     <div className="mt-3 flex gap-2">
                       <Link href={`/recruiter/applications/${application.id}?org=${organization.id}`} className="btn-sm btn-secondary">Open</Link>
-                      <select
+                      <FormField label="Application stage"><select aria-required={true}
                         className="input-sm border rounded"
                         value={application.stage}
                         disabled={movingId === application.id}
                         onChange={(event) => move(application, event.target.value as ApplicationStage)}
                       >
                         {STAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                      </select>
+                      </select></FormField>
                     </div>
                   </div>
                 ))}

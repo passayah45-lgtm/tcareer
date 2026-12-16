@@ -1,4 +1,7 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
+
+import { FormField } from "@/components/shared/FormField";
 import { Suspense } from "react";
 
 import { useState, useEffect, useCallback } from "react";
@@ -57,11 +60,11 @@ function SearchForm() {
     <>
       <Navbar />
       <main className="max-w-4xl mx-auto px-4 py-8">
-        <form onSubmit={handleSearch} className="mb-6">
+        <form onSubmit={handleSearch} className="mb-6"><RequiredFieldsKey/>
           <div className="flex gap-3">
-            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)}
+            <FormField label="Search courses, tracks and jobs" className="flex-1"><input aria-required={true} type="text" value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Search courses, tracks, jobs..."
-              className="flex-1 border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" autoFocus />
+              className="flex-1 border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" autoFocus /></FormField>
             <button type="submit" className="bg-primary text-primary-foreground px-6 py-3 rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">Search</button>
           </div>
         </form>

@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -64,21 +66,21 @@ export default function EditResumePage() {
         {loading && <div className="h-64 rounded-xl bg-muted animate-pulse mt-6" />}
         {error && <div className="border border-destructive/30 rounded-xl p-4 text-sm text-destructive mt-5">{error}</div>}
         {!loading && (
-          <form onSubmit={submit} className="border border-border rounded-xl bg-card p-6 mt-6 space-y-4">
+          <form onSubmit={submit} className="border border-border rounded-xl bg-card p-6 mt-6 space-y-4"><RequiredFieldsKey/>
             <label className="block">
-              <span className="text-sm font-medium">Title</span>
+              <span className="text-sm font-medium">Title<FieldMark required={true}/></span>
               <input className="input mt-1" value={title} onChange={(event) => setTitle(event.target.value)} required />
             </label>
             <label className="block">
-              <span className="text-sm font-medium">Target role</span>
-              <input className="input mt-1" value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
+              <span className="text-sm font-medium">Target role<FieldMark required={false}/></span>
+              <input aria-required={false} className="input mt-1" value={targetRole} onChange={(event) => setTargetRole(event.target.value)} />
             </label>
             <label className="block">
-              <span className="text-sm font-medium">Summary</span>
-              <textarea className="input mt-1 min-h-36" value={summary} onChange={(event) => setSummary(event.target.value)} />
+              <span className="text-sm font-medium">Summary<FieldMark required={false}/></span>
+              <textarea aria-required={false} className="input mt-1 min-h-36" value={summary} onChange={(event) => setSummary(event.target.value)} />
             </label>
             <label className="block">
-              <span className="text-sm font-medium">Skills</span>
+              <span className="text-sm font-medium">Skills<FieldMark required={false}/></span>
               <input className="input mt-1" value={skills} onChange={(event) => setSkills(event.target.value)} />
             </label>
             <button disabled={saving} className="btn-base btn-primary">{saving ? "Saving..." : "Save changes"}</button>

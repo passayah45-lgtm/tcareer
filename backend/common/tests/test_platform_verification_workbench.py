@@ -20,7 +20,10 @@ pytestmark = pytest.mark.django_db
 
 
 def _admin():
-    return UserFactory(role=UserRole.SUPER_ADMIN, is_staff=True, is_verified=True)
+    from django.contrib.auth.models import Group
+    user = UserFactory(role=UserRole.SUPER_ADMIN, is_staff=True, is_verified=True)
+    user.groups.add(Group.objects.get_or_create(name="verification_staff")[0])
+    return user
 
 
 def _verification(status=VerificationRequestStatus.SUBMITTED):

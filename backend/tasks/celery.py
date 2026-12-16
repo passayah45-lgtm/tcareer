@@ -13,6 +13,7 @@ app.autodiscover_tasks([
     "tasks.certificates",
     "tasks.email",
     "apps.organizations",
+    "apps.profiles",
 ])
 
 logger = get_task_logger(__name__)
@@ -20,4 +21,4 @@ logger = get_task_logger(__name__)
 
 @app.task(bind=True, ignore_result=True)
 def debug_task(self):
-    logger.info("Request: %r", self.request)
+    logger.info("Celery diagnostic task received")

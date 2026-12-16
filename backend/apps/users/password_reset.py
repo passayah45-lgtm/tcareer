@@ -31,6 +31,7 @@ class PasswordResetToken(BaseModel):
 
     class Meta:
         db_table = "password_reset_tokens"
+        default_permissions = ()
 
     def __str__(self):
         return f"Reset token for {self.user.email} (expires {self.expires_at})"
@@ -55,14 +56,17 @@ class PasswordResetToken(BaseModel):
         return plaintext
 
     @classmethod
-    def validate(cls, token: str):
+    def validate(cls, token: str, *, for_update=False):
         """
         Validate a plaintext token.
         Returns the PasswordResetToken if valid, None otherwise.
         """
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         try:
-            reset_token = cls.objects.select_related("user").get(token_hash=token_hash)
+            rows = cls.objects.select_related("user")
+            if for_update:
+                rows = rows.select_for_update(of=("self",))
+            reset_token = rows.get(token_hash=token_hash)
         except cls.DoesNotExist:
             return None
 

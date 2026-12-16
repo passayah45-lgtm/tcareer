@@ -1,0 +1,74 @@
+.workspace{
+ --accent:#2056a6;--tint:#edf4ff;--quiet:#51637a;--line:hsl(var(--border));--brand:var(--accent);--edge:var(--line);--paper:hsl(var(--card));
+ max-width:76rem;padding:1.25rem 2rem 3rem;margin:auto;overflow-wrap:anywhere;font-size:.92rem
+}
+:global(.dark) .workspace{--accent:#9ec9ff;--tint:#172e49;--quiet:#b6c6da;color-scheme:dark}
+.workspace :is(a,button,select){cursor:pointer}
+.workspace :is(a,button,select,input,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.workspace :is(input,select,textarea){min-width:0;max-width:100%}
+.workspace svg{flex:none}
+.context,.context nav,.context label,.fresh,.identity,.heading,.tabs,.tabs a,.block h2,.metrics span,.row,.listHead,.filter,.primary{display:flex;align-items:center;gap:.6rem}
+.context,.heading,.listHead{justify-content:space-between;flex-wrap:wrap}
+.context,.fresh,.identity p,.note,.workspace small{color:var(--quiet);font-size:.84rem}
+.context a,.row svg,.block svg,.metrics svg{color:var(--accent)}
+.context select,.filter input{border:1px solid var(--line);background:hsl(var(--card));color:hsl(var(--foreground));height:42px;border-radius:6px;padding:0 .65rem}
+.context label,.filter label{font-weight:550;min-width:0}
+.heading{padding:1.65rem 0 1.1rem}
+.identity{gap:1rem}
+.identity>svg{background:var(--tint);color:var(--accent);padding:.7rem;width:3.3rem;height:3.3rem;border-radius:8px}
+.identity p{margin-top:.18rem}
+.identity h1{font-weight:690;line-height:1.2;font-size:1.75rem}
+.fresh button{display:grid;place-items:center;color:var(--accent);width:38px;height:38px;border:1px solid var(--line);border-radius:5px}
+.tabs{flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:1.3rem;gap:.15rem}
+.tabs a{padding:.72rem .85rem;font-size:.87rem;color:var(--quiet);font-weight:550;border-bottom:3px solid transparent}
+.tabs a[aria-current]{border-color:var(--accent);color:var(--accent)}
+.tabs a:hover,.metrics a:hover,a.row:hover,.fresh button:hover{background:var(--tint);color:var(--accent)}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:.6rem 0;background:hsl(var(--muted)/.5)}
+.metrics a{display:grid;padding:.45rem 1.25rem;grid-template-columns:1fr auto;align-items:center;gap:.35rem}
+.metrics a+a{border-left:1px solid var(--line)}
+.metrics span{font-weight:550;color:var(--quiet);grid-column:1/-1}
+.metrics strong{font-size:1.8rem;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums}
+.columns{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:3rem}
+.block{margin-top:1.65rem}
+.listHead h2,.block h2{font-size:1.07rem;font-weight:650}
+.block h2{padding-bottom:.6rem;border-bottom:1px solid var(--line)}
+.row,.person,.entries article{border-bottom:1px solid var(--line);padding:.8rem .1rem;min-height:48px}
+.row>span{flex:1;min-width:0}
+.workspace small{display:block;margin-top:.15rem}
+.person{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
+a.row{font-weight:550}
+a.row small{font-weight:400}
+.note{padding:.75rem 0}
+.filter{align-items:flex-end;flex-wrap:wrap}
+.filter input{display:block;margin-top:.22rem;font-weight:400}
+.primary,.workspace :global(.btn-primary){color:white;background:#214fa9}
+.primary{min-height:42px;padding:.45rem .85rem;border-radius:6px;font-weight:600}
+.primary:hover{background:#133a83}
+.entries article h3{font-size:1rem}
+.workspace button:disabled{cursor:default;opacity:.65}
+@media(max-width:900px){
+ .workspace{padding-inline:1.2rem}
+ .columns{gap:1.5rem}
+ .tabs a{padding-inline:.55rem;gap:.4rem}
+ .metrics a{padding-inline:.75rem}
+ .context select{max-width:21rem}
+}
+@media(max-width:700px){
+ .workspace{padding:1rem 1rem 2rem}
+ .columns,.person{grid-template-columns:1fr;gap:0}
+ .context label,.context select,.filter{width:100%;max-width:none}
+ .context label{display:grid;gap:.25rem}
+ .heading{padding:1rem 0 .6rem}
+ .identity h1{font-size:1.4rem}
+ .identity{gap:.7rem}
+ .tabs{margin-bottom:.9rem}
+ .tabs a{font-size:.82rem;padding:.55rem .4rem;min-height:42px}
+ .metrics{grid-template-columns:1fr;padding:.1rem .75rem}
+ .metrics a{grid-template-columns:1fr auto auto;min-height:49px;padding:.4rem 0;gap:.8rem}
+ .metrics a+a{border-left:0;border-top:1px solid var(--line)}
+ .metrics span{grid-column:auto}
+ .metrics strong{font-size:1.15rem}
+ .filter label{flex:1}
+ .filter input{width:100%}
+ .person{gap:.2rem}
+}

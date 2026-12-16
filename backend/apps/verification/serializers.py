@@ -9,10 +9,24 @@ from .models import (
 
 
 class DocumentUploadSerializer(serializers.Serializer):
-    document_type = serializers.ChoiceField(choices=DocumentType.choices)
-    owner_type = serializers.ChoiceField(choices=SubjectType.choices)
-    owner_id = serializers.UUIDField()
-    expires_at = serializers.DateField(required=False, allow_null=True)
+    document_type = serializers.ChoiceField(choices=DocumentType.choices, error_messages={"invalid_choice": "Choose a supported document type."})
+    owner_type = serializers.ChoiceField(choices=SubjectType.choices, error_messages={"invalid_choice": "Choose a valid profile type."})
+    owner_id = serializers.UUIDField(error_messages={"invalid": "Select your profile again."})
+    expires_at = serializers.DateField(required=False, allow_null=True, error_messages={"invalid": "Enter a valid expiry date."})
+
+
+class ApplicantDocumentReceiptSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IdentityVerificationDocument
+        fields = ("document_type", "file_name", "created_at", "expires_at")
+        read_only_fields = fields
+
+
+class ApplicantVerificationReceiptSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = VerificationRequest
+        fields = ("status", "applicant_notes", "reviewer_notes", "submitted_at", "reviewed_at")
+        read_only_fields = fields
 
 
 class IdentityVerificationDocumentSerializer(serializers.ModelSerializer):
@@ -125,8 +139,8 @@ class StaffReinstateSerializer(serializers.Serializer):
 
 
 class SubmitVerificationSerializer(serializers.Serializer):
-    subject_type = serializers.ChoiceField(choices=SubjectType.choices)
-    subject_id = serializers.UUIDField()
+    subject_type = serializers.ChoiceField(choices=SubjectType.choices, error_messages={"invalid_choice": "Choose a valid profile type."})
+    subject_id = serializers.UUIDField(error_messages={"invalid": "Select your profile again."})
     applicant_notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 

@@ -1,6 +1,8 @@
 import logging
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
+from django.http import Http404
+from rest_framework.exceptions import PermissionDenied
+from common.permission_service import PermissionService
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -49,6 +51,12 @@ class DiscussionReplySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        row = super().to_representation(instance)
+        if instance.deleted_at:
+            row.update(body="[deleted]", author_name="", author_avatar="", is_instructor_reply=False)
+        return row
+
 
 class DiscussionThreadSerializer(serializers.ModelSerializer):
     author_name = serializers.CharField(source="author.full_name", read_only=True)
@@ -89,7 +97,7 @@ def course_reviews(request, course_id):
 
     Public endpoint. Returns reviews and rating distribution.
     """
-    course = get_object_or_404(Course, id=course_id, deleted_at=None)
+    course = get_object_or_404(Course, id=course_id, deleted_at=None, status="published")
     reviews = CourseReview.objects.filter(
         course=course, is_reported=False
     ).select_related("user").order_by("-helpful_count", "-created_at")
@@ -119,7 +127,7 @@ def create_review(request, course_id):
     Submit a review. Only allowed after course completion.
     One review per student per course.
     """
-    course = get_object_or_404(Course, id=course_id, deleted_at=None)
+    course = get_object_or_404(Course, id=course_id, deleted_at=None, status="published")
 
     if not Enrollment.objects.filter(
         user=request.user, course=course, status=EnrollmentStatus.COMPLETED
@@ -153,7 +161,7 @@ def create_review(request, course_id):
 @permission_classes([IsAuthenticated])
 def mark_review_helpful(request, review_id):
     """POST /api/v1/community/reviews/{review_id}/helpful/"""
-    review = get_object_or_404(CourseReview, id=review_id)
+    review = get_object_or_404(CourseReview, id=review_id, is_reported=False, course__status="published", course__deleted_at=None)
     CourseReview.objects.filter(id=review_id).update(
         helpful_count=review.helpful_count + 1
     )
@@ -161,6 +169,15 @@ def mark_review_helpful(request, review_id):
 
 
 # ── Discussions ───────────────────────────────────────────────────────────────
+
+def _discussion_access(user, lesson, *, posting=False):
+    if lesson.deleted_at or lesson.course.deleted_at or not PermissionService.can_access_lesson(user, lesson):
+        raise Http404
+    if posting and user.pk != lesson.course.instructor_id and not lesson.course.enrollments.filter(
+        user=user, status__in=(EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED)
+    ).exists():
+        raise PermissionDenied("You must be enrolled to post in discussions.")
+
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
@@ -170,7 +187,8 @@ def lesson_discussions(request, lesson_id):
 
     Returns all non-deleted discussion threads for a lesson.
     """
-    lesson = get_object_or_404(Lesson, id=lesson_id)
+    lesson = get_object_or_404(Lesson.objects.select_related("course"), id=lesson_id)
+    _discussion_access(request.user, lesson)
     threads = DiscussionThread.objects.filter(
         lesson=lesson, deleted_at=None
     ).select_related("author").prefetch_related(
@@ -188,16 +206,8 @@ def create_thread(request, lesson_id):
 
     Create a new discussion thread. Must be enrolled in the course.
     """
-    lesson = get_object_or_404(Lesson, id=lesson_id)
-    course = lesson.course
-
-    if not Enrollment.objects.filter(
-        user=request.user, course=course
-    ).exists() and request.user != course.instructor:
-        return Response(
-            {"detail": "You must be enrolled to post in discussions."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    lesson = get_object_or_404(Lesson.objects.select_related("course"), id=lesson_id)
+    _discussion_access(request.user, lesson, posting=True)
 
     title = request.data.get("title", "").strip()
     body = request.data.get("body", "").strip()
@@ -234,7 +244,8 @@ def create_reply(request, thread_id):
 
     Reply to a discussion thread.
     """
-    thread = get_object_or_404(DiscussionThread, id=thread_id, deleted_at=None)
+    thread = get_object_or_404(DiscussionThread.objects.select_related("lesson__course"), id=thread_id, deleted_at=None)
+    _discussion_access(request.user, thread.lesson, posting=True)
     body = request.data.get("body", "").strip()
 
     if not body:
@@ -261,7 +272,7 @@ def create_reply(request, thread_id):
     # Notify thread author
     if thread.author != request.user:
         from apps.notifications.models import NotificationService
-        NotificationService.discussion_reply(thread.author, thread)
+        NotificationService.discussion_reply(thread.author, thread, reply.pk)
 
     return Response(
         DiscussionReplySerializer(reply).data,

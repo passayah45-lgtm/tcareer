@@ -1,6 +1,9 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   cancelInterviewSession,
@@ -13,11 +16,8 @@ import {
 } from "@/lib/api/ai.api";
 import type { AIInterviewQuestion, AIInterviewSession } from "@/types/ai.types";
 
-interface PageProps {
-  params: { sessionId: string };
-}
-
-export default function AIInterviewSessionPage({ params }: PageProps) {
+export default function AIInterviewSessionPage() {
+  const params = useParams<{ sessionId: string }>();
   const [session, setSession] = useState<AIInterviewSession | null>(null);
   const [activeQuestion, setActiveQuestion] = useState<AIInterviewQuestion | null>(null);
   const [answer, setAnswer] = useState("");
@@ -92,7 +92,7 @@ export default function AIInterviewSessionPage({ params }: PageProps) {
               <div className="stat-card"><span className="stat-value">{session.total_tokens}</span><span className="stat-label">AI tokens</span></div>
             </section>
 
-            <section className="grid gap-6 lg:grid-cols-[1fr_0.8fr]">
+            <section className="grid gap-6 lg:grid-cols-[1fr_0.8fr]"><RequiredFieldsKey/>
               <div className="card p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <h2 className="font-semibold">Live practice</h2>
@@ -114,8 +114,8 @@ export default function AIInterviewSessionPage({ params }: PageProps) {
                 </div>
 
                 <label className="mt-4 block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Your answer</span>
-                  <textarea
+                  <span className="mb-1 block text-muted-foreground">Your answer<FieldMark required={true}/></span>
+                  <textarea aria-required={true}
                     value={answer}
                     onChange={(event) => setAnswer(event.target.value)}
                     disabled={!activeQuestion || isClosed}

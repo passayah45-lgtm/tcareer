@@ -1,0 +1,62 @@
+# Optional overlay only for a restricted candidate, NOT a replacement for current web settings.
+# Requires Compose support for !override. References the existing T-Career project/volumes.
+x-guard: &guard
+  network_mode: service:web
+  depends_on:
+    web: {condition: service_healthy}
+  read_only: true
+  restart: "on-failure:3"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 100
+  logging:
+    driver: local
+    options: {max-size: 5m, max-file: "2"}
+
+x-origin: &origin
+  TCAREER_FREE_PILOT: "1"
+  PILOT_ORIGIN: ${PILOT_ORIGIN:?exact site required}
+  CLASSROOM_CONTROL: ${CLASSROOM_CONTROL:?control required}
+
+services:
+  web:
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.free_pilot
+      TCAREER_FREE_PILOT: "1"
+      PILOT_LIVE: ${PILOT_LIVE:-0}
+    ports: !override
+      - "127.0.0.1:${APP_PORT:?confirm existing API port}:8000"
+      - "127.0.0.1:7890:7890"
+      - "127.0.0.1:3459:3459"
+      - "${CLASSROOM_MEDIA_IP:?private host binding required}:7881:7881/tcp"
+      - "${CLASSROOM_MEDIA_IP:?private host binding required}:7882:7882/udp"
+    # Inherit the strict web readiness check from docker-compose.prod.yml.
+  frontend:
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?confirm existing UI port}:3000"
+  celery_worker:
+    environment: &worker
+      DJANGO_SETTINGS_MODULE: config.settings.free_pilot
+      TCAREER_FREE_PILOT: "1"
+  celery_beat:
+    environment: *worker
+  tc_guard:
+    <<: *guard
+    image: ${TC_MEDIA_IMAGE:?reviewed media digest required}
+    environment:
+      <<: *origin
+      CLASSROOM_MEDIA_IP: ${CLASSROOM_MEDIA_IP}
+      CLASSROOM_SECRET: ${CLASSROOM_SECRET:?independent key required}
+    tmpfs: ["/run/tcareer:uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7890/ready').then(r=>process.exit(r.status===204?0:1))"]
+      timeout: 5s
+      interval: 10s
+  tc_sync:
+    <<: *guard
+    image: ${TC_SYNC_IMAGE:?reviewed sync digest required}
+    environment: *origin
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3459/ready').then(r=>process.exit(r.status===204?0:1))"]
+      timeout: 5s
+      interval: 10s

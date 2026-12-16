@@ -1,25 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {useQuery} from "@tanstack/react-query";
+import {useAuthStore} from "@/stores/auth.store";
+import {friendlyError} from "@/lib/api/friendly-error";
+import {ListChecks,Clock,CheckCheck,Percent,MessageSquareText,CircleX} from "lucide-react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { getReviewerDashboard } from "@/lib/api/courses.api";
-import type { ReviewerDashboard } from "@/types/course.types";
 
 export default function ReviewerDashboardPage() {
-  const [dashboard, setDashboard] = useState<ReviewerDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      getReviewerDashboard()
-        .then(setDashboard)
-        .catch(() => setError("You do not have access to the reviewer workspace."))
-        .finally(() => setLoading(false));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const user=useAuthStore(s=>s.user);
+  const query=useQuery({queryKey:["reviewer-dashboard",user?.id],queryFn:getReviewerDashboard,retry:false,gcTime:0});
+  const dashboard=query.data,loading=query.isLoading,error=query.isError?friendlyError(query.error):null;
 
   return (
     <>
@@ -29,29 +21,31 @@ export default function ReviewerDashboardPage() {
           <div>
             <p className="text-sm font-semibold text-primary">Academic review</p>
             <h1 className="text-2xl md:text-3xl font-bold">Reviewer dashboard</h1>
-            <p className="text-sm text-muted-foreground mt-1">Assignments, SLA status, workload, and governance actions.</p>
+            <p className="text-sm text-muted-foreground mt-1">Review assignments and recent decisions.</p>
           </div>
-          <Link className="btn-base btn-primary" href="/reviewer/queue">Open queue</Link>
+          <Link className="btn-base btn-primary" href="/reviewer/queue"><ListChecks size={18} aria-hidden/>Open queue</Link>
+          {dashboard?.can_assign_platform_content && <Link className="btn-base btn-secondary" href="/reviewer/queue?filter=all">Assign a lesson</Link>}
         </div>
 
         {loading ? (
           <div className="h-40 rounded-xl bg-muted animate-pulse" />
         ) : error ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">{error}</div>
+          <div role="alert"><p>{error.message}</p>{error.retryable && <button type="button" className="btn-base btn-secondary" onClick={()=>void query.refetch()}>Try again</button>}</div>
         ) : dashboard ? (
           <div className="grid gap-4 md:grid-cols-3">
-            {[
-              ["Total assignments", dashboard.metrics.total],
-              ["Completed", dashboard.metrics.completed],
-              ["Overdue", dashboard.metrics.overdue],
-              ["Approval rate", `${dashboard.metrics.approval_rate}%`],
-              ["Changes requested", dashboard.metrics.changes_requested],
-              ["Rejected", dashboard.metrics.rejected],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-xl border border-border bg-card p-5">
-                <p className="text-2xl font-bold text-primary">{value}</p>
-                <p className="text-sm text-muted-foreground mt-1">{label}</p>
-              </div>
+            {([
+              ["Total assignments", dashboard.metrics.total, "all", ListChecks],
+              ["Overdue", dashboard.metrics.overdue, "overdue", Clock],
+              ["Completed", dashboard.metrics.completed, "completed", CheckCheck],
+              ["Approval rate", `${dashboard.metrics.approval_rate}%`, "all&status=approved", Percent],
+              ["Changes requested", dashboard.metrics.changes_requested, "all&status=changes_requested", MessageSquareText],
+              ["Rejected", dashboard.metrics.rejected, "all&status=rejected", CircleX],
+            ] as const).map(([label, value, filter, Icon]) => (
+              <Link key={label} href={`/reviewer/queue?filter=${filter}`} className="rounded-lg border bg-card p-4 hover:border-primary focus-visible:outline-primary">
+                <span className="flex items-center gap-2 font-medium"><Icon size={18} aria-hidden/>{label}</span>
+                <strong className="block mt-2 text-2xl">{value}</strong>
+                {label==="Approval rate" && <small className="text-muted-foreground">Approved assignments out of all assignments</small>}
+              </Link>
             ))}
           </div>
         ) : null}

@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from common.models import BaseModel
 
 
@@ -35,6 +36,12 @@ class SalaryCurrency(models.TextChoices):
 
 
 class JobListing(BaseModel):
+    @classmethod
+    def open_listings(cls):
+        return cls.objects.filter(is_active=True).filter(
+            models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=timezone.now())
+        )
+
     # Core fields
     title = models.CharField(max_length=255, db_index=True)
     company_name = models.CharField(max_length=255)
@@ -170,7 +177,9 @@ class JobListing(BaseModel):
         return f"{self.title} at {self.company_name}"
 
     @property
-    def salary_display(self):
+    def salary_display(self) -> str:
+        if not self.salary_visible:
+            return "Not disclosed"
         if not self.salary_min and not self.salary_max:
             return "Competitive"
         if self.salary_min and self.salary_max:

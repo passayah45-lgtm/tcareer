@@ -41,7 +41,7 @@ jobs:
       DJANGO_SETTINGS_MODULE: config.settings.test
       DATABASE_URL: postgresql://tcareer_test_user:tcareer_test_pass@localhost:5432/tcareer_test
       REDIS_URL: redis://localhost:6379/0
-      CELERY_BROKER_URL: redis://localhost:6379/1
+      # The in-process worker test requires the memory broker from config.settings.test.
       SECRET_KEY: ci-test-secret-key-not-for-production
       DEBUG: "False"
       ALLOWED_HOSTS: "*"
@@ -94,6 +94,21 @@ jobs:
       - name: Run Django deploy checks
         working-directory: backend
         run: python manage.py check --deploy
+
+      - name: Verify registered API entry guards
+        run: python -B docs/audit/role_integrity_inventory.py --check-api
+
+      - name: Enforce authorization depth and control sensitivity
+        working-directory: backend
+        run: |
+          TCAREER_REQUIRE_DEPTH=1 python -m pytest --reuse-db ../docs/audit/role_depth_check.py
+          python -m pytest --reuse-db ../docs/audit/role_negative_check.py
+          python -m pytest --reuse-db apps/profiles/test_learning_languages.py
+          python -m pytest --reuse-db apps/certificates/tests/test_certification.py
+          python -m pytest --reuse-db apps/profiles/test_teacher_quality.py
+      - name: Verify post-trial continuity and exclude synthetic subscription operations from default routes
+        working-directory: backend
+        run: python -m pytest --reuse-db apps/profiles/test_post_trial_continuity.py
 
       - name: Run tests with coverage
         working-directory: backend
@@ -159,13 +174,21 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22.24.0"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Check field associations and required markers
+        run: |
+          node frontend/tests/form-label-audit.mjs
+          node frontend/tests/required-field-inventory.mjs frontend/src --check
+
+      - name: Check workspace isolation and route coverage
+        run: node --test frontend/tests/workspace-contract.mjs
 
       - name: Type check frontend
         working-directory: frontend
@@ -202,4 +225,6 @@ jobs:
 
       - name: Audit Python dependencies
         working-directory: backend
-        run: pip-audit -r requirements/production.txt --ignore-vuln PYSEC-2023-62 --ignore-vuln PYSEC-2026-3412
+        run: |
+          pip-audit -r requirements/production.txt
+          pip-audit --disable-pip --no-deps -r requirements/linux-production.lock

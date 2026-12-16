@@ -10,6 +10,7 @@ interface VideoPlayerProps {
   courseId: string;
   lessonId: string;
   lastPositionSeconds?: number;
+  readOnly?: boolean;
   onComplete?: () => void;
 }
 
@@ -22,6 +23,7 @@ export function VideoPlayer({
   courseId,
   lessonId,
   lastPositionSeconds = 0,
+  readOnly = false,
   onComplete,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -39,8 +41,9 @@ export function VideoPlayer({
     async (percentage: number, positionSeconds: number) => {
       try {
         await updateProgress(courseId, lessonId, percentage, positionSeconds);
+        return true;
       } catch {
-        // Progress saving is best-effort. Do not interrupt playback.
+        return false; // Do not interrupt playback or report an unconfirmed completion.
       }
     },
     [courseId, lessonId]
@@ -90,7 +93,7 @@ export function VideoPlayer({
 
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !video.duration) return;
+    if (readOnly || !video || !video.duration) return;
 
     const percentage = Math.round((video.currentTime / video.duration) * 100);
     const now = video.currentTime;
@@ -104,10 +107,9 @@ export function VideoPlayer({
     // Mark complete at 90%
     if (!completionMarked.current && percentage >= COMPLETION_THRESHOLD) {
       completionMarked.current = true;
-      saveProgress(100, Math.round(video.duration));
-      onComplete?.();
+      void saveProgress(100, Math.round(video.duration)).then(saved => { if (saved) onComplete?.(); });
     }
-  }, [saveProgress, onComplete]);
+  }, [readOnly, saveProgress, onComplete]);
 
   if (error) {
     return (

@@ -2,4 +2,6 @@
 
 app_name = "profiles"
 
-urlpatterns = []
+from .language import learner_language
+
+urlpatterns = [path("me/languages/<str:code>/", learner_language, name="learner-language")]

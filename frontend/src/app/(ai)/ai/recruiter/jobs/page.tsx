@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import Link from "next/link";
 import { useState } from "react";
 import { analyzeRecruiterJob, createRecruiterInterviewPlan } from "@/lib/api/ai.api";
@@ -55,20 +58,20 @@ export default function AIRecruiterJobsPage() {
         <section className="grid gap-6 lg:grid-cols-[0.8fr_1fr]">
           <div className="space-y-6">
             <section className="card p-5">
-              <h2 className="font-semibold">Job analysis</h2>
+              <h2 className="font-semibold">Job analysis</h2><RequiredFieldsKey/>
               <div className="mt-4 space-y-3">
-                <input className="input w-full" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Existing job ID" />
-                <input className="input w-full" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Draft job title" />
-                <textarea className="input min-h-36 w-full" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Draft job description when no job ID is available" />
+                <FormField label="Existing job ID"><input aria-required={!description.trim()} className="input w-full" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Existing job ID" /></FormField>
+                <FormField label="Draft job title"><input aria-required={false} className="input w-full" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Draft job title" /></FormField>
+                <FormField label="Draft description (when not using an existing job)"><textarea aria-required={!jobId.trim()} className="input min-h-36 w-full" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Draft job description when no job ID is available" /></FormField>
                 <button className="btn-base btn-primary" disabled={busy !== ""} onClick={() => void runJobAnalysis()}>{busy === "job" ? "Analyzing..." : "Analyze job"}</button>
               </div>
             </section>
 
             <section className="card p-5">
-              <h2 className="font-semibold">Interview plan</h2>
+              <h2 className="font-semibold">Interview plan</h2><RequiredFieldsKey/>
               <div className="mt-4 space-y-3">
-                <input className="input w-full" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" />
-                <input className="input w-full" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} placeholder="Candidate ID" />
+                <FormField label="Organization ID"><input aria-required={false} className="input w-full" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} placeholder="Organization ID" /></FormField>
+                <FormField label="Candidate ID"><input aria-required={true} className="input w-full" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} placeholder="Candidate ID" /></FormField>
                 <button className="btn-base btn-secondary" disabled={busy !== "" || !candidateId.trim()} onClick={() => void runInterviewPlan()}>{busy === "interview" ? "Planning..." : "Create plan"}</button>
               </div>
             </section>

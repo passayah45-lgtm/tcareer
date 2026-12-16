@@ -1,4 +1,5 @@
 "use client";
+import {FieldMark,RequiredFieldsKey} from "@/components/shared/FieldMark";
 
 import { useEffect, useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
@@ -20,47 +21,51 @@ function genId() {
 
 function SectionCard({
   title,
+  fieldId,
   children,
 }: {
   title: string;
+  fieldId?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="border rounded-xl p-6 bg-card">
-      <h2 className="font-semibold text-base mb-4">{title}</h2>
+      <h2 className="font-semibold text-base mb-4">{fieldId ? <label htmlFor={fieldId}>{title}<FieldMark required={false}/></label> : title}</h2>
       {children}
     </div>
   );
 }
 
 function FieldGroup({
+  required=false,
   label,
   children,
 }: {
+  required?: boolean;
   label: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5">
-      <label className="text-sm font-medium">{label}</label>
-      {children}
+    <div className="space-y-1.5"><label className="grid gap-1.5"><span className="text-sm font-medium">{label}<FieldMark required={required}/></span>{children}</label>
     </div>
   );
 }
 
 function Input({
+  compulsory=false,
   value,
   onChange,
   placeholder,
   type = "text",
 }: {
+  compulsory?: boolean;
   value: string | number;
   onChange: (v: string) => void;
   placeholder?: string;
   type?: string;
 }) {
   return (
-    <input
+    <input aria-required={compulsory}
       type={type}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -118,8 +123,8 @@ function EducationForm({
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FieldGroup label="Institution *">
-              <Input
+            <FieldGroup label="Institution" required>
+              <Input compulsory
                 value={entry.institution}
                 onChange={(v) => update(entry.id, "institution", v)}
                 placeholder="Universite Gamal Abdel Nasser de Conakry"
@@ -226,15 +231,15 @@ function ExperienceForm({
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FieldGroup label="Company *">
-              <Input
+            <FieldGroup label="Company" required>
+              <Input compulsory
                 value={entry.company}
                 onChange={(v) => update(entry.id, "company", v)}
                 placeholder="T-Career SARL"
               />
             </FieldGroup>
-            <FieldGroup label="Job Title *">
-              <Input
+            <FieldGroup label="Job Title" required>
+              <Input compulsory
                 value={entry.title}
                 onChange={(v) => update(entry.id, "title", v)}
                 placeholder="Software Engineer"
@@ -380,14 +385,14 @@ export default function ResumeEditPage() {
       <main className="max-w-3xl mx-auto px-4 py-8 space-y-6">
 
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Resume Builder</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Resume Builder</h1><RequiredFieldsKey/>
           <p className="text-sm text-muted-foreground mt-1">
             Your resume is auto-populated with your certificates and skills from your portfolio.
           </p>
         </div>
 
-        <SectionCard title="Professional Summary">
-          <textarea
+        <SectionCard title="Professional Summary" fieldId="resume-summary">
+          <textarea id="resume-summary"
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder="A concise summary of your background, skills, and career goals..."
@@ -396,8 +401,8 @@ export default function ResumeEditPage() {
           />
         </SectionCard>
 
-        <SectionCard title="Target Role">
-          <input
+        <SectionCard title="Target Role" fieldId="resume-target-role">
+          <input id="resume-target-role"
             value={targetRole}
             onChange={(e) => setTargetRole(e.target.value)}
             placeholder="e.g. Backend Developer, Data Analyst"

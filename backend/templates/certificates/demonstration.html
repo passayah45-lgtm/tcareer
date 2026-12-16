@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-{{ nonce }}'">
+<style nonce="{{ nonce }}">
+@page { size:A4 portrait; margin:0 }
+* {box-sizing:border-box}
+body {margin:0;color:#122648;background:#102e63;font:14px "Segoe UI",sans-serif}
+main {position:relative;display:flex;flex-direction:column;justify-content:space-evenly;align-items:stretch;gap:5px;text-align:center;height:292mm;margin:2.4mm;padding:11mm 13mm 7mm;border:3px double #a57b26;background:repeating-linear-gradient(36deg,#fcfaf4 0 1px,#fffdf8 1px 6px);overflow-wrap:anywhere}
+main:before {content:"";position:absolute;inset:5px;border:1px solid #c59b48;pointer-events:none}
+p,h1,h2,h3 {margin:0}
+header {font-size:16px;font-weight:600}
+header b {display:block;font:bold 44px "Segoe UI",sans-serif;color:#133a80}
+.ornament {position:absolute;width:42px;height:42px;color:#a57b26}
+.nw{top:7px;left:7px}.ne{top:7px;right:7px;transform:rotate(90deg)}.se{bottom:7px;right:7px;transform:rotate(180deg)}.sw{bottom:7px;left:7px;transform:rotate(270deg)}
+.emblem {height:73px;width:120px;align-self:center}
+h1 {font:700 35px/1.07 Georgia,serif}
+.ribbon {align-self:center;padding:5px 24px;background:#f5d783;border-block:1px solid #b08936;color:#3c2d10;font:bold 16px Georgia,serif;text-transform:uppercase}
+.name {font:italic 700 35px/1.1 Georgia,"Segoe UI",serif}
+.program {font:bold 25px/1.16 Georgia,"Segoe UI",serif;color:#123d80}
+.level {align-self:center;border:3px double #ae862f;padding:3px 21px;max-width:100%;font:700 24px Georgia,serif;color:#72531a}
+dl {display:grid;grid-template-columns:1.45fr 1fr 1fr;margin:0;padding:12px 0;border-block:1px solid #b39450}
+dl div+div{border-left:1px solid #c9b982}
+dt{font-size:12px} dd{margin:3px 6px 0;font-weight:650}
+footer {display:flex;align-items:center;justify-content:space-between;gap:16px;text-align:start}
+footer h3{font:bold 19px Georgia,serif;margin-bottom:4px} footer a {color:#153b73;font-size:12px}
+footer img{width:96px;height:96px}
+.notice {font:italic 13px Georgia,serif}
+</style>
+<main>
+<svg width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<g id="corner" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 39Q0 12 18 11Q2 26 2 39ZM2 2Q26 0 38 2Q25 4 13 15Q8 20 6 14Q6 8 12 7M4 4Q22 3 28 11Q32 17 27 18Q22 17 25 13M13 26Q13 34 6 38"/></g>
+<g id="laurel" fill="#bd933d"><path d="M50 67Q19 61 14 23" fill="none" stroke="#aa8331" stroke-width="2"/><path d="M16 36Q6 32 8 22Q16 26 16 36M19 45Q8 44 7 35Q18 37 19 45M25 54Q11 54 10 46Q21 46 25 54M35 61Q21 65 17 57Q27 53 35 61M20 44Q16 34 22 28Q26 38 20 44M27 54Q22 45 28 38Q32 47 27 54M37 61Q29 54 35 46Q40 53 37 61"/></g></defs></svg>
+{% for place in "1234" %}<svg class="ornament {% cycle 'nw' 'ne' 'se' 'sw' %}" viewBox="0 0 42 42" aria-hidden="true"><use href="#corner"/></svg>{% endfor %}
+<header><b>T-Career</b>Learning and Career Guidance Platform</header>
+<svg class="emblem" viewBox="0 0 100 72" aria-hidden="true"><use href="#laurel"/><use href="#laurel" transform="translate(100) scale(-1 1)"/>
+<path d="M28 36Q40 33 50 40Q60 33 72 36V54Q60 51 50 58Q40 51 28 54Z" fill="#fffaf0" stroke="#ac8328" stroke-width="2.6"/>
+<path d="M50 40V57" stroke="#ac8328"/><path d="M36 21L50 27L65 20V28Q50 37 36 28Z" fill="#20447b"/><path d="M22 17L50 6L79 17L50 28Z" fill="#123467"/><path d="M74 19V32" stroke="#c09129" stroke-width="2"/></svg>
+<h1>{% if data.category %}Certificate of Professional Language Competency{% else %}Certificate of Assessed Language Skills{% endif %}</h1>
+<strong class="ribbon">Demonstration specimen</strong>
+<p>Presented to</p><h2 class="name" dir="auto">{{ data.name }}</h2>
+<p>for meeting the demonstration assessment requirements for</p>
+<h2 class="program" dir="auto">{{ data.title }}</h2>
+<p class="level" dir="auto">{{ data.level }}</p>
+<p><bdi>{{ data.language }}</bdi> &middot; <bdi>{{ data.scale }}</bdi> &middot; Edition {{ data.revision }}</p>
+<p>Assessed skills only: <strong>{{ data.skills|join:", "|capfirst }}</strong></p>
+{% if data.category %}<p>Communication context: <bdi>{{ data.category }}</bdi>. Not a professional licence.</p>{% endif %}
+<dl><div><dt>Certificate identifier</dt><dd>{{ award.cert_number }}</dd></div><div><dt>Issuing institution</dt><dd dir="auto">{{ data.institution }}</dd></div><div><dt>Issue date</dt><dd>{{ award.created_at|date:"j F Y" }}</dd></div></dl>
+<footer><div><h3>Digital credential verification</h3><p>Check the current record on the local acceptance computer.</p><a href="{{ url }}">{{ url }}</a></div><img src="data:image/png;base64,{{ qr }}" alt="Local verification QR"></footer>
+<p class="notice">Demonstration only &middot; Not an accredited credential</p>
+</main></html>

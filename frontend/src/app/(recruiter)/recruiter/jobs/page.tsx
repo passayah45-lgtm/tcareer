@@ -1,5 +1,6 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EmptyState, RecruiterShell, useRecruiterContext } from "@/components/recruiter/RecruiterShell";
@@ -50,7 +51,7 @@ function JobsContent() {
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-        <input className="input max-w-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search jobs..." />
+        <FormField label="Job search"><input aria-required={false} className="input max-w-sm" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search jobs..." /></FormField>
         <Link href={`/recruiter/jobs/new?org=${organization.id}`} className="btn-base btn-primary">Create job</Link>
       </div>
 

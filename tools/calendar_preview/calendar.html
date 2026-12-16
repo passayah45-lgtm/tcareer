@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trial availability | T-Career</title><style>
+*{box-sizing:border-box}body{margin:0;color:#13243a;background:#f7f9fc;font:16px/1.5 system-ui,sans-serif}
+header{border-bottom:1px solid #d6deea;background:white;padding:14px max(16px,calc((100% - 850px)/2));color:#164aa6;font-size:22px;font-weight:700}
+main{max-width:882px;margin:auto;padding:24px 16px}h1{font-size:30px;margin:0}h2{font-size:18px;margin:0 0 6px}p{margin:4px 0 18px}
+form{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:18px 0}label{font-weight:600}
+select,button{display:block;font:inherit;min-height:44px;padding:7px 12px;border:1px solid #8f9bb3;border-radius:5px;background:white}
+button{background:#164aa6;color:white;cursor:pointer}section{border-top:1px solid #ccd7e7;padding:12px 0}
+ul{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:0;list-style:none}li{padding:5px 10px;background:white;border:1px solid #c7d6eb;border-radius:5px}
+:focus-visible{outline:3px solid #1547a0;outline-offset:3px}
+</style></head><body><header>T-Career</header><main><h1>Trial lesson availability</h1>
+<p>Calendar Demo Teacher &middot; Free trial &middot; 30 minutes<br>Read-only local preview. Teaching timezone: Conakry.</p>
+<form method="get"><label>Display times in<select name="zone">{% for key,city in zones.items %}<option value="{{ key }}"{% if key == zone %} selected{% endif %}>{{ city }}</option>{% endfor %}</select></label><button>Show times</button></form>
+{% regroup slots by date as dates %}{% for day in dates %}<section><h2>{{ day.grouper }}</h2><ul>{% for slot in day.list %}<li><time datetime="{{ slot.utc }}">{{ slot.time }}</time></li>{% endfor %}</ul></section>
+{% empty %}<p>No trial times are available in the next seven days.</p>{% endfor %}</main></body></html>

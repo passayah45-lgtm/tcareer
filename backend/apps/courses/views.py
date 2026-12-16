@@ -4,16 +4,18 @@ import logging
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework import serializers, status
+from rest_framework.decorators import api_view, permission_classes, renderer_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from common.exceptions import PermissionError
 from common.pagination import StandardPagination
+from common.recipient_errors import RecipientErrorRenderer
 from common.permission_service import PermissionService
 from common.permissions import IsInstructor
 from common.webhooks import WebhookSecurityService
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from .models import (
     Course,
@@ -23,8 +25,10 @@ from .models import (
     LessonProgress,
     LessonVersion,
     ResourceLibraryItem,
+    ReviewTargetType,
     ReviewAssignment,
 )
+from .review_text import lesson_review_text
 from .serializers import (
     AcademicReviewerProfileSerializer,
     CourseCreateSerializer,
@@ -80,6 +84,43 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+def _academic_preview_allowed(user, course):
+    from apps.profiles.academics import available
+    from apps.profiles.professional import course_options
+    scopes = set().union(*PermissionService.editorial_scopes(user).values())
+    if not scopes or not course_options().filter(pk=course.pk).exists():
+        return False
+    links = available().filter(kind="curriculum", live__content__professional_courses__contains=[str(course.pk)])
+    if "" not in scopes:
+        links = links.filter(live__content__pathway__in=scopes)
+    return links.exists()
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def course_participation(request, course_id):
+    from common.entitlements import EntitlementService
+    course = get_object_or_404(Course, pk=course_id, status="published", deleted_at=None)
+    enrolled = Enrollment.objects.filter(user=request.user, course=course).values_list("status", flat=True).first()
+    learner = PermissionService.can_participate_as_learner(request.user)
+    return Response({"enrollment": enrolled, "can_enroll": not enrolled and learner and
+        (course.price <= 0 or EntitlementService.can_access_course(request.user, course)),
+        "can_preview": _academic_preview_allowed(request.user, course), "learner": learner})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def academic_course_preview(request, course_id):
+    course = get_object_or_404(Course, pk=course_id, status="published", deleted_at=None)
+    if not _academic_preview_allowed(request.user, course):
+        raise PermissionError("Academic preview is not available for this course.")
+    # Reading preview: never call the learner player, issue media keys or serialize an assessment.
+    lessons = course.lessons.filter(is_published=True, deleted_at=None).order_by("position", "pk")
+    return Response({"title": course.title, "lessons": [
+        {"title": row.title, "type": row.lesson_type, "text": row.content if row.lesson_type == "text" else ""}
+        for row in lessons]})
+
+
 ACADEMIC_AUDIT_ACTIONS = [
     "academic_review_assigned",
     "academic_review_reassigned",
@@ -106,6 +147,7 @@ ACADEMIC_AUDIT_ACTIONS = [
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@renderer_classes([RecipientErrorRenderer])
 def course_list(request):
     filters = {
         "level": request.query_params.get("level"),
@@ -121,6 +163,7 @@ def course_list(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@renderer_classes([RecipientErrorRenderer])
 def course_detail(request, slug):
     course = get_object_or_404(Course, slug=slug, status="published", deleted_at=None)
     serializer = CourseDetailSerializer(course, context={"request": request})
@@ -199,6 +242,7 @@ def reviewer_dashboard(request):
     return Response(
         {
             "metrics": AcademicReviewAssignmentService.metrics(request.user),
+            "can_assign_platform_content": PermissionService.can_assign_academic_review(request.user),
             "profile": AcademicReviewerProfileSerializer(
                 getattr(request.user, "academic_reviewer_profile", None)
             ).data
@@ -224,7 +268,7 @@ def academic_audit(request):
         qs = qs.filter(target_type=request.query_params["target_type"])
     if request.query_params.get("status"):
         qs = qs.filter(metadata__status=request.query_params["status"])
-    qs = qs.order_by("-timestamp")
+    qs = qs.order_by("-created_at", "-pk")
 
     if request.query_params.get("format") == "csv":
         response = HttpResponse(content_type="text/csv")
@@ -234,7 +278,7 @@ def academic_audit(request):
         for row in qs[:1000]:
             writer.writerow(
                 [
-                    row.timestamp.isoformat(),
+                    row.created_at.isoformat(),
                     getattr(row.actor, "email", ""),
                     row.action,
                     row.target_type,
@@ -249,7 +293,7 @@ def academic_audit(request):
     data = [
         {
             "id": str(row.id),
-            "timestamp": row.timestamp,
+            "timestamp": row.created_at,
             "actor_email": getattr(row.actor, "email", ""),
             "action": row.action,
             "target_type": row.target_type,
@@ -267,7 +311,9 @@ def reviewer_queue(request):
     if request.method == "GET":
         if not PermissionService.is_academic_reviewer(request.user):
             raise PermissionError("You are not an academic reviewer.")
-        assignments = AcademicReviewAssignmentService.queue_for(request.user, request.query_params)
+        filters = request.query_params.copy()
+        filters["titles"] = "1"
+        assignments = AcademicReviewAssignmentService.queue_for(request.user, filters)
         paginator = StandardPagination()
         page = paginator.paginate_queryset(assignments, request)
         serializer = ReviewAssignmentSerializer(page, many=True)
@@ -350,7 +396,7 @@ def course_publish_blockers(request, course_id):
     )
     if not PermissionService.can_publish_course(
         request.user, course
-    ) and not PermissionService.is_academic_reviewer(request.user):
+    ) and not AcademicReviewAssignmentService.target_assignment(request.user, ReviewTargetType.COURSE, course):
         raise PermissionError("You cannot view publication blockers for this course.")
     blockers = CourseService.publish_blockers(course)
     return Response(
@@ -418,9 +464,9 @@ def course_project(request, course_id):
         project = CourseProject.objects.filter(course=course).select_related("reviewed_by").first()
         if not project:
             return Response({"detail": "Project not configured."}, status=status.HTTP_404_NOT_FOUND)
-        if not PermissionService.can_publish_course(
-            request.user, course
-        ) and not PermissionService.is_platform_admin(request.user):
+        if course.instructor_id != request.user.pk and not AcademicReviewAssignmentService.target_assignment(
+            request.user, ReviewTargetType.PROJECT, project
+        ):
             raise PermissionError("You cannot view this course project.")
         return Response(CourseProjectSerializer(project).data)
 
@@ -538,7 +584,7 @@ def resource_scan(request, resource_id):
     resource = get_object_or_404(
         ResourceLibraryItem.objects.select_related("course", "owner"), id=resource_id
     )
-    if not PermissionService.is_academic_reviewer(request.user):
+    if not AcademicReviewAssignmentService.target_assignment(request.user, ReviewTargetType.RESOURCE, resource):
         raise PermissionError("You cannot scan this resource.")
     serializer = ResourceScanActionSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -570,6 +616,9 @@ def lesson_list(request, course_id):
         request.user, course
     )
     if not can_manage_course:
+        if course.status != "published":
+            from django.http import Http404
+            raise Http404
         lessons = lessons.filter(is_published=True)
     serializer = LessonSerializer(lessons, many=True, context={"request": request})
     return Response(serializer.data)
@@ -717,6 +766,20 @@ def structured_lesson_review(request, course_id, lesson_id):
     return Response(LessonStructuredReviewSerializer(review).data, status=status.HTTP_201_CREATED)
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def reviewer_lesson_preview(request, lesson_id):
+    lesson = get_object_or_404(Lesson.objects.select_related("course"), pk=lesson_id,
+                               deleted_at=None, course__deleted_at=None)
+    assignment = AcademicReviewAssignmentService.target_assignment(request.user, ReviewTargetType.LESSON, lesson)
+    if (not assignment or assignment.lesson_id != lesson.pk
+            or request.query_params.get("course", str(lesson.course_id)) != str(lesson.course_id)):
+        raise PermissionError("This lesson is not available for review.")
+    return Response({"course": str(lesson.course_id), "course_title": lesson.course.title,
+                     "title": lesson.title, "content": lesson_review_text(lesson.content), "type": lesson.get_lesson_type_display(),
+                     "status": assignment.get_review_status_display()})
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated, IsInstructor])
 def lesson_upload_url(request, course_id, lesson_id):
@@ -745,7 +808,7 @@ def lesson_confirm_upload(request, course_id, lesson_id):
     file_size_bytes = request.data.get("file_size_bytes", 0)
     if not s3_key:
         return Response({"detail": "s3_key is required."}, status=status.HTTP_400_BAD_REQUEST)
-    video_lesson = LessonService.confirm_upload(lesson, s3_key, file_size_bytes)
+    video_lesson = LessonService.confirm_upload(lesson, s3_key, file_size_bytes, actor=request.user)
     return Response(
         {
             "id": str(video_lesson.id),
@@ -772,6 +835,9 @@ def my_enrollments(request):
         .order_by("-created_at")
     )
     paginator = StandardPagination()
+    if "course" in request.query_params:
+        course_id = serializers.UUIDField().run_validation(request.query_params["course"])
+        enrollments = enrollments.filter(course_id=course_id)
     page = paginator.paginate_queryset(enrollments, request)
     serializer = EnrollmentSerializer(page, many=True)
     return paginator.get_paginated_response(serializer.data)
@@ -780,9 +846,7 @@ def my_enrollments(request):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def update_progress(request, course_id, lesson_id):
-    course = get_object_or_404(Course, id=course_id, deleted_at=None)
-    lesson = get_object_or_404(Lesson, id=lesson_id, course=course)
-    enrollment = EnrollmentService.get_enrollment(request.user, course)
+    lesson, enrollment = _learning_target(request.user, course_id, lesson_id)
     serializer = UpdateProgressSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     progress = ProgressService.update_progress(
@@ -794,13 +858,25 @@ def update_progress(request, course_id, lesson_id):
     return Response(LessonProgressSerializer(progress).data)
 
 
+def _learning_target(user, course_id, lesson_id, *, allow_completed=False):
+    lesson = get_object_or_404(Lesson.objects.select_related("course"), id=lesson_id,
+                               course_id=course_id, course__deleted_at=None, course__status="published",
+                               is_published=True, deleted_at=None)
+    enrollment = EnrollmentService.get_enrollment(user, lesson.course)
+    if enrollment.status != "active" and not (allow_completed and enrollment.status == "completed"):
+        raise PermissionError("An active enrollment is required to update learning progress.")
+    return lesson, enrollment
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def complete_text_lesson(request, course_id, lesson_id):
-    course = get_object_or_404(Course, id=course_id, deleted_at=None)
-    lesson = get_object_or_404(Lesson, id=lesson_id, course=course)
-    enrollment = EnrollmentService.get_enrollment(request.user, course)
-    progress = ProgressService.mark_text_lesson_complete(enrollment, lesson)
+    lesson, enrollment = _learning_target(request.user, course_id, lesson_id, allow_completed=True)
+    if enrollment.status == "completed":
+        progress = get_object_or_404(LessonProgress, enrollment=enrollment, lesson=lesson,
+                                     lesson__lesson_type="text", is_completed=True)
+    else:
+        progress = ProgressService.mark_text_lesson_complete(enrollment, lesson)
     return Response(LessonProgressSerializer(progress).data)
 
 
@@ -811,6 +887,7 @@ def course_progress(request, course_id):
     enrollment = EnrollmentService.get_enrollment(request.user, course)
     summary = ProgressService.get_course_progress(enrollment)
     lesson_progress = LessonProgress.objects.filter(enrollment=enrollment).select_related("lesson")
+    summary["enrollment_status"] = enrollment.status
     summary["lessons"] = LessonProgressSerializer(lesson_progress, many=True).data
     return Response(summary)
 
@@ -857,6 +934,17 @@ def lesson_inline_update(request, lesson_id):
     return Response(LessonSerializer(lesson, context={"request": request}).data)
 
 
+@extend_schema(
+    parameters=[OpenApiParameter("X-Webhook-Secret", str, OpenApiParameter.HEADER, required=True)],
+    request={"application/json":{"type":"object", "properties":{
+        "detail-type":{"type":"string"},
+        "detail":{"type":"object", "properties":{"jobId":{"type":"string"}, "status":{"type":"string"},
+                  "outputGroupDetails":{"type":"array", "items":{"type":"object"}}}}
+    }}},
+    responses={200: OpenApiResponse(description="Acknowledged or ignored"),
+               400: OpenApiResponse(description="Invalid job event"),
+               403: OpenApiResponse(description="Webhook authentication failed")},
+)
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def mediaconvert_webhook_v2(request):
@@ -875,11 +963,15 @@ def mediaconvert_webhook_v2(request):
         )
         return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
 
+    if not isinstance(request.data, dict):
+        return Response({"detail":"Invalid job event."}, status=400)
     event_type = request.data.get("detail-type", "")
     if event_type != "MediaConvert Job State Change":
         return Response(status=status.HTTP_200_OK)
 
     detail = request.data.get("detail", {})
+    if not isinstance(detail, dict) or not isinstance(detail.get("jobId"), str) or not detail["jobId"].strip():
+        return Response({"detail":"Invalid job identifier."}, status=400)
     job_status = detail.get("status", "")
     job_id = detail.get("jobId", "")
     user_metadata = detail.get("userMetadata", {})

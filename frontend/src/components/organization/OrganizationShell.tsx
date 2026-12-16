@@ -1,25 +1,13 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { getOrganizations } from "@/lib/api/organizations.api";
-import { useAuthStore } from "@/stores/auth.store";
-import type { Organization } from "@/types/recruiter.types";
+import { useTenantWorkspace } from "@/lib/auth/tenant-workspace";
 
-const ORGANIZATION_ADMIN_ROLES = new Set([
-  "company_admin",
-  "university_admin",
-  "platform_admin",
-  "super_admin",
-  "admin",
-  "report_viewer",
-  "export_manager",
-  "department_manager",
-  "team_manager",
-  "cohort_manager",
-]);
 const SELECTED_ORG_KEY = "tcareer_enterprise_org_id";
 
 const NAV_ITEMS = [
@@ -38,64 +26,9 @@ const NAV_ITEMS = [
   { href: "/organization/analytics", label: "Analytics" },
 ];
 
-export function isOrganizationAdminRole(role?: string) {
-  return ORGANIZATION_ADMIN_ROLES.has(role || "");
-}
 
 export function useOrganizationContext() {
-  const { user, isAuthenticated, isLoading } = useAuthStore();
-  const [organizations, setOrganizations] = useState<Organization[]>([]);
-  const [organization, setOrganization] = useState<Organization | null>(null);
-  const [loadingOrg, setLoadingOrg] = useState(true);
-  const [error, setError] = useState("");
-
-  const loadOrganizations = useCallback(async (mounted: { current: boolean }) => {
-    if (isLoading) return;
-    if (!isAuthenticated || !isOrganizationAdminRole(user?.role)) {
-      setLoadingOrg(false);
-      return;
-    }
-    setLoadingOrg(true);
-    try {
-      const items = await getOrganizations();
-      if (!mounted.current) return;
-      const requestedOrgId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("org") : null;
-      const storedOrgId = typeof window !== "undefined" ? window.localStorage.getItem(SELECTED_ORG_KEY) : null;
-      const selected = items.find((item) => item.id === requestedOrgId)
-        || items.find((item) => item.id === storedOrgId)
-        || items[0]
-        || null;
-      if (selected && typeof window !== "undefined") window.localStorage.setItem(SELECTED_ORG_KEY, selected.id);
-      setOrganizations(items);
-      setOrganization(selected);
-      setError("");
-    } catch {
-      if (mounted.current) setError("Unable to load organization access.");
-    } finally {
-      if (mounted.current) setLoadingOrg(false);
-    }
-  }, [isAuthenticated, isLoading, user?.role]);
-
-  useEffect(() => {
-    const mounted = { current: true };
-    const timer = window.setTimeout(() => {
-      void loadOrganizations(mounted);
-    }, 0);
-    return () => {
-      mounted.current = false;
-      window.clearTimeout(timer);
-    };
-  }, [loadOrganizations]);
-
-  return {
-    user,
-    isAuthenticated,
-    isLoading: isLoading || loadingOrg,
-    organization,
-    organizations,
-    error,
-    allowed: isAuthenticated && isOrganizationAdminRole(user?.role),
-  };
+  return useTenantWorkspace("Organization", SELECTED_ORG_KEY, getOrganizations);
 }
 
 export function OrganizationShell({
@@ -109,12 +42,13 @@ export function OrganizationShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isAuthenticated, isLoading, allowed, organization, organizations, error } = useOrganizationContext();
+  const { visible, isAuthenticated, isLoading, allowed, organization, organizations, storageKey, error } = useOrganizationContext();
   const orgQuery = useMemo(() => (organization ? `?org=${organization.id}` : ""), [organization]);
 
   function switchOrganization(organizationId: string) {
-    if (typeof window !== "undefined") window.localStorage.setItem(SELECTED_ORG_KEY, organizationId);
-    router.push(`${pathname}?org=${organizationId}`);
+    if (!organizations.some(item => item.id === organizationId)) return;
+    window.localStorage.setItem(storageKey, organizationId);
+    window.location.assign(`${pathname}?org=${encodeURIComponent(organizationId)}`);
   }
 
   if (isLoading) {
@@ -145,6 +79,8 @@ export function OrganizationShell({
       </>
     );
   }
+
+  if (error) return <><Navbar/><main role="alert" className="p-8">{error}</main></>;
 
   if (!allowed) {
     return (
@@ -182,14 +118,14 @@ export function OrganizationShell({
             {error && <p className="text-xs text-destructive mt-2">{error}</p>}
           </div>
           {organizations.length > 1 && (
-            <select value={organization.id} onChange={(event) => switchOrganization(event.target.value)} className="input max-w-xs">
+            <FormField label="Active organization" className="max-w-xs"><select value={organization.id} onChange={(event) => switchOrganization(event.target.value)} className="input max-w-xs">
               {organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </select></FormField>
           )}
         </div>
 
         <div className="flex gap-2 overflow-x-auto border-b border-border mb-6 pb-2">
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.filter(visible).map((item) => (
             <Link
               key={item.href}
               href={`${item.href}${orgQuery}`}

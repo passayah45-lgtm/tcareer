@@ -78,11 +78,13 @@ def test_private_knowledge_is_visible_only_to_owner_or_admin():
 
 
 def test_context_builder_assembles_citations_without_fabrication():
-    user = UserFactory()
+    enrollment = EnrollmentFactory()
+    user = enrollment.user
+    lesson = LessonFactory(course=enrollment.course, title="Python variables")
     KnowledgeIndexingService.index_document(
         collection_type=KnowledgeCollectionType.LESSONS,
         source_type="lesson",
-        source_id="variables",
+        source_id=str(lesson.pk),
         title="Python variables",
         text="Variables store reusable values in Python programs.",
     )
@@ -90,15 +92,26 @@ def test_context_builder_assembles_citations_without_fabrication():
     context = AIContextBuilder.build(user=user, feature=AIFeature.COURSE_TUTOR, input_text="Explain variables")
 
     assert "Python variables" in context["context_text"]
-    assert context["citations"][0]["source_id"] == "variables"
+    assert context["citations"][0]["source_id"] == str(lesson.pk)
+    lesson.is_published = False
+    lesson.save(update_fields=["is_published"])
+    after = AIContextBuilder.build(user=user, feature=AIFeature.COURSE_TUTOR, input_text="Explain variables")
+    assert all(c["source_id"] != str(lesson.pk) for c in after["citations"])
+    assert all(c["source_type"] == "course" and c["source_id"] == str(enrollment.course_id) for c in after["citations"])
+    lesson_only = AIContextBuilder.build(user=user, feature=AIFeature.COURSE_TUTOR, input_text="Explain variables",
+                                         metadata={"collection_types":[KnowledgeCollectionType.LESSONS]})
+    assert lesson_only["citations"] == []
+    assert lesson_only["context_text"] == ""
 
 
 def test_ai_service_adds_retrieval_metadata_when_context_exists():
-    user = UserFactory()
+    enrollment = EnrollmentFactory()
+    user = enrollment.user
+    lesson = LessonFactory(course=enrollment.course, title="Django models")
     KnowledgeIndexingService.index_document(
         collection_type=KnowledgeCollectionType.LESSONS,
         source_type="lesson",
-        source_id="django-models",
+        source_id=str(lesson.pk),
         title="Django models",
         text="Django models define database structure for Python applications.",
     )

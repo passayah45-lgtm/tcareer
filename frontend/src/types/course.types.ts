@@ -23,6 +23,7 @@ export interface VideoLesson {
 }
 
 export interface Lesson {
+  public_preview_text?: string;
   id: string;
   title: string;
   lesson_type: LessonType;
@@ -45,6 +46,8 @@ export interface CourseInstructor {
 }
 
 export interface Course {
+  certificate_available?: boolean;
+  edition_label?: string;
   id: string;
   title: string;
   slug: string;
@@ -91,6 +94,7 @@ export interface LessonProgress {
 }
 
 export interface CourseProgress {
+  enrollment_status: EnrollmentStatus;
   total_lessons: number;
   completed_lessons: number;
   percentage: number;
@@ -214,6 +218,7 @@ export interface ResourceLibraryItem {
 }
 
 export interface ReviewAssignment {
+  assignment_title?: string;
   id: string;
   target_type: "course" | "lesson" | "assessment" | "project" | "resource";
   target_id: string;
@@ -223,6 +228,7 @@ export interface ReviewAssignment {
   lesson_title: string | null;
   assigned_reviewer: string;
   reviewer_email: string;
+  reviewer_name?: string;
   assigned_by_email: string | null;
   organization: string | null;
   subject: string;
@@ -241,6 +247,7 @@ export interface ReviewAssignment {
 }
 
 export interface ReviewerDashboard {
+  can_assign_platform_content?: boolean;
   metrics: {
     total: number;
     assigned: number;

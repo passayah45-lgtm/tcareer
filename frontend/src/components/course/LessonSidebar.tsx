@@ -29,12 +29,12 @@ export function LessonSidebar({
   currentLessonId,
   progress,
 }: LessonSidebarProps) {
-  const completedCount = progress.filter((p) => p.is_completed).length;
+  const completedCount = lessons.filter(l => l.is_published && progress.some(p => p.lesson_id === l.id && p.is_completed)).length;
   const total = lessons.filter((l) => l.is_published).length;
   const percentage = total > 0 ? Math.round((completedCount / total) * 100) : 0;
 
   return (
-    <aside className="w-72 border-r bg-background flex flex-col h-full overflow-hidden">
+    <aside className="w-full md:w-72 md:shrink-0 border-b md:border-r bg-background flex flex-col md:h-full overflow-hidden">
       <div className="p-4 border-b">
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-medium">Course progress</span>
@@ -47,11 +47,11 @@ export function LessonSidebar({
           />
         </div>
         <p className="text-xs text-muted-foreground mt-1">
-          {completedCount} of {total} lessons completed
+          {completedCount} of {total} {total === 1 ? "lesson" : "lessons"} completed
         </p>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="max-h-40 md:max-h-none md:flex-1 overflow-y-auto">
         {lessons
           .filter((l) => l.is_published)
           .map((lesson) => {
@@ -62,6 +62,7 @@ export function LessonSidebar({
             return (
               <Link
                 key={lesson.id}
+                aria-current={isCurrent?"page":undefined}
                 href={`/learn/${courseSlug}/${lesson.id}`}
                 className={cn(
                   "flex items-start gap-3 px-4 py-3 text-sm border-b hover:bg-muted/50 transition-colors",
@@ -84,7 +85,7 @@ export function LessonSidebar({
                 <div className="flex-1 min-w-0">
                   <p
                     className={cn(
-                      "truncate text-sm",
+                      "break-words text-sm",
                       isCurrent ? "font-medium text-foreground" : "text-muted-foreground"
                     )}
                   >

@@ -118,7 +118,7 @@ class CareerTrack(BaseModel):
         return self.track_courses.filter(is_required=True).count()
 
     @property
-    def duration_display(self):
+    def duration_display(self) -> str:
         min_months = round(self.estimated_weeks_min / 4)
         max_months = round(self.estimated_weeks_max / 4)
         if min_months == max_months:
@@ -220,7 +220,7 @@ class UserTrackEnrollment(BaseModel):
         return f"{self.user.email} - {self.track.title}"
 
     @property
-    def progress_percentage(self):
+    def progress_percentage(self) -> int:
         total = self.track.required_courses_count
         if total == 0:
             return 0

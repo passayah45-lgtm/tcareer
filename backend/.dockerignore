@@ -1,0 +1,22 @@
+# Never include local identity material, evidence or persistent state in application images.
+**/.env
+**/.env.*
+**/*.pem
+**/*.pfx
+**/*.key
+**/*.p12
+**/*.sqlite*
+**/*.dump
+**/*.log
+**/credentials*.json
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.venv
+.git
+media
+staticfiles
+backups
+coverage
+htmlcov

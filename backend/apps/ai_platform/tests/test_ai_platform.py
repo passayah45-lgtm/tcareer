@@ -79,7 +79,7 @@ def test_budget_enforcement_blocks_request():
         AIService.generate_text(user=user, feature=AIFeature.CHAT, input_text="Blocked")
 
 
-def test_provider_fallback_to_mock_when_primary_fails():
+def test_mock_only_configuration_ignores_unauthorized_primary():
     user = UserFactory()
     failing = AIProvider.objects.create(name="Anthropic Placeholder", provider_type=AIProviderType.ANTHROPIC, is_default=True, priority=1)
     AIModelConfiguration.objects.create(provider=failing, model_name="claude-placeholder", is_default=True)
@@ -90,6 +90,68 @@ def test_provider_fallback_to_mock_when_primary_fails():
 
     assert result["request"].provider == mock
     assert result["text"].startswith("Mock AI response")
+
+
+def test_real_generation_cannot_replay_mock_or_substitute_it_on_failure(settings, monkeypatch):
+    from apps.ai_platform.providers import AIUnavailable, LocalProvider, MockAIProvider
+
+    settings.AI_AUTHORIZED_PROVIDER_TYPES = ("mock", "local")
+    user = UserFactory()
+    params = dict(user=user, feature=AIFeature.CHAT, input_text="Synthetic lesson example")
+    simulated = AIService.generate_text(**params, provider_type="mock")
+    assert simulated["text"].startswith("Mock AI response")
+    model_name = simulated["request"].model_configuration.model_name
+    with pytest.raises(AIUnavailable):
+        AIService.select_model()
+    local = AIProvider.objects.create(name="Offline evaluation", provider_type=AIProviderType.LOCAL)
+    AIModelConfiguration.objects.create(provider=local, model_name=model_name)
+    calls = []
+
+    def unavailable(self, **kwargs):
+        calls.append(self.provider_record.pk)
+        raise TimeoutError("private constraint fixture")
+
+    monkeypatch.setattr(LocalProvider, "generate_text", unavailable)
+    monkeypatch.setattr(MockAIProvider, "generate_text", lambda *a, **kw: pytest.fail("silent mock fallback"))
+    for selection in ({}, {"provider_type": "local"}):
+        with pytest.raises(AIUnavailable) as exc:
+            AIService.generate_text(**params, **selection)
+        assert "private constraint fixture" not in str(exc.value)
+    assert calls == [local.pk, local.pk]
+    assert AIRequest.objects.filter(user=user, status="completed").count() == 1
+
+
+def test_local_adapter_delivers_one_complete_unmodified_response(settings, monkeypatch):
+    from apps.ai_platform.providers import LocalProvider, ProviderResult
+
+    settings.AI_AUTHORIZED_PROVIDER_TYPES = ("local",)
+    adapter = LocalProvider(None, None)
+    calls = []
+    text = "First line.\n\nSecond  line. "
+
+    def complete(**kwargs):
+        calls.append(kwargs["messages"])
+        return ProviderResult(text=text)
+
+    monkeypatch.setattr(adapter, "generate_text", complete)
+    chunks = adapter.stream_text(messages=[])
+    assert not calls
+    assert list(chunks) == [text]
+    assert calls == [[]]
+
+
+def test_unusable_local_reply_returns_unavailable_to_api(settings, api_client, monkeypatch):
+    from apps.ai_platform.providers import LocalProvider
+
+    settings.AI_AUTHORIZED_PROVIDER_TYPES = ("local", "mock")
+    provider = AIProvider.objects.create(name="Local fixture", provider_type=AIProviderType.LOCAL)
+    AIModelConfiguration.objects.create(provider=provider, model_name="fixture")
+    monkeypatch.setattr(LocalProvider, "_post_json", lambda *args, **kw: {"choices": []})
+    api_client.force_authenticate(user=UserFactory())
+    response = api_client.post(reverse("ai_platform:chat"), {"input_text": "Synthetic prompt"}, format="json")
+    assert response.status_code == 503
+    assert "Mock AI response" not in response.content.decode()
+    assert not AIRequest.objects.filter(status="completed").exists()
 
 
 def test_ai_job_lifecycle_completes():

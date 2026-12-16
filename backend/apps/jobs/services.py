@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.analytics.services import AnalyticsService
 from apps.notifications.models import Notification, NotificationService, NotificationType
-from apps.organizations.models import CandidateProfileUnlock, OrganizationRole
+from apps.organizations.models import CandidateProfileUnlock, MembershipStatus, OrganizationRole
 from common.audit import AuditService
 from common.candidate_visibility import CandidateVisibilityService
 from common.entitlements import EntitlementService
@@ -95,6 +95,7 @@ class RecruitingService:
         NotificationService.notify(
             recipient=candidate,
             notification_type=notification_type,
+            event_key=f"stage:{application.pk}:{application.updated_at.isoformat()}",
             title=title,
             body=body,
             action_url="/dashboard",
@@ -160,6 +161,7 @@ class RecruitingService:
                 recipient=membership.user,
                 notification_type=NotificationType.APPLICATION_RECEIVED,
                 title="New application received",
+                event_key=f"application:{application.pk}:{membership.user_id}",
                 body=f"{candidate.full_name} applied for {job.title}.",
                 action_url=f"/jobs/{job.id}",
                 payload={"application_id": str(application.id), "job_id": str(job.id)},
@@ -346,18 +348,32 @@ class RecruitingService:
         return saved
 
     @staticmethod
+    def active_members(organization, ids):
+        ids = {str(pk) for pk in ids if pk is not None}
+        members = organization.memberships.filter(
+            user_id__in=ids, user__is_active=True, status=MembershipStatus.ACTIVE,
+        ).values_list("user_id", flat=True) if organization else ()
+        return ids == {str(pk) for pk in members}
+
+    @staticmethod
+    def _interview_participants(actor, application, participant_ids):
+        required = {str(application.candidate_id), str(actor.pk)}
+        additional = {str(pk) for pk in participant_ids or ()} - required
+        if not RecruitingService.active_members(application.organization, additional):
+            raise PermissionError("Select interviewers from the hiring organization.")
+        return required | additional
+
+    @staticmethod
     @transaction.atomic
     def schedule_interview(*, actor, application, interview_data, participant_ids=None):
         RecruitingService.ensure_can_manage_application(actor, application)
+        participant_ids = RecruitingService._interview_participants(actor, application, participant_ids)
         interview = Interview.objects.create(
             application=application,
             organization=application.organization,
             created_by=actor,
             **interview_data,
         )
-        participant_ids = set(participant_ids or [])
-        participant_ids.add(str(application.candidate_id))
-        participant_ids.add(str(actor.id))
         for user_id in participant_ids:
             InterviewParticipant.objects.get_or_create(
                 interview=interview,
@@ -404,15 +420,18 @@ class RecruitingService:
             recipient=application.candidate,
             notification_type=NotificationType.INTERVIEW_SCHEDULED,
             title="Interview scheduled",
+            event_key=f"interview:{interview.pk}:{application.candidate_id}",
             body=f"Your interview for {application.job.title} has been scheduled.",
             action_url="/dashboard",
             payload={"application_id": str(application.id), "interview_id": str(interview.id)},
         )
-        if application.assigned_recruiter_id and application.assigned_recruiter_id != actor.id:
+        if (application.assigned_recruiter_id and application.assigned_recruiter_id != actor.id
+                and PermissionService.can_manage_application(application.assigned_recruiter, application)):
             NotificationService.notify(
                 recipient=application.assigned_recruiter,
                 notification_type=NotificationType.INTERVIEW_SCHEDULED,
                 title="Interview scheduled",
+                event_key=f"interview:{interview.pk}:{application.assigned_recruiter_id}",
                 body=f"Interview scheduled for {application.candidate.full_name} on {application.job.title}.",
                 action_url=f"/recruiter/applications/{application.id}",
                 payload={"application_id": str(application.id), "interview_id": str(interview.id)},
@@ -470,20 +489,15 @@ class JobAlertService:
 
     @staticmethod
     def _already_notified(alert, job):
-        notifications = Notification.objects.filter(
+        return Notification.objects.filter(
             recipient=alert.user,
             notification_type=NotificationType.NEW_JOB_MATCH,
-        ).only("payload")
-        return any(
-            item.payload.get("source") == "job_alert"
-            and item.payload.get("alert_id") == str(alert.id)
-            and item.payload.get("job_id") == str(job.id)
-            for item in notifications
-        )
+            payload__source="job_alert", payload__alert_id=str(alert.id), payload__job_id=str(job.id),
+        ).exists()
 
     @staticmethod
     def matching_jobs(alert, limit=10):
-        jobs = JobListing.objects.filter(is_active=True).select_related("organization").order_by("-created_at")[:200]
+        jobs = JobListing.open_listings().select_related("organization").order_by("-created_at")[:200]
         matches = [job for job in jobs if JobAlertService._matches(job, alert.filters or {})]
         return matches[:limit]
 
@@ -498,10 +512,11 @@ class JobAlertService:
             if dry_run:
                 created.append(job)
                 continue
-            NotificationService.notify(
+            notice = NotificationService.notify(
                 recipient=alert.user,
                 notification_type=NotificationType.NEW_JOB_MATCH,
                 title="New job match",
+                event_key=f"job-match:{alert.pk}:{job.pk}",
                 body=f"{job.title} at {job.company_name} matches your alert: {alert.name}.",
                 action_url=f"/jobs/{job.id}",
                 payload={
@@ -512,6 +527,8 @@ class JobAlertService:
                     "email_subject": f"New T-Career job match: {job.title}",
                 },
             )
+            if not notice:
+                continue
             AnalyticsService.track(
                 name="job_alert_matched",
                 user=alert.user,

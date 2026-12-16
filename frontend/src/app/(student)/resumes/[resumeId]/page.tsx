@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey, FieldMark} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -171,7 +174,7 @@ export default function ResumeDetailPage() {
 
               <aside className="space-y-6">
                 <section className="border border-border rounded-xl bg-card p-5">
-                  <h2 className="font-semibold">AI Resume Intelligence</h2>
+                  <h2 className="font-semibold">AI Resume Intelligence</h2><RequiredFieldsKey/>
                   <p className="text-sm text-muted-foreground mt-1">Generate structured feedback, ATS checks, skill extraction, and job fit analysis.</p>
                   {latestReview && (
                     <div className="grid grid-cols-3 gap-2 mt-4">
@@ -185,9 +188,9 @@ export default function ResumeDetailPage() {
                     <button disabled={Boolean(aiBusy)} onClick={() => void runAI("ats")} className="btn-base btn-secondary">ATS</button>
                     <button disabled={Boolean(aiBusy)} onClick={() => void runAI("skills")} className="btn-base btn-secondary">Extract skills</button>
                   </div>
-                  <input className="input mt-4" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Job ID for match" />
+                  <FormField label="Job ID for matching"><input aria-required={true} className="input mt-4" value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="Job ID for match" /></FormField>
                   <button disabled={Boolean(aiBusy)} onClick={() => void runAI("match")} className="btn-base btn-secondary mt-2 w-full">Run job match</button>
-                  <input className="input mt-4" value={comparisonResumeId} onChange={(event) => setComparisonResumeId(event.target.value)} placeholder="Resume ID to compare" />
+                  <FormField label="Resume ID for comparison"><input aria-required={true} className="input mt-4" value={comparisonResumeId} onChange={(event) => setComparisonResumeId(event.target.value)} placeholder="Resume ID to compare" /></FormField>
                   <button disabled={Boolean(aiBusy)} onClick={() => void runAI("compare")} className="btn-base btn-secondary mt-2 w-full">Compare resumes</button>
                   {latestReview && (
                     <div className="mt-4 space-y-3">
@@ -204,18 +207,18 @@ export default function ResumeDetailPage() {
                   )}
                 </section>
                 <section className="border border-border rounded-xl bg-card p-5">
-                  <h2 className="font-semibold mb-3">Private files</h2>
+                  <h2 className="font-semibold mb-3">Private files</h2><RequiredFieldsKey/>
                   <div className="space-y-2">
                     {resume.files.length === 0 && <p className="text-sm text-muted-foreground">No private files uploaded yet.</p>}
                     {resume.files.map((file) => <p key={file.id} className="text-sm">{file.file_name} {file.is_private ? "(private)" : ""} {file.file_size ? `- ${Math.round(file.file_size / 1024)} KB` : ""}</p>)}
                   </div>
                   <label className="block mt-4">
-                    <span className="text-xs text-muted-foreground">Upload PDF, DOC, or DOCX</span>
-                    <input className="input mt-1" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setSelectedFile(event.target.files?.[0] || null)} />
+                    <span className="text-xs text-muted-foreground">Upload PDF, DOC, or DOCX<FieldMark required={true}/></span>
+                    <input aria-required={true} className="input mt-1" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setSelectedFile(event.target.files?.[0] || null)} />
                   </label>
                   <div className="text-xs text-muted-foreground mt-4">Compatible URL fallback</div>
-                  <input className="input mt-4" value={fileName} onChange={(event) => setFileName(event.target.value)} placeholder="File name" />
-                  <input className="input mt-2" value={fileUrl} onChange={(event) => setFileUrl(event.target.value)} placeholder="Private file URL" />
+                  <FormField label="File name"><input aria-required={true} className="input mt-4" value={fileName} onChange={(event) => setFileName(event.target.value)} placeholder="File name" /></FormField>
+                  <FormField label="Private file URL"><input aria-required={true} className="input mt-2" value={fileUrl} onChange={(event) => setFileUrl(event.target.value)} placeholder="Private file URL" /></FormField>
                   <button type="button" onClick={() => void upload()} className="btn-base btn-secondary mt-3 w-full">Upload private file</button>
                 </section>
                 <section className="border border-border rounded-xl bg-card p-5">

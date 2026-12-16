@@ -67,6 +67,27 @@ def test_application_can_reference_selected_career_resume(api_client, student_jo
     assert AnalyticsEvent.objects.filter(name="resume_used_for_application").exists()
 
 
+def test_student_session_scopes_private_endpoints(api_client, student_job_context):
+    from apps.users.services import AuthService
+    owner, org, job = student_job_context
+    other = UserFactory()
+    application = JobApplication.objects.create(job=job, candidate=owner, organization=org)
+    note = Notification.objects.create(recipient=owner, title="Private session fixture", body="Only for owner")
+    endpoints = ["users:me", "notifications:list", "jobs:student-applications"]
+    for endpoint in endpoints:
+        assert api_client.get(reverse(endpoint)).status_code == 401
+    for actor in [owner, other]:
+        api_client.credentials(HTTP_AUTHORIZATION="Bearer " + AuthService.issue_tokens(actor)["access"])
+        me, notices, applications = [api_client.get(reverse(name)) for name in endpoints]
+        for result in [me, notices, applications]:
+            assert result.status_code == 200 and "no-store" in result["Cache-Control"]
+        assert me.json()["data"]["id"] == str(actor.pk)
+        assert (str(note.pk).encode() in notices.content) == (actor == owner)
+        assert (str(application.pk).encode() in applications.content) == (actor == owner)
+    assert api_client.get(reverse("jobs:student-application-detail", args=[application.pk])).status_code == 404
+    assert api_client.post(reverse("notifications:read", args=[note.pk])).status_code == 404
+
+
 def test_job_alert_matching_creates_notifications_once(student_job_context):
     student, _, job = student_job_context
     alert = JobAlert.objects.create(user=student, name="Remote SQL", filters={"skills": ["SQL"], "remote": True})

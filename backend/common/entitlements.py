@@ -65,6 +65,17 @@ class EntitlementService:
         return EntitlementService.has_active_subscription(user)
 
     @staticmethod
+    def can_tutor_lesson(user, lesson) -> bool:
+        from common.permission_service import PermissionService
+
+        course = lesson.course
+        if not (PermissionService.can_participate_as_learner(user) and course.status == "published"
+                and not course.deleted_at and lesson.is_published and not lesson.deleted_at):
+            return False
+        enrolled = course.enrollments.filter(user=user, status__in=("active", "completed")).exists()
+        return (enrolled or (lesson.is_free_preview and EntitlementService.can_use_ai_tutor(user, course))) and PermissionService.can_access_lesson(user, lesson)
+
+    @staticmethod
     def can_use_ai_tutor(user, course=None) -> bool:
         if not user or not user.is_authenticated:
             return False
@@ -97,8 +108,8 @@ class EntitlementService:
         if not user or not user.is_authenticated:
             return False
         if organization is not None:
-            if not EntitlementService.has_active_recruiter_entitlement(organization):
-                return bool(user.is_staff)
+            if not user.is_active or not EntitlementService.has_active_recruiter_entitlement(organization):
+                return False
             entitlement = EntitlementService.get_recruiter_entitlement(organization)
             if not entitlement.can_post_jobs:
                 return False
@@ -106,7 +117,7 @@ class EntitlementService:
                 organization=organization,
                 role__in=["recruiter", "company_admin", "platform_admin", "super_admin"],
                 status="active",
-            ).exists() or user.is_staff
+            ).exists()
         return EntitlementService.can_recruiter_post_jobs(user)
 
     @staticmethod
@@ -117,10 +128,8 @@ class EntitlementService:
     def can_search_candidates(user, organization=None) -> bool:
         if organization is None:
             return EntitlementService.can_recruiter_search_candidates(user)
-        if not user or not user.is_authenticated:
+        if not user or not user.is_authenticated or not user.is_active:
             return False
-        if user.is_staff:
-            return True
         if not EntitlementService.has_active_recruiter_entitlement(organization):
             return False
         entitlement = EntitlementService.get_recruiter_entitlement(organization)
@@ -136,7 +145,7 @@ class EntitlementService:
     def can_view_candidate_profile(user, candidate, organization=None) -> bool:
         if not user or not user.is_authenticated:
             return False
-        if user.id == candidate.id or user.is_staff:
+        if user.id == candidate.id:
             return True
         if organization is None:
             return False

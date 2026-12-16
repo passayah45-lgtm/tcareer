@@ -1,281 +1,154 @@
 "use client";
-
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { Navbar } from "@/components/layout/Navbar";
-import { getDashboardPathForUser } from "@/lib/auth/role-redirects";
-import { getPlatformManagementDashboard } from "@/lib/api/platform.api";
-import { useAuthStore } from "@/stores/auth.store";
-import type { PlatformManagementDashboard } from "@/types/platform.types";
-import type { UserRole } from "@/types/user.types";
+import {useSearchParams} from "next/navigation";
+import {useState,type ReactNode} from "react";
+import {ArrowRight,BookOpen,Building2,ChevronRight,Clock3,GraduationCap,Inbox,RefreshCw,Search,ShieldCheck,Users} from "lucide-react";
+import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
+import {Failure,Pager,titleCase} from "@/components/english/Shell";
+import {useData} from "@/components/english/StudyData";
+import {FieldMark,RequiredFieldsKey} from "@/components/shared/FieldMark";
+import {staffUrl,type Summary} from "@/components/staff/StaffTools";
+import s from "../center.module.css";
 
-const PLATFORM_ADMIN_ROLES = new Set<UserRole>(["admin", "platform_admin", "super_admin"]);
-
-function cardTone(tone: "default" | "warning" | "success" = "default") {
-  if (tone === "warning") return "text-amber-600";
-  if (tone === "success") return "text-emerald-600";
-  return "text-primary";
+const endpoint="/platform/management/dashboard/",base="/platform/dashboard",operations="/platform/operations";
+const view=(key:string)=>base+"?view="+key;
+const records=(group:string)=>view("records")+"&group="+group;
+const stamp=(at:string)=>new Date(at).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+const groups:Record<string,string>={users:"Registered users",learners:"Active learners",instructors:"Instructors",teachers:"Language teachers",recruiters:"Recruiters",organizations:"Organizations",courses:"Published courses",pending:"Pending organizations",enforced:"Platform suspensions",voluntary:"Voluntary pauses",unknown:"Unclassified suspensions",inactive:"Inactive accounts",protected:"Protected accounts"};
+type Totals={registered:number;learners:number;instructors:number;teachers:number;recruiters:number;organizations:number;courses:number;joined:number;previous:number;submissions:number;prior:number;days:number;failed:number;exceptions:number;inactive:number;protected:number|null;pending:number;enforced:number;voluntary:number;unknown:number;events:{action:string;created_at:string;target_type:string}[];as_of:string};
+function Row({label,value,detail,href,warn}:{label:string;value?:ReactNode;detail?:string;href?:string;warn?:boolean}){
+ const content=<><div>{label}{detail&&<small>{detail}</small>}</div><strong className={warn&&!!value?s.warn:""}>{value}</strong>{href&&<ChevronRight size={15}/>}</>;
+ return href?<Link className={s.row} href={href}>{content}</Link>:<div className={s.row}>{content}</div>;
 }
-
-function StatCard({
-  label,
-  value,
-  href,
-  tone = "default",
-}: {
-  label: string;
-  value: string | number;
-  href: string;
-  tone?: "default" | "warning" | "success";
-}) {
-  return (
-    <Link href={href} className="stat-card block transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm">
-      <span className={`stat-value ${cardTone(tone)}`}>{value}</span>
-      <span className="stat-label">{label}</span>
-    </Link>
-  );
+function Staff({security}:{security:boolean}){
+ const query=useData<Summary>("/staff/management/overview/");
+ const d=query.data;
+ if(query.isError)return <Failure error={query.error} retry={query.refetch}/>;
+ if(!d)return <p role="status">Checking staff responsibilities...</p>;
+ return <section className={s.block}><h2><Inbox size={18}/>{security?"Access safeguards":"Staff & approvals"}</h2>
+ {security?<><Row label="Legacy appointments" detail="Active state, pending verification review where needed" href={staffUrl("access","&source=legacy")} value={d.legacy}/>
+ <Row label="Time-limited delegations" detail="Executed with a future end date" href={staffUrl("requests","&queue=expiring")} value={d.delegations}/></>:<>
+ <Row label="Your decisions" warn value={d.attention} href={staffUrl("requests","&queue=attention")}/>
+ <Row label="Pending approvals" value={d.pending} href={staffUrl("requests")}/>
+ <Row label="Internal staff" detail="People with current assignments" value={d.active} href={staffUrl("directory","&source=current")}/>
+ <Row label="Departments" value={d.departments} href={staffUrl("departments")}/></>}
+ <Row label="Expiring appointments" detail="Active with a future end date" value={d.expiring} href={staffUrl("expiring")}/>
+ <Row label="Outstanding access reviews" value={d.reviews} href={staffUrl("requests","&queue=pending_reviews")}/>
+ <small className={s.sub}>Staff snapshot · {stamp(d.as_of)}</small></section>;
 }
-
-function DomainCard({
-  title,
-  href,
-  metrics,
-}: {
-  title: string;
-  href: string;
-  metrics: Array<[string, string | number]>;
-}) {
-  return (
-    <Link href={href} className="rounded-xl border border-border bg-card p-5 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 className="font-semibold">{title}</h2>
-        <span className="text-xs font-medium text-primary">Open</span>
-      </div>
-      <div className="space-y-3">
-        {metrics.map(([label, value]) => (
-          <div key={label} className="flex items-center justify-between gap-4 text-sm">
-            <span className="text-muted-foreground">{label}</span>
-            <strong className="text-foreground">{value}</strong>
-          </div>
-        ))}
-      </div>
-    </Link>
-  );
+function Overview({security}:{security:boolean}){
+ const nav=useWorkspaceDirectory().data?.navigation;
+ const [days,set]=useState(30);
+ const query=useData<Totals>(endpoint+"?view=overview&days="+days);
+ const d=query.data;
+ if(query.isError)return <Failure error={query.error} retry={query.refetch}/>;
+ if(!d)return <p role="status">Updating platform figures...</p>;
+ return <>
+ <header className={s.heading}><div><h1>{security?"Trust & security":"Executive overview"}</h1><p>Platform snapshot · {stamp(d.as_of)}</p></div>
+ <div className={s.line} role="group" aria-label="Activity period">{[7,30,90].map(n=><button key={n} aria-pressed={days===n} onClick={()=>set(n)}>{n} days</button>)}<button title="Refresh platform figures" aria-label="Refresh platform figures" disabled={query.isFetching} onClick={()=>void query.refetch()}><RefreshCw size={16}/></button></div></header>
+ {!security&&<div className={s.grid}>{([["users",d.registered,Users],["learners",d.learners,GraduationCap],["organizations",d.organizations,Building2],["courses",d.courses,BookOpen]] as const).map(([key,n,Icon])=><Link key={key} className={s.metric} href={records(key)}><span><Icon size={17}/>{groups[key]}</span><strong>{n.toLocaleString()}</strong></Link>)}</div>}
+ <div className={s.columns}>
+ <div>
+ {nav?.links["Staff and access"]&&<Staff security={security}/>}
+ {security?<section className={s.block}><h2><ShieldCheck size={17}/>Account protection</h2>
+ {d.protected!==null&&<Row label="Protected accounts" value={d.protected} href={records("protected")}/>}
+ <Row label="Inactive accounts" value={d.inactive} href={records("inactive")}/>
+ {nav?.administration?.verification&&<Row label="Verification requests" href="/platform/verification"/>}</section>:
+ <section className={s.block}><h2>Teaching & recruitment</h2>
+ <Row label="Instructors" value={d.instructors} href={records("instructors")}/>
+ <Row label="Language teachers" detail="Published, opted-in offers" value={d.teachers} href={records("teachers")}/>
+ <Row label="Recruiters" value={d.recruiters} href={records("recruiters")}/>
+ <Link className={s.link} href={view("services")}>All services <ArrowRight size={16}/></Link></section>}
+ </div>
+ <div>
+ {security?<section className={s.block}><h2>Organization enforcement</h2>
+ {(["pending","enforced","voluntary","unknown"] as const).map(k=><Row key={k} label={groups[k]} value={d[k]} href={records(k)}/>)}</section>:
+ <section className={s.block}><h2><Clock3 size={17}/>Last {d.days} days</h2>
+ <Row label="New registrations" detail={d.previous+" in the preceding "+d.days+" days"} value={d.joined}/>
+ <Row label="Language practice submissions" value={d.submissions} detail={d.prior+" in the preceding "+d.days+" days"}/>
+ <Row label="Pending organizations" value={d.pending} href={records("pending")}/></section>}
+ <section className={s.block}><h2>Operational signals</h2>
+ <Row label="Failed email deliveries" value={d.failed} href={operations} warn/>
+ <Row label="Recorded denials and failures" detail={"Last "+days+" days"} value={d.exceptions} href="/platform/audit" warn/>
+ {nav?.administration?.health&&<Link className={s.link} href={view("health")}>System health <ArrowRight size={16}/></Link>}</section>
+ <section className={s.block}><h2>Recent audit activity</h2>
+ {d.events.slice(0,security?5:3).map((e,i)=><Row key={i} label={titleCase(e.action.replaceAll("."," "))} detail={stamp(e.created_at)} href={"/platform/audit?action="+encodeURIComponent(e.action)}/>)}
+ {!d.events.length&&<p className="py-3">No events recorded in this period.</p>}
+ <Link className={s.link} href="/platform/audit">Open audit center <ArrowRight size={16}/></Link></section>
+ </div></div></>;
 }
-
-function AuditActivityCard({ dashboard }: { dashboard: PlatformManagementDashboard }) {
-  return (
-    <Link href="/platform/audit" className="rounded-xl border border-border bg-card p-5 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">Recent platform audit activity</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Privileged actions and security-sensitive changes.</p>
-        </div>
-        <span className="text-xs font-medium text-primary">Open</span>
-      </div>
-      {dashboard.recent_activity.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No audit activity yet.</p>
-      ) : (
-        <div className="space-y-3">
-          {dashboard.recent_activity.slice(0, 4).map((item) => (
-            <div key={item.id} className="rounded-lg bg-muted/50 px-3 py-2 text-sm">
-              <p className="truncate font-medium">{item.action.replaceAll("_", " ")}</p>
-              <p className="mt-1 truncate text-xs text-muted-foreground">
-                {item.target_type || "system"} {item.created_at ? new Date(item.created_at).toLocaleString() : ""}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-    </Link>
-  );
+function Records(){
+ const params=useSearchParams(),admin=useWorkspaceDirectory().data?.navigation.administration;
+ const [page,set]=useState(1),[group,choose]=useState(params.get("group")||"users"),[q,search]=useState(params.get("q")||"");
+ const result=useData<{as_of:string;total:number;results:{name:string;kind:string;status:string;created:string;id:string}[]}>(endpoint+"?"+new URLSearchParams({view:"records",group,q,page:String(page)}));
+ const d=result.data;
+ return <><header className={s.heading}><h1>Platform records</h1><Link className={s.link} href={operations}>Manage operations <ArrowRight size={16}/></Link></header>
+ <form className={s.filters} onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);search(String(form.get("q")).trim());choose(String(form.get("group")));set(1)}}><RequiredFieldsKey/>
+ <label>Record group<FieldMark required={false}/><select name="group" defaultValue={group}>{Object.entries(groups).filter(([key])=>key!=="protected"||admin?.highest).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <label>Name or title<FieldMark required={false}/><input type="search" name="q" maxLength={100} defaultValue={q}/></label>
+ <button className="btn-base btn-primary"><Search size={16}/>Search</button></form>
+ {result.isError?<Failure error={result.error} retry={result.refetch}/>:!d?<p role="status">Checking records...</p>:<>
+ <p role="status" className={s.sub}>{groups[group]} · {d.total} results · {stamp(d.as_of)}</p>
+ {!d.results.length&&<p className="py-5">No matches. Try a shorter name or another group.</p>}
+ {d.results.map(r=><Row key={r.id} label={r.name} detail={titleCase(r.kind)+" · "+stamp(r.created)} value={titleCase(r.status)}/>)}
+ <Pager page={page} count={d.total} set={set}/></>}</>;
 }
-
-export default function PlatformDashboardPage() {
-  const router = useRouter();
-  const { user, isAuthenticated, isLoading } = useAuthStore();
-  const [dashboard, setDashboard] = useState<PlatformManagementDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const canAccessPlatform = Boolean(user?.role && PLATFORM_ADMIN_ROLES.has(user.role));
-
-  useEffect(() => {
-    if (isLoading) return;
-    if (!isAuthenticated) {
-      router.push("/login?next=/platform/dashboard");
-      return;
-    }
-    if (!canAccessPlatform) {
-      router.push(getDashboardPathForUser(user));
-    }
-  }, [canAccessPlatform, isAuthenticated, isLoading, router, user]);
-
-  useEffect(() => {
-    if (isLoading || !isAuthenticated || !canAccessPlatform) return;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      getPlatformManagementDashboard()
-        .then((data) => {
-          setDashboard(data);
-          setError("");
-        })
-        .catch(() => setError("Unable to load platform management dashboard."))
-        .finally(() => setLoading(false));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [canAccessPlatform, isAuthenticated, isLoading]);
-
-  if (isLoading || (!isAuthenticated || !canAccessPlatform)) {
-    return (
-      <>
-        <Navbar />
-        <main className="min-h-[60vh] flex items-center justify-center px-4">
-          <div className="w-7 h-7 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-        </main>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <Navbar />
-      <main className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-sm font-medium text-primary">Platform management</p>
-            <h1 className="text-2xl md:text-3xl font-bold mt-1">T-Career control center</h1>
-            <p className="text-sm text-muted-foreground mt-2 max-w-3xl">
-              Super-admin overview for learning, career marketplace, organizations, trust, AI, notifications, revenue, and platform operations.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => router.back()} className="btn-base btn-secondary">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Back
-            </button>
-            <Link href="/platform/operations" className="btn-base btn-primary">Operations queues</Link>
-            <Link href="/platform/verification" className="btn-base btn-secondary">Verification</Link>
-            <Link href="/platform/audit" className="btn-base btn-secondary">Audit search</Link>
-          </div>
-        </div>
-
-        {loading && <div className="h-72 rounded-xl bg-muted animate-pulse" />}
-        {error && <div className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{error}</div>}
-
-        {dashboard && (
-          <>
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <StatCard label="Users" value={dashboard.summary.users} href="/platform/operations" />
-              <StatCard label="Organizations" value={dashboard.summary.organizations} href="/organization/dashboard" />
-              <StatCard label="Published courses" value={dashboard.summary.published_courses} href="/courses" />
-              <StatCard label="Active jobs" value={dashboard.summary.active_jobs} href="/recruiter/jobs" />
-              <StatCard
-                label="Pending verification"
-                value={dashboard.summary.pending_verifications}
-                href="/platform/verification"
-                tone={dashboard.summary.pending_verifications ? "warning" : "success"}
-              />
-            </section>
-
-            <section className="rounded-xl border border-border bg-card p-5">
-              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <h2 className="font-semibold">Management areas</h2>
-                  <p className="text-sm text-muted-foreground mt-1">Open a focused admin surface instead of working from crowded dashboard widgets.</p>
-                </div>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 mt-4">
-                {dashboard.sections.map((section) => (
-                  <Link key={section.label} href={section.href} className="rounded-xl border border-border bg-background p-4 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-sm font-semibold">{section.label}</p>
-                      <span className="text-xs font-medium text-primary">Open</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2 leading-5">{section.description}</p>
-                  </Link>
-                ))}
-              </div>
-            </section>
-
-            <div className="grid gap-4 lg:grid-cols-3">
-              <DomainCard
-                title="Learning operations"
-                href="/instructor/dashboard"
-                metrics={[
-                  ["Courses", dashboard.learning.courses],
-                  ["Draft courses", dashboard.learning.draft_courses],
-                  ["Published lessons", dashboard.learning.published_lessons],
-                  ["Active enrollments", dashboard.learning.active_enrollments],
-                  ["Completed enrollments", dashboard.learning.completed_enrollments],
-                  ["Certificates", dashboard.learning.certificates],
-                ]}
-              />
-              <DomainCard
-                title="Career marketplace"
-                href="/recruiter/dashboard"
-                metrics={[
-                  ["Public portfolios", dashboard.career.public_portfolios as number],
-                  ["Resumes", dashboard.career.resumes as number],
-                  ["Jobs", dashboard.career.jobs as number],
-                  ["Applications", dashboard.career.applications as number],
-                  ["Recruiter waitlist", dashboard.career.recruiter_waitlist as number],
-                ]}
-              />
-              <DomainCard
-                title="Organizations and enterprise"
-                href="/organization/dashboard"
-                metrics={[
-                  ["Active organizations", dashboard.organizations.active],
-                  ["Pending organizations", dashboard.organizations.pending],
-                  ["Active memberships", dashboard.organizations.memberships],
-                  ["Pending invitations", dashboard.organizations.pending_invitations],
-                  ["Recruiter entitlements", dashboard.organizations.recruiter_entitlements],
-                  ["Queued exports", dashboard.organizations.exports_queued],
-                ]}
-              />
-              <DomainCard
-                title="Trust and verification"
-                href="/platform/verification"
-                metrics={[
-                  ["Verification requests", dashboard.trust.verification_requests],
-                  ["Submitted", dashboard.trust.submitted],
-                  ["Under review", dashboard.trust.under_review],
-                  ["Approved", dashboard.trust.approved],
-                  ["Rejected", dashboard.trust.rejected],
-                  ["Audit events 7d", dashboard.trust.audit_events_7d],
-                ]}
-              />
-              <DomainCard
-                title="AI operations"
-                href="/ai/admin"
-                metrics={[
-                  ["Providers", dashboard.ai.providers],
-                  ["Active providers", dashboard.ai.active_providers],
-                  ["Requests", dashboard.ai.requests],
-                  ["Requests 7d", dashboard.ai.requests_7d],
-                  ["Failed 7d", dashboard.ai.failed_requests_7d],
-                  ["Estimated cost", `$${dashboard.ai.estimated_cost}`],
-                ]}
-              />
-              <DomainCard
-                title="Notifications and revenue"
-                href="/platform/operations"
-                metrics={[
-                  ["Unread notifications", dashboard.notifications.unread],
-                  ["Email pending", dashboard.notifications.email_pending],
-                  ["Email failed", dashboard.notifications.email_failed],
-                  ["Subscriptions", dashboard.revenue.subscriptions],
-                  ["Active subscriptions", dashboard.revenue.active_subscriptions],
-                  ["Past due", dashboard.revenue.past_due],
-                ]}
-              />
-              <AuditActivityCard dashboard={dashboard} />
-            </div>
-          </>
-        )}
-      </main>
-    </>
-  );
+type Snapshot={local:boolean;as_of:string;database:boolean|null;storage:boolean|null;workers:string|null;delivery:{failed:number;sent:number;pending:number}};
+function Health(){
+ const query=useData<Snapshot>(endpoint+"?view=health"),d=query.data;
+ if(query.isError)return <Failure error={query.error} retry={query.refetch}/>;
+ if(!d)return <p role="status">Checking services...</p>;
+ return <><header className={s.heading}><div><h1>System health</h1><p>{d.local?"Local verification":"Point-in-time checks"} · {stamp(d.as_of)} · Not continuous monitoring</p></div>
+ <button className="btn-base btn-secondary" disabled={query.isFetching} onClick={()=>void query.refetch()}>Refresh checks</button></header>
+ <div className={s.columns}><section className={s.block}><h2>Application</h2>
+ <Row label="Management API" value="Responded"/><Row label="Database query" value={d.database?"Passed":"Not verified"}/>
+ <Row label="Storage lookup" detail="Local path check only, not a write test" value={d.storage?"Responded":"Not verified"}/>
+ <Row label="Enterprise worker" detail="Last recorded heartbeat" value={d.workers?stamp(d.workers):"Unavailable"}/>
+ <Row label="Scheduled task execution" value="Unavailable"/></section>
+ <section className={s.block}><h2>Email delivery records</h2>
+ <Row label="Pending or retrying" value={d.delivery.pending}/><Row label="Recorded as sent" value={d.delivery.sent}/>
+ <Row label="Failed" value={d.delivery.failed} href={operations} warn/></section></div></>;
+}
+const domains:Record<string,string>={summary:"User management & totals",learning:"Learning management",career:"Career development & recruitment",organizations:"Enterprise management",trust:"Trust & verification",notifications:"Notification processing",ai:"AI usage",revenue:"Subscription records (read only)"};
+function Services(){
+ const query=useData<Record<string,Record<string,unknown>>>(endpoint);
+ const nav=useWorkspaceDirectory().data?.navigation;
+ if(query.isError)return <Failure error={query.error} retry={query.refetch}/>;
+ if(!query.data)return <p role="status">Checking service records...</p>;
+ return <><header className={s.heading}><div><h1>Platform services</h1><p>Aggregate records · Retrieved {stamp(new Date(query.dataUpdatedAt).toISOString())}</p></div><Link href={operations} className="btn-base btn-secondary">Operations queues</Link></header>
+ <div className={s.columns}><section className={s.block}><h2>Service oversight</h2>
+ {Object.entries(domains).map(([key,label])=><details key={key} className="border-b border-border py-2"><summary>{label}</summary>
+ {Object.entries(query.data?.[key]||{}).map(([k,v])=>typeof v==="number"?<Row key={k} label={titleCase(k)} value={v}/>:null)}
+ {key==="career"&&<p className={s.sub}>Candidate files and hiring decisions require recruiting access.</p>}
+ {key==="revenue"&&<p className={s.sub}>Counts only. Settlement and payment activation are deferred.</p>}
+ </details>)}</section>
+ <section className={s.block}><h2>Management access</h2>
+ <Row label="User management" detail="Account records" href={records("users")}/>
+ <Row label="Learning management" detail="Published course catalogue" href={records("courses")}/>
+ <Row label="Language learning" detail="Public teaching offers" href={records("teachers")}/>
+ {nav?.links["Academic review"]&&<Row label="Academic review" href={nav.links["Academic review"]}/>}
+ <Row label="Enterprise management" detail="Organization records" href={records("organizations")}/>
+ <Row label="Verification" detail={nav?.administration?.verification?"Assigned workbench":"Restricted to verification staff"} href={nav?.administration?.verification?"/platform/verification":undefined}/>
+ <Row label="Customer support" detail="Delivery exceptions only. No dedicated support desk." href={operations}/>
+ <Row label="Career & jobs" detail="Aggregate reporting only. No recruiting access conferred."/>
+ </section></div></>;
+}
+function Configuration(){
+ const nav=useWorkspaceDirectory().data?.navigation;
+ return <><header className={s.heading}><h1>Configuration</h1></header><div className={s.columns}>
+ <section className={s.block}><h2>Available controls</h2>
+ {nav?.links["Staff and access"]&&<><Row label="Department status" detail={nav.administration?.highest?"Manage active and archived departments":"View your department"} href={staffUrl("departments")}/>
+ <Row label="Roles & permissions" detail="Operational and reserved responsibilities" href={staffUrl("catalog")}/></>}
+ <Row label="User and organization access" detail="Individual actions with policy checks" href={operations}/>
+ <Row label="AI administration" detail="Provider and budget controls subject to separate permissions" href="/ai/admin"/>
+ <Row label="Personal notifications" detail="Account preferences and delivery history" href="/settings/notifications"/></section>
+ <section className={s.block}><h2>Control boundaries</h2>
+ <Row label="Infrastructure & delivery settings" detail="Environment managed"/>
+ <Row label="Reserved staff titles" detail="No operational permissions"/>
+ <Row label="Payments & settlements" detail="Deferred · separate approval required"/>
+ <Row label="Emergency elevation & privileged MFA" detail="Unavailable in this release"/></section></div></>;
+}
+export default function Dashboard(){
+ const params=useSearchParams(),mode=params.get("view");
+ return <main>{mode==="records"?<Records key={params.toString()}/>:mode==="services"?<Services/>:mode==="health"?<Health/>:mode==="configuration"?<Configuration/>:<Overview security={mode==="security"}/>}</main>;
 }

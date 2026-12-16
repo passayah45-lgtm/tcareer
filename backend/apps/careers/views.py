@@ -255,7 +255,7 @@ def portfolio_public(request, username):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    if portfolio.visibility == VisibilityChoice.PRIVATE:
+    if portfolio.visibility == VisibilityChoice.PRIVATE or not PrivacyService.public_profile_enabled(user):
         # Only the owner can see their private portfolio
         if not request.user.is_authenticated or request.user != user:
             return Response(
@@ -267,7 +267,7 @@ def portfolio_public(request, username):
     if not request.user.is_authenticated or request.user != user:
         PortfolioService.increment_profile_views(portfolio)
 
-    serializer = PublicPortfolioSerializer(portfolio)
+    serializer = PublicPortfolioSerializer(portfolio, context={"owner": request.user.pk})
     AnalyticsService.track(name="portfolio_viewed", user=request.user if request.user.is_authenticated else None, target=user)
     return _success(serializer.data)
 
@@ -489,12 +489,11 @@ def career_resume_file_upload(request, resume_id):
 def _can_access_resume(request, resume):
     if request.user == resume.user:
         return True
-    if getattr(request.user, "role", "") in {"platform_admin", "super_admin", "admin"} or request.user.is_staff:
-        return True
     organization_id = request.query_params.get("organization_id")
     if organization_id:
         organization = get_object_or_404(Organization, id=organization_id)
-        return CandidateVisibilityService.can_view_resume(request.user, resume.user, organization=organization)
+        return (CandidateVisibilityService.can_view_resume(request.user, resume.user, organization=organization) or
+                CandidateVisibilityService.can_administer_resume_download(request.user, resume.user, organization))
     return False
 
 
@@ -517,7 +516,7 @@ def career_resume_download(request, resume_id):
         action="resume_downloaded",
         target=resume,
         request=request,
-        metadata={"resume_owner_id": str(resume.user_id)},
+        metadata={"resume_owner_id": str(resume.user_id), "organization_id": request.query_params.get("organization_id")},
     )
     logger.info(
         "resume_downloaded",

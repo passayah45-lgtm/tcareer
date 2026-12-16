@@ -13,6 +13,10 @@ const statusColors: Record<string, string> = {
 };
 
 export default function InstructorDashboardPage() {
+  return <InstructorGuard><InstructorDashboardContent/></InstructorGuard>;
+}
+
+function InstructorDashboardContent() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -25,11 +29,12 @@ export default function InstructorDashboardPage() {
   const totalLessons = courses.reduce((sum, c) => sum + (c.total_lessons || 0), 0);
 
   return (
-    <InstructorGuard>
+    <>
       <Navbar />
       <main className="max-w-5xl mx-auto px-4 py-8">
         <div className="mb-8">
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Instructor dashboard</h1>
+          <Link className="btn-base btn-secondary" href="/instructor/courses">My Courses</Link>
           <p className="text-sm text-muted-foreground mt-1">Overview of your courses and activity.</p>
         </div>
         {loading ? (
@@ -101,6 +106,6 @@ export default function InstructorDashboardPage() {
           </div>
         )}
       </main>
-    </InstructorGuard>
+    </>
   );
 }

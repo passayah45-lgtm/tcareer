@@ -6,6 +6,8 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db import connection
 from django.db.models import Count
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, renderer_classes
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.renderers import JSONRenderer
@@ -191,6 +193,28 @@ def health_payload(include_dependencies=True):
     return payload
 
 
+class LiveStatusSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    service = serializers.CharField()
+    version = serializers.CharField()
+    release = serializers.DictField()
+
+
+class ReadinessSerializer(LiveStatusSerializer):
+    checks = serializers.DictField(child=serializers.DictField())
+
+
+class WorkerStatusSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    release = serializers.DictField()
+    celery = serializers.DictField()
+    redis_broker = serializers.DictField()
+    email_queue = serializers.DictField()
+    job_alerts = serializers.DictField()
+    recent_worker_errors = serializers.ListField(child=serializers.DictField())
+
+
+@extend_schema(responses={200: ReadinessSerializer})
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([JSONRenderer])
@@ -198,6 +222,7 @@ def health(request):
     return Response(health_payload(include_dependencies=True))
 
 
+@extend_schema(responses={200: ReadinessSerializer, 503: ReadinessSerializer})
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([JSONRenderer])
@@ -207,6 +232,7 @@ def ready(request):
     return Response(payload, status=status_code)
 
 
+@extend_schema(responses={200: LiveStatusSerializer})
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @renderer_classes([JSONRenderer])
@@ -214,6 +240,7 @@ def live(request):
     return Response(health_payload(include_dependencies=False))
 
 
+@extend_schema(responses={200: WorkerStatusSerializer})
 @api_view(["GET"])
 @permission_classes([IsAdminUser])
 @renderer_classes([JSONRenderer])

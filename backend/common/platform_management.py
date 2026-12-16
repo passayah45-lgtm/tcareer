@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.db.models import Count, Sum
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -19,11 +20,15 @@ def _recent(model, limit=6, **filters):
     return queryset.order_by("-created_at")[:limit]
 
 
+@never_cache
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def platform_management_dashboard(request):
-    if not PermissionService.is_platform_admin(request.user):
+    if not request.user.is_active or request.user.role=="internal" or not PermissionService.is_platform_admin(request.user):
         return Response({"detail": "Platform management access is required."}, status=status.HTTP_403_FORBIDDEN)
+    if "view" in request.query_params:
+        from common.control_center import panel
+        return Response(panel(request.user,request.query_params))
 
     from apps.ai_platform.models import AIProvider, AIRequest, AIRequestStatus, AITokenUsage
     from apps.analytics.models import AnalyticsEvent

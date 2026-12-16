@@ -1,5 +1,6 @@
 "use client";
 
+import { FormField } from "@/components/shared/FormField";
 import { useEffect, useState } from "react";
 import { generateCareerRoadmap, getCareerGoals, getCareerHistory } from "@/lib/api/ai.api";
 import type { AICareerGoal, AICareerRoadmap } from "@/types/ai.types";
@@ -56,12 +57,12 @@ export default function AICareerRoadmapPage() {
             <p className="text-sm text-muted-foreground">Personalized milestones across skills, projects, certificates, interviews, portfolio, resume, and job search.</p>
           </div>
           <div className="flex gap-2">
-            <select className="input" value={horizon} onChange={(event) => setHorizon(event.target.value as AICareerRoadmap["horizon"])}>
+            <FormField label="Roadmap timeframe"><select aria-required={false} className="input" value={horizon} onChange={(event) => setHorizon(event.target.value as AICareerRoadmap["horizon"])}>
               <option value="3_months">3 months</option>
               <option value="6_months">6 months</option>
               <option value="12_months">12 months</option>
               <option value="24_months">24 months</option>
-            </select>
+            </select></FormField>
             <button className="btn-base btn-primary" disabled={busy} onClick={() => void createRoadmap()}>{busy ? "Generating..." : "Generate"}</button>
           </div>
         </header>

@@ -1,9 +1,11 @@
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.users.models import UserRole
 from apps.users.tests.factories import UserFactory
@@ -280,6 +282,17 @@ class TestLoginEndpoint:
 @pytest.mark.django_db
 class TestTokenRefreshEndpoint:
 
+    def test_expired_cookie_with_matching_csrf_cannot_restore_session(self, client, settings):
+        token = RefreshToken.for_user(UserFactory(role=UserRole.INSTRUCTOR))
+        token.set_exp(lifetime=timedelta(days=-1))
+        client.cookies[settings.AUTH_REFRESH_COOKIE_NAME] = str(token)
+        client.cookies[settings.AUTH_CSRF_COOKIE_NAME] = "local-test-csrf"
+        response = client.post(reverse("users:token-refresh"), {}, format="json",
+                               HTTP_X_CSRFTOKEN="local-test-csrf")
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert "access" not in (response.json().get("data") or {})
+        assert settings.AUTH_REFRESH_COOKIE_NAME not in response.cookies
+
     def test_refresh_returns_new_access_token(self, client):
         user = UserFactory()
         user.set_password("TestPass123!")
@@ -313,6 +326,49 @@ class TestTokenRefreshEndpoint:
 
 @pytest.mark.django_db
 class TestLogoutEndpoint:
+
+    def test_logout_after_rotation_revokes_family_but_not_separate_login(self, client):
+        from apps.users.services import AuthService
+        user = UserFactory()
+        first = AuthService.issue_tokens(user)
+        separate = AuthService.issue_tokens(user)
+        rotate = reverse("users:token-refresh")
+        rotated = client.post(rotate, {"refresh": first["refresh"]}, format="json")
+        assert rotated.status_code == 200
+        late_refresh = rotated.cookies["tcareer_refresh"].value
+        late_access = rotated.json()["data"]["access"]
+        client.cookies.clear()
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + first["access"])
+        assert client.post(reverse("users:logout"), {"refresh": first["refresh"]}, format="json").status_code == 204
+        client.cookies.clear()
+        client.credentials()
+        assert client.post(rotate, {"refresh": late_refresh}, format="json").status_code == 401
+        for token in [first["access"], late_access]:
+            client.credentials(HTTP_AUTHORIZATION="Bearer " + token)
+            assert client.get(reverse("users:me")).status_code == 401
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + separate["access"])
+        assert client.get(reverse("users:me")).status_code == 200
+
+    def test_cannot_sign_out_another_account(self, client):
+        from apps.users.services import AuthService
+        a, b = (AuthService.issue_tokens(UserFactory()) for _ in range(2))
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + a["access"])
+        assert client.post(reverse("users:logout"), {"refresh": b["refresh"]}, format="json").status_code == 401
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + b["access"])
+        assert client.get(reverse("users:me")).status_code == 200
+
+    def test_failed_revocation_does_not_acknowledge_logout(self, client):
+        from apps.users.services import AuthService
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+        tokens = AuthService.issue_tokens(UserFactory())
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + tokens["access"])
+        with patch.object(BlacklistedToken.objects, "get_or_create", side_effect=RuntimeError("qa-private-operation")):
+            client.raise_request_exception = False
+            result = client.post(reverse("users:logout"), {"refresh": tokens["refresh"]}, format="json")
+        assert result.status_code == 500
+        assert "tcareer_refresh" not in result.cookies
+        assert b"qa-private-operation" not in result.content
+        assert client.get(reverse("users:me")).status_code == 200
 
     def test_logout_success(self, authenticated_client):
         user = authenticated_client.user

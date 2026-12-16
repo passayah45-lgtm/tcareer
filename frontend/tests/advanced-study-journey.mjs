@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {chromium} from "playwright";
+import {previewOrigin} from "./local-origin.mjs";
+
+const origin=previewOrigin("http://localhost:3487"),root="/language-learning";
+const b=await chromium.launch({channel:"chrome"});
+const btn=(p,name)=>p.getByRole("button",{name,exact:true});
+async function login(pair,route,width){
+ const ctx=await b.newContext({viewport:{width,height:900}});
+ const p=await ctx.newPage(),name="student-"+pair;
+ const u=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private",name+".json"),"utf8"));
+ assert.equal(u.email,name+"@classroom.example.test");
+ await p.goto(origin+"/login?next="+encodeURIComponent(route));
+ await p.getByLabel("Email",{exact:true}).fill(u.email);
+ await p.locator("[name=password]").fill(u.password);await btn(p,"Sign in").click();await p.waitForURL(origin+route);
+ return p;
+}
+try {
+ const empty=await login("qa-suiteadvancedempty",root+"/plan",390);
+ await empty.getByText("No vocabulary due today.",{exact:true}).waitFor();
+ await empty.getByText("Explore the seven skills",{exact:true}).click();
+ await empty.getByText("No objectively scored answers yet.",{exact:true}).waitFor();
+ assert.equal(await empty.getByText("Grammar from recent feedback",{exact:true}).count(),0);
+ await empty.context().close();
+ const p=await login(process.env.BATCH4_FINAL_CHECK==="1"?"qa-suiteadvancedfinal":"qa-suiteadvancedtest",root+"/curriculum",820);
+ await p.getByLabel("Material type").selectOption("curriculum");await btn(p,"Search").click();
+ await p.getByRole("button",{name:/Curriculum.*Introducing yourself/i}).first().click();
+ await btn(p,"Follow this curriculum").click();await p.getByRole("link",{name:"Continue learning",exact:true}).click();
+ await p.getByText("Next activity in your selected curriculum: Introducing yourself",{exact:true}).waitFor();
+ await btn(p,"Start today’s practice").click();
+ await p.getByRole("textbox",{name:"I __ a new student."}).fill("am");
+ await p.getByRole("textbox",{name:"We __ classmates."}).fill("are");
+ await btn(p,"Finish practice").click();await p.getByText("2 of 2 objective answers correct.").waitFor();
+ await p.goto(origin+root+"/plan");
+ await p.getByText(/All linked activities finished in 1 of 1 modules/).waitFor();
+ await btn(p,"Reveal meaning").click();
+ await p.getByRole("button",{name:"Again",exact:true}).waitFor();
+ await p.goto(origin+root+"/continue");
+ await p.getByRole("link",{name:"Resume Vocabulary flashcards"}).click();
+ await btn(p,"Reveal meaning").click();await btn(p,"Difficult").click();
+ await p.getByText("Recall recorded.",{exact:true}).waitFor();
+ await p.goto(origin+root+"/vocabulary");
+ await p.getByLabel("Vocabulary view").selectOption("difficult");
+ await p.getByRole("heading",{name:"revise",exact:true}).waitFor();
+ await p.getByLabel("Vocabulary view").selectOption("history");
+ await p.getByText(/Self-reported recall: Difficult/).waitFor();
+ await p.goto(origin+root+"/plan");
+ await p.getByText("Grammar from recent feedback",{exact:true}).click();
+ await p.getByText("Correction: I am here.",{exact:true}).waitFor();
+ await btn(p,"Practise this topic").click();
+ await p.getByRole("heading",{name:"Demo: Introducing yourself",exact:true}).waitFor();
+ await p.goto(origin+root+"/continue");
+ await p.getByRole("link",{name:/Resume .*Compare two interpretations/}).click();
+ assert.match(await p.getByRole("textbox",{name:/A library extended its hours/}).inputValue(),/^Demo draft:/);
+ await p.goto(origin+root+"/plan");
+ await p.getByText("Explore the seven skills",{exact:true}).click();
+ await p.getByText("2 of 2 objective answers correct.",{exact:true}).waitFor();
+ assert.equal(await p.getByRole("heading",{name:"Learning milestones"}).count(),0);
+ console.log("Passed: empty learner, curriculum choice, recommendation, objective practice, recall/resume, published grammar, writing draft, progress and QA milestone isolation.");
+} finally {await b.close()}

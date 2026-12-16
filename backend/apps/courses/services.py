@@ -266,39 +266,43 @@ class LessonService:
         )
         if video_lesson.original_s3_key != result["key"]:
             video_lesson.original_s3_key = result["key"]
+            video_lesson.mediaconvert_job_id = ""
             video_lesson.transcoding_status = TranscodingStatus.PENDING
-            video_lesson.save(update_fields=["original_s3_key", "transcoding_status"])
+            video_lesson.save(update_fields=["original_s3_key", "transcoding_status", "mediaconvert_job_id"])
 
         return result
 
     @staticmethod
-    def confirm_upload(lesson, s3_key, file_size_bytes=0):
+    @transaction.atomic
+    def confirm_upload(lesson, s3_key, file_size_bytes=0, *, actor=None):
         """
         Called after the browser confirms the S3 upload completed.
         Triggers the MediaConvert transcoding job via Celery.
         """
-        try:
-            video_lesson = lesson.video
-        except VideoLesson.DoesNotExist:
-            video_lesson = VideoLesson.objects.create(
-                lesson=lesson,
-                original_s3_key=s3_key,
-            )
-
-        video_lesson.original_s3_key = s3_key
+        # Only the latest server-issued key for this lesson may be confirmed.
+        from apps.users.models import User
+        actor = User.objects.select_for_update(no_key=True).filter(
+            pk=getattr(actor, "pk", None), is_active=True, role="instructor").first()
+        video_lesson = VideoLesson.objects.select_for_update(of=("self",)).select_related("lesson__course").filter(
+            lesson=lesson, lesson__deleted_at=None, lesson__course__deleted_at=None).first()
+        if not actor or not video_lesson or not PermissionService.can_publish_course(actor, video_lesson.lesson.course):
+            raise PermissionError("Current course access is required.")
+        if not video_lesson or not s3_key or video_lesson.original_s3_key != s3_key:
+            raise PermissionError("This upload does not match the lesson. Start a new upload.")
+        if video_lesson.mediaconvert_job_id or video_lesson.transcoding_status == TranscodingStatus.COMPLETE:
+            return video_lesson
         video_lesson.file_size_bytes = file_size_bytes
         video_lesson.transcoding_status = TranscodingStatus.PROCESSING
-        video_lesson.save(
-            update_fields=["original_s3_key", "file_size_bytes", "transcoding_status"]
-        )
+        video_lesson.save(update_fields=["file_size_bytes", "transcoding_status"])
 
         from tasks.video import trigger_transcoding
 
-        trigger_transcoding.delay(
+        transaction.on_commit(lambda: trigger_transcoding.delay(
             s3_key=s3_key,
             lesson_id=str(lesson.id),
             video_lesson_id=str(video_lesson.id),
-        )
+            actor_id=str(actor.pk),
+        ))
 
         logger.info("Transcoding triggered for lesson %s", lesson.id)
         return video_lesson
@@ -339,6 +343,9 @@ class EnrollmentService:
     @staticmethod
     @transaction.atomic
     def enroll(user, course):
+        from common.permission_service import PermissionService
+        if not PermissionService.can_participate_as_learner(user):
+            raise PermissionError("Learner access is required to enroll in a new course.")
         if course.status != CourseStatus.PUBLISHED:
             raise ServiceError("This course is not available for enrollment.")
         if course.deleted_at is not None:
@@ -436,7 +443,12 @@ class ProgressService:
     @staticmethod
     def get_course_progress(enrollment):
         total = enrollment.course.lessons.filter(is_published=True, deleted_at=None).count()
-        completed = enrollment.lesson_progress.filter(is_completed=True).count()
+        completed = enrollment.lesson_progress.filter(is_completed=True, lesson__course_id=enrollment.course_id,
+                                                       lesson__is_published=True, lesson__deleted_at=None).count()
+        return ProgressService.progress_summary(total, completed)
+
+    @staticmethod
+    def progress_summary(total, completed):
         percentage = round(completed / total * 100) if total > 0 else 0
         return {
             "total_lessons": total,
@@ -629,6 +641,30 @@ class AcademicReviewAssignmentService:
         raise ServiceError("Unsupported review target type.")
 
     @staticmethod
+    def target_assignment(reviewer, target_type, target, *, lock=False):
+        if not reviewer or not reviewer.is_authenticated or getattr(target, "owner_id", None) == reviewer.pk:
+            return None
+        course_id = target.pk if target_type == ReviewTargetType.COURSE else getattr(target, "course_id", None)
+        assignments = ReviewAssignment.objects.filter(
+            assigned_reviewer=reviewer, target_type=target_type, target_id=target.pk,
+            course_id=course_id, completed_at__isnull=True,
+            review_status__in=AcademicReviewAssignmentService.ACTIVE_ASSIGNMENT_STATES,
+        ).select_related("course").order_by("-created_at")
+        if getattr(target, "approval_state", None) == "archived" or getattr(target, "review_status", None) == "archived":
+            return None
+        if lock:
+            assignments = assignments.select_for_update(of=("self",))
+        return next((row for row in assignments if PermissionService.can_decide_academic_review(reviewer, row)), None)
+
+    @staticmethod
+    def record_outcome(assignment, status):
+        assignment.review_status = status
+        assignment.completed_at = timezone.now() if status in {
+            ContentReviewStatus.APPROVED, ContentReviewStatus.PUBLISHED, ContentReviewStatus.REJECTED
+        } else None
+        assignment.save(update_fields=["review_status", "completed_at", "updated_at"])
+
+    @staticmethod
     def active_assignment_count(reviewer) -> int:
         return ReviewAssignment.objects.filter(
             assigned_reviewer=reviewer,
@@ -640,13 +676,16 @@ class AcademicReviewAssignmentService:
     def validate_reviewer_for_assignment(*, reviewer, course=None, organization=None, subject=""):
         if course and course.instructor_id == reviewer.id:
             raise PermissionError("Instructors cannot be assigned to approve their own content.")
-        profile = getattr(reviewer, "academic_reviewer_profile", None)
-        if not profile or not profile.is_active:
+        profile = AcademicReviewerProfile.objects.select_for_update().filter(
+            user=reviewer, user__is_active=True, is_active=True
+        ).first()
+        if not profile:
             raise PermissionError("Reviewer must have an active academic reviewer profile.")
-        if profile.organization_id and organization is not None:
-            if profile.organization_id != getattr(organization, "id", None):
-                raise PermissionError("Reviewer organization scope does not match this content.")
-        if subject and profile.subject_tags:
+        if (profile.organization_id and profile.organization_id != getattr(organization, "id", None)
+                or profile.reviewer_role == ReviewerRole.ORGANIZATION_ACADEMIC_REVIEWER and not profile.organization_id
+                or organization and not reviewer.organization_memberships.filter(organization=organization, status="active").exists()):
+            raise PermissionError("Reviewer organization scope does not match this content.")
+        if profile.subject_tags:
             normalized = {str(item).strip().lower() for item in profile.subject_tags}
             if subject.strip().lower() not in normalized:
                 raise PermissionError("Reviewer subject scope does not match this assignment.")
@@ -665,9 +704,11 @@ class AcademicReviewAssignmentService:
             qs = qs.filter(
                 models.Q(organization=organization) | models.Q(organization__isnull=True)
             )
+        else:
+            qs = qs.filter(organization__isnull=True).exclude(reviewer_role=ReviewerRole.ORGANIZATION_ACADEMIC_REVIEWER)
         candidates = []
         for profile in qs:
-            if subject and profile.subject_tags:
+            if profile.subject_tags:
                 normalized = {str(item).strip().lower() for item in profile.subject_tags}
                 if subject.strip().lower() not in normalized:
                     continue
@@ -681,6 +722,7 @@ class AcademicReviewAssignmentService:
         return sorted(candidates, key=lambda item: item[0])[0][1]
 
     @staticmethod
+    @transaction.atomic
     def assign(
         *,
         assigner,
@@ -697,8 +739,8 @@ class AcademicReviewAssignmentService:
             assigner, course=course, organization=context["organization"]
         ):
             raise PermissionError("You cannot assign academic reviews.")
-        if not PermissionService.is_academic_reviewer(reviewer):
-            AcademicReviewAssignmentService.ensure_reviewer_profile(reviewer)
+        if target_type == ReviewTargetType.RESOURCE and ResourceLibraryItem.objects.filter(pk=target_id, owner=reviewer).exists():
+            raise PermissionError("You cannot review your own resource.")
         AcademicReviewAssignmentService.validate_reviewer_for_assignment(
             reviewer=reviewer,
             course=course,
@@ -732,6 +774,7 @@ class AcademicReviewAssignmentService:
             recipient=reviewer,
             notification_type=NotificationType.ACADEMIC_REVIEW_ASSIGNED,
             title="Academic review assigned",
+            event_key=f"review-assigned:{assignment.pk}:{assignment.assigned_reviewer_id}",
             body=f"You have been assigned a {target_type} review.",
             action_url="/reviewer/queue",
             payload={
@@ -742,7 +785,13 @@ class AcademicReviewAssignmentService:
         return assignment
 
     @staticmethod
+    @transaction.atomic
     def reassign(assignment, *, assigner, reviewer, reason: str = ""):
+        assignment = ReviewAssignment.objects.select_for_update().get(pk=assignment.pk)
+        if assignment.target_type == ReviewTargetType.RESOURCE and ResourceLibraryItem.objects.filter(
+            pk=assignment.target_id, owner=reviewer
+        ).exists():
+            raise PermissionError("You cannot review your own resource.")
         if not PermissionService.can_assign_academic_review(
             assigner, course=assignment.course, organization=assignment.organization
         ):
@@ -837,20 +886,25 @@ class AcademicReviewAssignmentService:
             "course", "lesson", "assigned_reviewer", "assigned_by"
         )
         if not PermissionService.is_academic_admin(user):
-            profile = getattr(user, "academic_reviewer_profile", None)
-            if (
-                profile
-                and profile.is_active
-                and profile.reviewer_role
-                in {
-                    ReviewerRole.LEAD_REVIEWER,
-                    ReviewerRole.PLATFORM_ACADEMIC_REVIEWER,
-                }
-            ):
-                if profile.organization_id:
-                    qs = qs.filter(organization=profile.organization)
-            else:
+            if not PermissionService.is_academic_reviewer(user):
+                return qs.none()
+            profile = user.academic_reviewer_profile
+            oversight = profile.reviewer_role in {
+                ReviewerRole.LEAD_REVIEWER, ReviewerRole.PLATFORM_ACADEMIC_REVIEWER,
+            }
+            if not oversight:
                 qs = qs.filter(assigned_reviewer=user)
+            if profile.organization_id:
+                qs = qs.filter(organization_id=profile.organization_id)
+            elif not oversight:
+                # A historical tenant assignment cannot replace current membership.
+                memberships = user.organization_memberships.filter(status="active").values("organization_id")
+                qs = qs.filter(models.Q(organization_id__isnull=True) | models.Q(organization_id__in=memberships))
+            if profile.subject_tags:
+                subjects = models.Q(pk__in=[])
+                for tag in profile.subject_tags:
+                    subjects |= models.Q(subject__iexact=str(tag).strip())
+                qs = qs.filter(subjects)
         if filters.get("assigned") == "me":
             qs = qs.filter(assigned_reviewer=user)
         if filters.get("status"):
@@ -861,9 +915,30 @@ class AcademicReviewAssignmentService:
             qs = qs.filter(target_type=filters["target_type"])
         if filters.get("course"):
             qs = qs.filter(course_id=filters["course"])
-        if filters.get("overdue"):
+        if str(filters.get("overdue", "")).lower() in {"1", "true"}:
             qs = qs.filter(due_date__lt=timezone.now(), completed_at__isnull=True)
-        return qs.order_by("due_date", "-created_at")
+        if filters.get("completed") == "true":
+            qs = qs.filter(completed_at__isnull=False)
+        query = str(filters.get("search", "")).strip()[:160]
+        if query or filters.get("titles"):
+            from django.db.models.functions import Coalesce, Concat, Cast
+            from apps.assessments.models import QuizQuestion
+            # Only queue metadata; never include assessment prompts or grading keys.
+            position = QuizQuestion.objects.filter(pk=models.OuterRef("target_id"),
+                course_id=models.OuterRef("course_id")).values("position")[:1]
+            resource = ResourceLibraryItem.objects.filter(pk=models.OuterRef("target_id"),
+                course_id=models.OuterRef("course_id")).values("title")[:1]
+            qs = qs.annotate(assignment_title=models.Case(
+                models.When(target_type="lesson", then="lesson__title"),
+                models.When(target_type="resource", then=Coalesce(models.Subquery(resource), models.Value("Course resource"))),
+                models.When(target_type="project", then=Concat("course__title", models.Value(" project"))),
+                models.When(target_type="assessment", then=Concat("course__title", models.Value(" / Question "),
+                    Cast(models.Subquery(position), models.CharField()))),
+                default="course__title", output_field=models.CharField()))
+        if query:
+            qs = qs.filter(models.Q(assignment_title__icontains=query) | models.Q(course__title__icontains=query)
+                           | models.Q(subject__icontains=query))
+        return qs.order_by("due_date", "-created_at", "pk")
 
     @staticmethod
     def metrics(user):
@@ -1060,6 +1135,7 @@ class AcademicReviewService(AuthoringPermissionMixin):
             recipient=course.instructor,
             notification_type=notification_type,
             title="Course review updated",
+            event_key=f"course-review:{review.pk}",
             body=f"Review status for {course.title}: {status}.",
             action_url=f"/instructor/courses/{course.id}/review",
             payload={"category": NotificationCategory.COURSE_UPDATES, "course_id": str(course.id)},
@@ -1124,22 +1200,17 @@ class AcademicReviewService(AuthoringPermissionMixin):
         return lesson
 
     @staticmethod
+    @transaction.atomic
     def structured_lesson_review(
         lesson, reviewer, *, decision: str, section_comments=None, required_changes=None
     ):
         if decision not in ReviewDecision.values:
             raise ServiceError("Invalid review decision.")
-        assignment = (
-            ReviewAssignment.objects.filter(
-                lesson=lesson,
-                target_type=ReviewTargetType.LESSON,
-                assigned_reviewer=reviewer,
-                completed_at__isnull=True,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if assignment and not PermissionService.can_decide_academic_review(reviewer, assignment):
+        lesson = Lesson.objects.select_for_update(of=("self",)).select_related("course").get(pk=lesson.pk)
+        if lesson.deleted_at or lesson.course.deleted_at or lesson.review_status == ContentReviewStatus.ARCHIVED:
+            raise PermissionError("You cannot review this lesson.")
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, ReviewTargetType.LESSON, lesson, lock=True)
+        if assignment and assignment.lesson_id != lesson.pk:
             raise PermissionError("You cannot review this lesson.")
         if not assignment and not PermissionService.is_academic_admin(reviewer):
             raise PermissionError("You cannot review this lesson.")
@@ -1194,6 +1265,7 @@ class AcademicReviewService(AuthoringPermissionMixin):
             recipient=assignment.assigned_reviewer,
             notification_type=NotificationType.ACADEMIC_INSTRUCTOR_RESPONDED,
             title="Instructor responded to review",
+            event_key=f"review-response:{assignment.pk}:{assignment.updated_at.isoformat()}",
             body=f"{assignment.course.title} has a new instructor response.",
             action_url="/reviewer/queue",
             payload={
@@ -1237,6 +1309,7 @@ class CourseProjectService(AuthoringPermissionMixin):
         return project
 
     @staticmethod
+    @transaction.atomic
     def review(project, reviewer, *, status: str, notes: str = ""):
         if status not in ContentReviewStatus.values:
             raise ServiceError("Invalid project review status.")
@@ -1244,9 +1317,8 @@ class CourseProjectService(AuthoringPermissionMixin):
             reviewer, "is_superuser", False
         ):
             raise PermissionError("Instructors cannot approve their own project.")
-        if not CourseProjectService.can_review(
-            reviewer, project.course
-        ) and not PermissionService.is_academic_reviewer(reviewer):
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, ReviewTargetType.PROJECT, project, lock=True)
+        if not assignment:
             raise PermissionError("You cannot review this project.")
         project.approval_state = status
         project.reviewer_notes = notes
@@ -1267,9 +1339,11 @@ class CourseProjectService(AuthoringPermissionMixin):
             target=project,
             metadata={"status": status},
         )
+        AcademicReviewAssignmentService.record_outcome(assignment, status)
         return project
 
     @staticmethod
+    @transaction.atomic
     def structured_review(
         project,
         reviewer,
@@ -1281,19 +1355,8 @@ class CourseProjectService(AuthoringPermissionMixin):
     ):
         if decision not in ReviewDecision.values:
             raise ServiceError("Invalid project review decision.")
-        assignment = (
-            ReviewAssignment.objects.filter(
-                target_type=ReviewTargetType.PROJECT,
-                target_id=project.id,
-                assigned_reviewer=reviewer,
-                completed_at__isnull=True,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if assignment and not PermissionService.can_decide_academic_review(reviewer, assignment):
-            raise PermissionError("You cannot review this project.")
-        if not assignment and not PermissionService.is_academic_admin(reviewer):
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, ReviewTargetType.PROJECT, project, lock=True)
+        if not assignment:
             raise PermissionError("You cannot review this project.")
         status_map = {
             ReviewDecision.APPROVE: ContentReviewStatus.APPROVED,
@@ -1313,18 +1376,6 @@ class CourseProjectService(AuthoringPermissionMixin):
             notes=notes,
         )
         CourseProjectService.review(project, reviewer, status=status_map[decision], notes=notes)
-        if assignment:
-            assignment.review_status = status_map[decision]
-            assignment.completed_at = (
-                timezone.now()
-                if status_map[decision]
-                in {
-                    ContentReviewStatus.APPROVED,
-                    ContentReviewStatus.REJECTED,
-                }
-                else None
-            )
-            assignment.save(update_fields=["review_status", "completed_at", "updated_at"])
         return decision_record
 
 
@@ -1347,6 +1398,8 @@ class MalwareScanService:
 
     @staticmethod
     def is_download_blocked(resource) -> bool:
+        if getattr(settings, "FREE_PILOT", False):
+            return not resource.storage_key or resource.malware_scan_status != MalwareScanStatus.CLEAN
         return resource.malware_scan_status in {
             MalwareScanStatus.SCANNING,
             MalwareScanStatus.INFECTED,
@@ -1358,6 +1411,8 @@ class MalwareScanService:
 
     @staticmethod
     def is_approval_blocked(resource) -> bool:
+        if getattr(settings, "FREE_PILOT", False):
+            return MalwareScanService.is_download_blocked(resource)
         provider = resource.malware_scanner or MalwareScanService.configured_provider()
         if provider == MalwareScanService.PROVIDER_DISABLED:
             return resource.malware_scan_status not in {
@@ -1536,8 +1591,6 @@ class ResourceLibraryService(AuthoringPermissionMixin):
 
     @staticmethod
     def list_for_user(user):
-        if PermissionService.is_platform_admin(user):
-            return ResourceLibraryItem.objects.select_related("owner", "course").all()
         return ResourceLibraryItem.objects.select_related("owner", "course").filter(owner=user)
 
     @staticmethod
@@ -1631,6 +1684,7 @@ class ResourceLibraryService(AuthoringPermissionMixin):
         }.get(ext, ResourceType.OTHER)
 
     @staticmethod
+    @transaction.atomic
     def review(resource, reviewer, *, status: str, notes: str = ""):
         if status not in ContentReviewStatus.values:
             raise ServiceError("Invalid resource review status.")
@@ -1640,7 +1694,8 @@ class ResourceLibraryService(AuthoringPermissionMixin):
             and not getattr(reviewer, "is_superuser", False)
         ):
             raise PermissionError("Instructors cannot approve their own resources.")
-        if not PermissionService.is_academic_reviewer(reviewer):
+        assignment = AcademicReviewAssignmentService.target_assignment(reviewer, ReviewTargetType.RESOURCE, resource, lock=True)
+        if not assignment:
             raise PermissionError("You cannot review this resource.")
         if status in {ContentReviewStatus.APPROVED, ContentReviewStatus.PUBLISHED}:
             if MalwareScanService.is_approval_blocked(resource):
@@ -1668,10 +1723,15 @@ class ResourceLibraryService(AuthoringPermissionMixin):
                 "malware_scanner": resource.malware_scanner,
             },
         )
+        AcademicReviewAssignmentService.record_outcome(assignment, status)
         return resource
 
     @staticmethod
     def download(resource, user):
+        if resource.visibility != ResourceVisibility.PUBLIC and resource.owner_id != getattr(user, "pk", None):
+            is_course_owner = resource.visibility == ResourceVisibility.COURSE and resource.course_id and resource.course.instructor_id == getattr(user, "pk", None)
+            if not is_course_owner and not AcademicReviewAssignmentService.target_assignment(user, ReviewTargetType.RESOURCE, resource):
+                raise PermissionError("You cannot download this resource.")
         if MalwareScanService.is_download_blocked(resource):
             AuditService.record(
                 actor=user,
@@ -1680,18 +1740,6 @@ class ResourceLibraryService(AuthoringPermissionMixin):
                 metadata={"malware_scan_status": resource.malware_scan_status},
             )
             raise PermissionError("Resource download is blocked by malware scan status.")
-        if resource.visibility == ResourceVisibility.PRIVATE and resource.owner_id != getattr(
-            user, "id", None
-        ):
-            if not PermissionService.is_academic_reviewer(
-                user
-            ) and not PermissionService.is_platform_admin(user):
-                raise PermissionError("You cannot download this private resource.")
-        if resource.visibility == ResourceVisibility.COURSE and resource.course_id:
-            if not PermissionService.can_publish_course(
-                user, resource.course
-            ) and not PermissionService.is_academic_reviewer(user):
-                raise PermissionError("You cannot download this course resource.")
         resource.download_count += 1
         resource.save(update_fields=["download_count", "updated_at"])
         AuditService.record(actor=user, action="academic_resource_downloaded", target=resource)

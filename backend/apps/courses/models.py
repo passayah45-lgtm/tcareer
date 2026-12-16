@@ -226,7 +226,11 @@ class Course(BaseModel):
         return self.status == CourseStatus.PUBLISHED and self.deleted_at is None
 
     @property
-    def total_lessons(self):
+    def local_display_label(self):
+        return getattr(settings, "LOCAL_COURSE_LABELS", {}).get(self.slug)
+
+    @property
+    def total_lessons(self) -> int:
         return self.lessons.filter(is_published=True, deleted_at=None).count()
 
     def save(self, *args, **kwargs):
@@ -349,6 +353,7 @@ class Enrollment(BaseModel):
 
     class Meta:
         db_table = "enrollments"
+        permissions = [("participate_as_learner", "Participate in courses as a learner")]
         unique_together = [("user", "course")]
         indexes = [
             models.Index(fields=["user", "status"]),

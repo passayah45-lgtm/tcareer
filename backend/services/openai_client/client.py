@@ -14,6 +14,8 @@ def get_openai_client() -> OpenAI:
     do not require a valid API key.
     """
     global _client
+    if "openai" not in settings.AI_AUTHORIZED_PROVIDER_TYPES:
+        raise RuntimeError("AI assistance is currently unavailable.")
     if _client is None:
         _client = OpenAI(api_key=settings.OPENAI_API_KEY)
     return _client

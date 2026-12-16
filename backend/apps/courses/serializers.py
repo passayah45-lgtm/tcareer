@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from apps.users.serializers import UserSerializer
+from common.permission_service import PermissionService
 from common.uploads import UploadValidationService
 
 from .models import (
@@ -61,17 +61,15 @@ class LessonSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "video", "is_accessible"]
 
-    def get_is_accessible(self, obj):
+    def get_is_accessible(self, obj) -> bool:
         request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
-            return obj.is_free_preview
-        user = request.user
-        if user.role in ("instructor", "admin"):
-            return True
-        return (
-            Enrollment.objects.filter(user=user, course=obj.course, status="active").exists()
-            or obj.is_free_preview
-        )
+        return PermissionService.can_access_lesson(getattr(request, "user", None), obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not data["is_accessible"]:
+            data.update(content="", video=None)
+        return data
 
 
 class LessonCreateSerializer(serializers.ModelSerializer):
@@ -86,6 +84,12 @@ class LessonCreateSerializer(serializers.ModelSerializer):
 
 
 class CourseListSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.local_display_label:
+            data["edition_label"] = instance.local_display_label
+        return data
+
     instructor_name = serializers.CharField(source="instructor.full_name", read_only=True)
     total_lessons = serializers.ReadOnlyField()
     is_enrolled = serializers.SerializerMethodField()
@@ -108,15 +112,26 @@ class CourseListSerializer(serializers.ModelSerializer):
             "created_at",
         ]
 
-    def get_is_enrolled(self, obj):
+    def get_is_enrolled(self, obj) -> bool:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
-        return Enrollment.objects.filter(user=request.user, course=obj, status="active").exists()
+        return Enrollment.objects.filter(user=request.user, course=obj, status__in=("active", "completed")).exists()
+
+
+class PublicInstructorSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    avatar_url = serializers.CharField()
 
 
 class CourseDetailSerializer(serializers.ModelSerializer):
-    instructor = UserSerializer(read_only=True)
+    certificate_available = serializers.SerializerMethodField()
+
+    def get_certificate_available(self, obj) -> bool:
+        from apps.certificates.services import CertificateService
+        return not CertificateService.course_requirements(obj)
+    instructor = PublicInstructorSerializer(read_only=True)
     lessons = serializers.SerializerMethodField()
     total_lessons = serializers.ReadOnlyField()
     is_enrolled = serializers.SerializerMethodField()
@@ -142,20 +157,26 @@ class CourseDetailSerializer(serializers.ModelSerializer):
             "instructor",
             "lessons",
             "total_lessons",
+            "certificate_available",
             "is_enrolled",
             "created_at",
             "updated_at",
         ]
 
-    def get_lessons(self, obj):
+    def get_lessons(self, obj) -> list[dict]:
+        from .review_text import lesson_review_text
         lessons = obj.lessons.filter(is_published=True, deleted_at=None)
-        return LessonSerializer(lessons, many=True, context=self.context).data
+        rows = LessonSerializer(lessons, many=True, context=self.context).data
+        for row in rows:
+            if row["is_free_preview"] and row["is_accessible"]:
+                row["public_preview_text"] = lesson_review_text(row["content"])
+        return rows
 
-    def get_is_enrolled(self, obj):
+    def get_is_enrolled(self, obj) -> bool:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
-        return Enrollment.objects.filter(user=request.user, course=obj, status="active").exists()
+        return Enrollment.objects.filter(user=request.user, course=obj, status__in=("active", "completed")).exists()
 
 
 class CourseCreateSerializer(serializers.ModelSerializer):
@@ -246,7 +267,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             "created_at",
         ]
 
-    def get_first_lesson_id(self, obj):
+    def get_first_lesson_id(self, obj) -> str | None:
         lesson = obj.course.lessons.filter(is_published=True).order_by("position").first()
         return str(lesson.id) if lesson else None
 
@@ -556,6 +577,8 @@ class AcademicReviewerProfileSerializer(serializers.ModelSerializer):
 
 
 class ReviewAssignmentSerializer(serializers.ModelSerializer):
+    assignment_title = serializers.CharField(read_only=True)
+    reviewer_name = serializers.CharField(source="assigned_reviewer.full_name", read_only=True)
     reviewer_email = serializers.EmailField(source="assigned_reviewer.email", read_only=True)
     assigned_by_email = serializers.EmailField(source="assigned_by.email", read_only=True)
     course_title = serializers.CharField(source="course.title", read_only=True)
@@ -570,10 +593,12 @@ class ReviewAssignmentSerializer(serializers.ModelSerializer):
             "target_id",
             "course",
             "course_title",
+            "assignment_title",
             "lesson",
             "lesson_title",
             "assigned_reviewer",
             "reviewer_email",
+            "reviewer_name",
             "assigned_by_email",
             "organization",
             "subject",

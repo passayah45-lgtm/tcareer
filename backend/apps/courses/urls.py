@@ -5,12 +5,15 @@ from . import views
 app_name = "courses"
 
 urlpatterns = [
+    path("<uuid:course_id>/participation/", views.course_participation),
+    path("<uuid:course_id>/academic-preview/", views.academic_course_preview),
     path("create/", views.course_create, name="course-create"),
     path("mine/", views.instructor_courses, name="instructor-courses"),
     path("author-analytics/", views.author_analytics, name="author-analytics"),
     path("quality-dashboard/", views.content_quality_dashboard, name="content-quality-dashboard"),
     path("reviewer/dashboard/", views.reviewer_dashboard, name="reviewer-dashboard"),
     path("reviewer/queue/", views.reviewer_queue, name="reviewer-queue"),
+    path("reviewer/lessons/<uuid:lesson_id>/preview/", views.reviewer_lesson_preview, name="reviewer-lesson-preview"),
     path(
         "reviewer/assignments/<uuid:assignment_id>/reassign/",
         views.reviewer_assignment_reassign,

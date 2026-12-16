@@ -1,0 +1,4 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'tcareer/admin-field-labels.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'tcareer/admin-field-labels.js' %}"></script>{% endblock %}

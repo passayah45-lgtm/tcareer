@@ -133,7 +133,7 @@ class Portfolio(BaseModel):
         return f"Portfolio({self.user.email})"
 
     @property
-    def public_url(self):
+    def public_url(self) -> str | None:
         username = self.user.username
         if not username:
             return None

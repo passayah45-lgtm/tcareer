@@ -1,4 +1,5 @@
 export type UserRole =
+  | "internal"
   | "student"
   | "instructor"
   | "mentor"

@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useWorkspaces } from "@/lib/auth/workspaces";
 import { AIChatPanel } from "@/components/ai/AIChatPanel";
 import { getAIOverview } from "@/lib/api/ai.api";
 import type { AIOverview } from "@/types/ai.types";
 
 export default function AIPage() {
+  const admin=useWorkspaces().data?.["Platform administration"];
   const [overview, setOverview] = useState<AIOverview | null>(null);
 
   useEffect(() => {
@@ -34,13 +36,13 @@ export default function AIPage() {
               </div>
               <Link href="/ai/interview" className="btn-base btn-primary">Open coach</Link>
             </div>
-            <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+            {admin&&<div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
               <div>
                 <h2 className="font-semibold">AI Quality</h2>
                 <p className="text-sm text-muted-foreground">Monitor evaluation, confidence, feedback, fairness, privacy, provider, cache, and cost signals.</p>
               </div>
               <Link href="/ai/quality" className="btn-base btn-secondary">Review quality</Link>
-            </div>
+            </div>}
           </div>
         </section>
         <AIChatPanel />

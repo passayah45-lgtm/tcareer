@@ -17,7 +17,10 @@ pytestmark = pytest.mark.django_db
 
 
 def _admin():
-    return UserFactory(role=UserRole.SUPER_ADMIN, is_staff=True, is_verified=True)
+    from django.contrib.auth.models import Group
+    user = UserFactory(role=UserRole.SUPER_ADMIN, is_staff=True, is_verified=True)
+    user.groups.add(Group.objects.get_or_create(name="verification_staff")[0])
+    return user
 
 
 def _notification(user):
@@ -58,6 +61,7 @@ def test_platform_operations_returns_queues(api_client):
         recipient=admin,
         recipient_email=admin.email,
         subject="Needs retry",
+        last_error="confidential-provider-test-marker",
         body="Retry me",
         template_key="security_notification",
         category=NotificationCategory.SECURITY,
@@ -71,6 +75,8 @@ def test_platform_operations_returns_queues(api_client):
     assert response.data["counts"]["published_courses"] == 1
     assert response.data["counts"]["pending_organizations"] == 1
     assert response.data["counts"]["email_attention"] == 1
+    assert b"confidential-provider-test-marker" not in response.content
+    assert response.data["queues"]["email"]["items"][0]["metadata"]["last_error"]=="Delivery error recorded"
     assert {"users", "organizations", "courses", "verification", "email", "audit"} <= set(response.data["queues"])
 
 

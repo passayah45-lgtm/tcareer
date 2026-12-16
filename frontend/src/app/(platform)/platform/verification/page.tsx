@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -16,9 +19,7 @@ import type {
   PlatformVerificationListResponse,
   PlatformVerificationRequest,
 } from "@/types/platform.types";
-import type { UserRole } from "@/types/user.types";
-
-const PLATFORM_ADMIN_ROLES = new Set<UserRole>(["admin", "platform_admin", "super_admin"]);
+import { useWorkspaces } from "@/lib/auth/workspaces";
 
 const STATUS_OPTIONS = [
   { value: "", label: "Active review" },
@@ -114,7 +115,7 @@ export default function PlatformVerificationPage() {
   const [busyAction, setBusyAction] = useState("");
   const [pendingAction, setPendingAction] = useState<"reject" | "more_info" | null>(null);
   const [reason, setReason] = useState("");
-  const canAccessPlatform = Boolean(user?.role && PLATFORM_ADMIN_ROLES.has(user.role));
+  const canAccessPlatform = Boolean(useWorkspaces().data?.["Platform administration"]);
 
   const loadQueue = useCallback(async () => {
     setLoadingQueue(true);
@@ -216,18 +217,18 @@ export default function PlatformVerificationPage() {
   return (
     <>
       <Navbar />
-      <main className="mx-auto max-w-7xl px-4 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-8"><RequiredFieldsKey/>
         {pendingAction && (
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 px-4">
             <div className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-xl">
               <h2 className="font-semibold">{pendingAction === "reject" ? "Reject verification" : "Request more information"}</h2>
               <p className="mt-2 text-sm text-muted-foreground">A clear reviewer reason is required and will be stored in the audit trail.</p>
-              <textarea
+              <FormField label="Review instructions"><textarea aria-required={true}
                 className="input mt-4 min-h-28 w-full"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 placeholder="Explain what needs to happen next."
-              />
+              /></FormField>
               <div className="mt-4 flex flex-wrap justify-end gap-2">
                 <button type="button" className="btn-base btn-secondary" onClick={() => setPendingAction(null)}>
                   Cancel
@@ -249,6 +250,7 @@ export default function PlatformVerificationPage() {
           <div>
             <p className="text-sm font-medium text-primary">Trust operations</p>
             <h1 className="mt-1 text-2xl font-bold md:text-3xl">Verification workbench</h1>
+            <Link href="/platform/english-reviews" className="text-primary underline">English teaching and placement reviews</Link>
             <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
               Review instructor, recruiter, and organization verification requests with assignment, approval, rejection, and more-info workflows.
             </p>
@@ -263,24 +265,24 @@ export default function PlatformVerificationPage() {
 
         <section className="mb-5 rounded-xl border border-border bg-card p-4">
           <div className="grid gap-3 md:grid-cols-5">
-            <input
-              className="input md:col-span-2"
+            <FormField label="Verification search" className="md:col-span-2"><input aria-required={false}
+              className="input"
               value={filters.q}
               onChange={(event) => setFilters((current) => ({ ...current, q: event.target.value }))}
               placeholder="Search reviewer, status, priority..."
-            />
-            <select className="input" value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value }))}>
+            /></FormField>
+            <FormField label="Verification status"><select aria-required={false} className="input" value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value }))}>
               {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-            <select className="input" value={filters.subject_type} onChange={(event) => setFilters((current) => ({ ...current, subject_type: event.target.value }))}>
+            </select></FormField>
+            <FormField label="Subject type"><select aria-required={false} className="input" value={filters.subject_type} onChange={(event) => setFilters((current) => ({ ...current, subject_type: event.target.value }))}>
               {SUBJECT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-            <select className="input" value={filters.priority} onChange={(event) => setFilters((current) => ({ ...current, priority: event.target.value }))}>
+            </select></FormField>
+            <FormField label="Priority"><select aria-required={false} className="input" value={filters.priority} onChange={(event) => setFilters((current) => ({ ...current, priority: event.target.value }))}>
               {PRIORITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-            <select className="input md:col-span-2" value={filters.assigned} onChange={(event) => setFilters((current) => ({ ...current, assigned: event.target.value }))}>
+            </select></FormField>
+            <FormField label="Reviewer assignment" className="md:col-span-2"><select aria-required={false} className="input" value={filters.assigned} onChange={(event) => setFilters((current) => ({ ...current, assigned: event.target.value }))}>
               {ASSIGNED_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
+            </select></FormField>
             <button type="button" className="btn-base btn-primary md:col-span-3" onClick={() => void loadQueue()}>
               Refresh queue
             </button>

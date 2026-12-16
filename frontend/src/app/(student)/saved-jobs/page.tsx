@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
@@ -71,8 +74,8 @@ export default function SavedJobsPage() {
         </section>
         <aside className="border border-border rounded-xl bg-card p-5 h-fit">
           <h2 className="font-semibold mb-4">Collections and alerts</h2>
-          <form onSubmit={addCollection} className="flex gap-2 mb-4">
-            <input className="input" value={collectionName} onChange={(e) => setCollectionName(e.target.value)} placeholder="Collection name" />
+          <form onSubmit={addCollection} className="flex gap-2 mb-4"><RequiredFieldsKey/>
+            <FormField label="Collection name"><input aria-required={true} className="input" value={collectionName} onChange={(e) => setCollectionName(e.target.value)} placeholder="Collection name" /></FormField>
             <button className="btn-base btn-primary">Add</button>
           </form>
           <div className="space-y-2">

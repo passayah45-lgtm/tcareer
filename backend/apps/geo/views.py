@@ -1,5 +1,8 @@
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from common.permission_service import PermissionService
+from common.audit import AuditService
+from django.db import transaction
 from rest_framework.response import Response
 from rest_framework import status
 from django.shortcuts import get_object_or_404
@@ -175,12 +178,15 @@ def locale_bootstrap(request):
 # Admin only 
 
 @api_view(["POST"])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
 def update_exchange_rate(request):
     """
     Manually update an exchange rate.
     Admin only. Automated updates come from Celery beat task.
     """
+    if not PermissionService.explicitly_granted(request.user, "geo.change_exchangerate"):
+        return Response({"detail": "Access restricted."}, status=403)
     from_code = request.data.get("from_currency", "").upper()
     to_code = request.data.get("to_currency", "").upper()
     rate_value = request.data.get("rate")
@@ -191,8 +197,9 @@ def update_exchange_rate(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    from_currency = get_object_or_404(Currency, code=from_code)
+    from_currency = get_object_or_404(Currency.objects.select_for_update(), code=from_code)
     to_currency = get_object_or_404(Currency, code=to_code)
+    previous = ExchangeRate.objects.filter(from_currency=from_currency, to_currency=to_currency).first()
 
     rate, created = ExchangeRate.objects.update_or_create(
         from_currency=from_currency,
@@ -201,6 +208,9 @@ def update_exchange_rate(request):
     )
 
     serializer = ExchangeRateSerializer(rate)
+    AuditService.required(actor=request.user, action="manual_exchange_rate_updated", target=rate, request=request,
+                        source="geo.change_exchangerate", previous=str(previous.rate) if previous else None, result=str(rate.rate),
+                        metadata={"from_currency": from_code, "to_currency": to_code})
     return Response({
         "success": True,
         "data": serializer.data,

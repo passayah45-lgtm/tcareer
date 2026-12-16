@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth.store";
-import { getCourse, getCourseProgress, getLesson } from "@/lib/api/courses.api";
+import { completeTextLesson, getCourse, getCourseProgress, getLesson } from "@/lib/api/courses.api";
+import Link from "next/link";
+import {friendlyError} from "@/lib/api/friendly-error";
 import { LessonSidebar } from "@/components/course/LessonSidebar";
 import { VideoPlayer } from "@/components/course/VideoPlayer";
 import { TutorChat } from "@/components/ai-tutor/TutorChat";
@@ -16,8 +18,11 @@ export default function LessonPlayerPage() {
   const [course, setCourse] = useState<Course | null>(null);
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [progress, setProgress] = useState<LessonProgress[]>([]);
+  const [revision, setRevision] = useState(false);
   const [showTutor, setShowTutor] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (isLoading) return;
@@ -36,6 +41,7 @@ export default function LessonPlayerPage() {
 
         const progressData = await getCourseProgress(courseData.id);
         setProgress(progressData.lessons);
+        setRevision(progressData.enrollment_status === "completed");
       } catch {
         router.push(`/courses/${params.courseSlug}`);
       } finally {
@@ -83,7 +89,7 @@ export default function LessonPlayerPage() {
   const nextLesson = publishedLessons[currentIndex + 1];
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="flex flex-col md:flex-row min-h-screen md:h-screen md:overflow-hidden bg-background">
       <LessonSidebar
         courseSlug={params.courseSlug}
         lessons={publishedLessons}
@@ -91,8 +97,12 @@ export default function LessonPlayerPage() {
         progress={progress}
       />
 
-      <div className="flex-1 flex flex-col overflow-auto">
-        {/* Video or text content */}
+      <div className="min-w-0 flex-1 flex flex-col md:overflow-auto">
+        <header className="mx-auto w-full max-w-3xl px-4 pt-5 sm:px-8">
+          <p className="text-sm text-muted-foreground">{course.title}</p>
+          <h1 className="mt-1 text-2xl font-semibold">{lesson.title}</h1>
+          {revision && <p className="text-sm text-muted-foreground">Course review · Your completed progress is preserved.</p>}
+        </header>
         {lesson.lesson_type === "video" && lesson.video ? (
           lesson.video.transcoding_status === "complete" ? (
             <VideoPlayer
@@ -104,6 +114,7 @@ export default function LessonPlayerPage() {
                 progress.find((p) => p.lesson_id === lesson.id)
                   ?.last_position_seconds ?? 0
               }
+              readOnly={revision}
               onComplete={handleLessonComplete}
             />
           ) : (
@@ -119,33 +130,39 @@ export default function LessonPlayerPage() {
           )
         ) : (
           <div
-            className="p-8 max-w-3xl mx-auto w-full prose prose-sm"
+            className="px-4 py-6 sm:p-8 max-w-3xl mx-auto w-full prose prose-sm dark:prose-invert break-words"
             dangerouslySetInnerHTML={{ __html: lesson.content }}
           />
         )}
 
+        {lesson.lesson_type==="text" && <p className="mx-auto w-full max-w-3xl px-4 text-sm text-muted-foreground sm:px-8">Reading and self-practice. No submission is required on this page.</p>}
         {/* Controls and tutor */}
-        <div className="p-6 max-w-3xl mx-auto w-full">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-xl font-semibold">{lesson.title}</h1>
-              <p className="text-sm text-muted-foreground">
-                {course.title}
-              </p>
-            </div>
-            <div className="flex gap-2">
+        <div className="px-4 py-3 sm:px-8 max-w-3xl mx-auto w-full">
+          <div className="flex flex-wrap items-center justify-between mb-4 gap-3">
+            <div className="flex flex-wrap gap-2">
+              <Link className="btn-base border" href={`/courses/${course.slug}`}>Course details</Link>
+              {!revision && lesson.lesson_type === "text" && (
+                <button className="btn-base btn-primary" disabled={saving || progress.some(p=>p.lesson_id===lesson.id && p.is_completed)}
+                  onClick={async()=>{
+                    setSaving(true);setNotice("");
+                    try {await completeTextLesson(course.id,lesson.id);handleLessonComplete();setNotice("Lesson progress saved.");}
+                    catch(error){setNotice(friendlyError(error).message);}
+                    finally{setSaving(false);}
+                  }}>{progress.some(p=>p.lesson_id===lesson.id && p.is_completed)?"Lesson completed":saving?"Saving...":"Mark lesson complete"}</button>
+              )}
+              <span role="status">{notice}</span>
               <button
                 onClick={() => setShowTutor(!showTutor)}
                 className="text-sm border rounded-lg px-3 py-1.5 hover:bg-muted transition-colors"
               >
                 {showTutor ? "Close tutor" : "Ask AI tutor"}
               </button>
-              <a
+              <Link
                 href={`/ai/learning?course=${course.id}&lesson=${lesson.id}`}
                 className="text-sm border rounded-lg px-3 py-1.5 hover:bg-muted transition-colors"
               >
                 AI study tools
-              </a>
+              </Link>
               {nextLesson && (
                 <a
                   href={`/learn/${params.courseSlug}/${nextLesson.id}`}

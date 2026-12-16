@@ -1,22 +1,27 @@
+import json
 import logging
 import secrets
+import traceback
 
 from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse
 from django.middleware.csrf import constant_time_compare
-from drf_spectacular.utils import extend_schema, OpenApiResponse
-from rest_framework import status
+from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiResponse
+from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
 from common.audit import AuditService
 from common.privacy import PrivacyService
 from common.throttles import AuthRateThrottle, RefreshRateThrottle
+from common.openapi import DETAIL_RESPONSE
 
-from .models import User, UserRole
+from .models import EmailVerificationToken, User, UserRole
 from .serializers import (
     RegisterSerializer,
     UserSerializer,
@@ -26,6 +31,7 @@ from .serializers import (
     CustomTokenObtainPairSerializer,
 )
 from .services import AuthService
+from .session_security import SessionRefreshSerializer, revoke_family
 
 logger = logging.getLogger(__name__)
 
@@ -153,13 +159,17 @@ class TokenRefreshWithUserView(TokenRefreshView):
     """
 
     throttle_classes = [RefreshRateThrottle]
+    serializer_class = SessionRefreshSerializer
 
     @extend_schema(summary="Refresh access token")
     def post(self, request, *args, **kwargs):
         _require_cookie_csrf(request)
         if "refresh" not in request.data and settings.AUTH_REFRESH_COOKIE_NAME in request.COOKIES:
             request.data["refresh"] = request.COOKIES[settings.AUTH_REFRESH_COOKIE_NAME]
-        response = super().post(request, *args, **kwargs)
+        try:
+            response = super().post(request, *args, **kwargs)
+        except User.DoesNotExist as exc:
+            raise InvalidToken("Session no longer valid. Please sign in again.") from exc
         refresh = response.data.get("refresh")
         if refresh:
             _set_auth_cookies(response, refresh)
@@ -167,6 +177,23 @@ class TokenRefreshWithUserView(TokenRefreshView):
         return response
 
 
+def _dispatch_registration_email(user_id, token, request_id):
+    try:
+        from tasks.email import send_verification_email
+
+        send_verification_email.delay(user_id, token)
+    except Exception as exc:
+        # Broker errors can contain task arguments. Never log the message or token.
+        logger.error("%s", json.dumps({
+            "error_code": "registration_verification_dispatch_failed",
+            "operation": "register.dispatch_verification", "request_id": request_id,
+            "error_type": type(exc).__name__,
+            "frames": [(f.filename, f.lineno, f.name) for f in traceback.extract_tb(exc.__traceback__)],
+            "action": "Check the verification queue; the account is committed and verification can be resent.",
+        }))
+
+
+@transaction.non_atomic_requests
 @extend_schema(
     summary="Register a new account",
     request=RegisterSerializer,
@@ -189,46 +216,54 @@ def register(request):
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    user = serializer.save()
-    tokens = AuthService.issue_tokens(user)
+    from apps.notifications.models import NotificationService
 
-    # Auto-generate username for public profile URL
-    try:
-        if not user.username:
-            user.username = user.generate_username()
+    # Commit (including deferred constraints) before a success leaves the view.
+    with transaction.atomic(durable=True):
+        try:
+            with transaction.atomic():
+                user = serializer.save()
+        except IntegrityError:
+            if User.objects.filter(email=serializer.validated_data["email"]).exists():
+                raise ValidationError({"email": ["An account with this email already exists."]})
+            raise
+        user.username = user.generate_username()
+        try:
+            with transaction.atomic():
+                user.save(update_fields=["username"])
+        except IntegrityError:
+            if not User.objects.filter(username=user.username).exclude(pk=user.pk).exists():
+                raise
+            user.username = str(user.pk)
             user.save(update_fields=["username"])
-    except Exception:
-        pass
-
-    # Send verification email
-    try:
-        from apps.users.email_verification import EmailVerificationToken
-        from tasks.email import send_verification_email
         verification_token = EmailVerificationToken.create_for_user(user)
-        send_verification_email.delay(str(user.id), verification_token)
-    except Exception:
-        pass  # Do not block registration if email fails
-
-    # Send welcome notification
-    try:
-        from apps.notifications.models import NotificationService
         NotificationService.welcome(user)
-    except Exception:
-        pass
-
-    response = Response(
-        {
-            "user": UserSerializer(user).data,
-            "access": tokens["access"],
-        },
-        status=status.HTTP_201_CREATED,
-    )
-    _set_auth_cookies(response, tokens["refresh"])
+        tokens = AuthService.issue_tokens(user)
+        response = Response({"user": UserSerializer(user).data, "access": tokens["access"]},
+                            status=status.HTTP_201_CREATED)
+        _set_auth_cookies(response, tokens["refresh"])
+        transaction.on_commit(lambda: _dispatch_registration_email(
+            str(user.pk), verification_token, getattr(request, "trace_id", None)
+        ))
     return response
+
+
+class LogoutInputSerializer(serializers.Serializer):
+    refresh = serializers.CharField(
+        required=False, write_only=True, help_text="Omit when using the CSRF-protected refresh cookie."
+    )
+
+
+class SelfProfileEnvelopeSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    data = UserSerializer()
+    errors = serializers.DictField()
+    meta = serializers.DictField()
 
 
 @extend_schema(
     summary="Logout - revoke refresh token",
+    request=LogoutInputSerializer,
     responses={
         204: OpenApiResponse(description="Logged out"),
         400: OpenApiResponse(description="Missing refresh token"),
@@ -241,7 +276,8 @@ def logout(request):
     POST /api/v1/auth/logout/
 
     Blacklists the refresh token, preventing it from being used to obtain
-    new access tokens. The access token will expire on its own (15 minutes).
+    new access tokens. Session-bound access tokens and rotated refresh tokens
+    from this login are also rejected immediately after commit.
 
     Expects: { "refresh": "<refresh_token>" }
     """
@@ -253,8 +289,15 @@ def logout(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    AuthService.revoke_refresh_token(refresh_token)
-    response = Response(status=status.HTTP_204_NO_CONTENT)
+    with transaction.atomic():
+        try:
+            revoke_family(request.user, refresh_token, request.auth)
+        except TokenError as exc:
+            raise InvalidToken("Your session has changed. Please sign in again.") from exc
+        AuthService.revoke_refresh_token(refresh_token)
+        AuditService.record(actor=request.user, action="user_logout", target=request.user, request=request)
+    # A 204 must not carry the standard JSON envelope.
+    response = HttpResponse(status=status.HTTP_204_NO_CONTENT)
     _clear_auth_cookies(response)
     return response
 
@@ -298,6 +341,7 @@ def google_auth(request):
 
 
 @extend_schema(summary="Get current user profile")
+@extend_schema(responses={200: SelfProfileEnvelopeSerializer})
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def me(request):
@@ -312,6 +356,7 @@ def me(request):
 @extend_schema(
     summary="Update profile",
     request=UpdateProfileSerializer,
+    responses={200: SelfProfileEnvelopeSerializer},
 )
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
@@ -360,6 +405,9 @@ def change_password(request):
 
 # ── Password Reset ────────────────────────────────────────────────────────────
 
+@extend_schema(request=inline_serializer("ResetLinkRequest", fields={
+    "email": serializers.EmailField()
+}), responses={200: DETAIL_RESPONSE})
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @throttle_classes([AuthRateThrottle])
@@ -372,7 +420,8 @@ def forgot_password(request):
 
     Request: { "email": "user@example.com" }
     """
-    email = request.data.get("email", "").lower().strip()
+    submitted = request.data.get("email") if hasattr(request.data, "get") else None
+    email = submitted.lower().strip() if isinstance(submitted, str) else ""
     if email:
         from apps.users.models import User
         from apps.users.password_reset import PasswordResetToken
@@ -380,7 +429,7 @@ def forgot_password(request):
             user = User.objects.get(email=email, is_active=True)
             token = PasswordResetToken.create_for_user(user)
             from tasks.email import send_password_reset_email
-            send_password_reset_email.delay(str(user.id), token)
+            transaction.on_commit(lambda: send_password_reset_email.delay(str(user.id), token))
         except User.DoesNotExist:
             pass  # Return 200 regardless to prevent email enumeration
     return Response(
@@ -388,8 +437,14 @@ def forgot_password(request):
     )
 
 
+@extend_schema(request=inline_serializer("ResetConfirmation", fields={
+    "token": serializers.CharField(write_only=True),
+    "password": serializers.CharField(write_only=True),
+    "password_confirm": serializers.CharField(write_only=True),
+}), responses={200: DETAIL_RESPONSE, 400: OpenApiResponse(description="Invalid input or expired link")})
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@transaction.atomic
 def reset_password(request):
     """
     POST /api/v1/auth/reset-password/
@@ -402,9 +457,13 @@ def reset_password(request):
     from django.contrib.auth.password_validation import validate_password
     from django.core.exceptions import ValidationError as DjangoValidationError
 
+    if not hasattr(request.data, "get"):
+        return Response({"detail": "Invalid reset request."}, status=400)
     token_str = request.data.get("token", "")
     password = request.data.get("password", "")
     password_confirm = request.data.get("password_confirm", "")
+    if not all(isinstance(v, str) for v in (token_str, password, password_confirm)):
+        return Response({"detail": "Invalid reset request."}, status=400)
 
     if not token_str:
         return Response({"detail": "Token is required."}, status=400)
@@ -417,7 +476,7 @@ def reset_password(request):
     except DjangoValidationError as exc:
         return Response({"detail": list(exc.messages)}, status=400)
 
-    reset_token = PasswordResetToken.validate(token_str)
+    reset_token = PasswordResetToken.validate(token_str, for_update=True)
     if not reset_token:
         return Response(
             {"detail": "This reset link is invalid or has expired."},
@@ -518,6 +577,8 @@ def update_profile(request):
     """
     from apps.users.models import User
 
+    if not isinstance(request.data, dict):
+        raise ValidationError({"detail": "Expected a profile object."})
     allowed_fields = [
         "full_name", "profile_headline", "profile_bio",
         "profile_location", "linkedin_url", "github_url", "is_public_profile",
@@ -526,10 +587,13 @@ def update_profile(request):
     user = request.user
     for field in allowed_fields:
         if field in request.data:
-            setattr(user, field, request.data[field])
+            value = request.data[field]
+            if field == "is_public_profile":
+                value = serializers.BooleanField().run_validation(value)
+            setattr(user, field, value)
     if "is_public_profile" in request.data:
         privacy = PrivacyService.get_settings(user)
-        privacy.public_profile = bool(request.data["is_public_profile"])
+        privacy.public_profile = user.is_public_profile
         privacy.save(update_fields=["public_profile", "updated_at"])
 
     # Auto-generate username if not set
@@ -559,10 +623,12 @@ def privacy_settings(request):
         "allow_ai_analysis",
     ]
     if request.method == "PATCH":
+        if not isinstance(request.data, dict):
+            raise ValidationError({"detail": "Expected a privacy settings object."})
         before = {field: getattr(privacy, field) for field in fields}
         for field in fields:
             if field in request.data:
-                setattr(privacy, field, bool(request.data[field]))
+                setattr(privacy, field, serializers.BooleanField().run_validation(request.data[field]))
         privacy.save()
         after = {field: getattr(privacy, field) for field in fields}
         changed = {field: {"from": before[field], "to": after[field]} for field in fields if before[field] != after[field]}
@@ -577,8 +643,12 @@ def privacy_settings(request):
     return Response({field: getattr(privacy, field) for field in fields})
 
 
+@extend_schema(request=inline_serializer("EmailConfirmation", fields={
+    "token": serializers.CharField(write_only=True),
+}), responses={200: DETAIL_RESPONSE, 400: OpenApiResponse(description="Invalid or expired link")})
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@transaction.atomic
 def verify_email(request):
     """
     POST /api/v1/auth/verify-email/
@@ -588,11 +658,11 @@ def verify_email(request):
     """
     from apps.users.email_verification import EmailVerificationToken
 
-    token_str = request.data.get("token", "")
-    if not token_str:
+    token_str = request.data.get("token") if hasattr(request.data, "get") else None
+    if not isinstance(token_str, str) or not token_str:
         return Response({"detail": "Token is required."}, status=400)
 
-    verification = EmailVerificationToken.validate(token_str)
+    verification = EmailVerificationToken.validate(token_str, for_update=True)
     if not verification:
         return Response(
             {"detail": "This verification link is invalid or has expired."},
@@ -608,6 +678,8 @@ def verify_email(request):
     return Response({"detail": "Email verified successfully. You now have full access."})
 
 
+@extend_schema(request=None, responses={200: DETAIL_RESPONSE,
+                                      400: OpenApiResponse(description="Already verified")})
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def resend_verification(request):
@@ -623,6 +695,6 @@ def resend_verification(request):
         return Response({"detail": "Your email is already verified."}, status=400)
 
     token = EmailVerificationToken.create_for_user(request.user)
-    send_verification_email.delay(str(request.user.id), token)
+    transaction.on_commit(lambda: send_verification_email.delay(str(request.user.id), token))
 
     return Response({"detail": "Verification email sent. Check your inbox."})

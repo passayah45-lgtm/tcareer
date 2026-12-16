@@ -97,7 +97,7 @@ class PaymentService:
         stripe = get_stripe()
         subscription = stripe.Subscription.retrieve(session["subscription"])
         period_end = datetime.datetime.fromtimestamp(
-            subscription["current_period_end"], tz=timezone.utc
+            subscription["current_period_end"], tz=datetime.timezone.utc
         )
 
         subscription_record, _ = Subscription.objects.update_or_create(
@@ -137,7 +137,7 @@ class PaymentService:
             return
 
         period_end = datetime.datetime.fromtimestamp(
-            subscription["current_period_end"], tz=timezone.utc
+            subscription["current_period_end"], tz=datetime.timezone.utc
         )
         status_map = {
             "active": SubscriptionStatus.ACTIVE,

@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { useCallback, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
@@ -61,30 +63,18 @@ export default function OrganizationReportsPage() {
   return (
     <OrganizationShell title="Enterprise reports" description="Queue asynchronous enterprise reports and monitor worker-backed operations.">
       {error && <p className="text-sm text-destructive mb-4">{error}</p>}
-      <section className="rounded-xl border border-border bg-card p-5 flex flex-col gap-3 md:flex-row md:items-end mb-6">
-        <label className="block text-sm flex-1">Report type<select className="input mt-1" value={reportType} onChange={(event) => setReportType(event.target.value)}>{REPORT_TYPES.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
-        <label className="block text-sm md:w-36">Format<select className="input mt-1" value={fileFormat} onChange={(event) => setFileFormat(event.target.value)}><option value="xlsx">XLSX</option><option value="csv">CSV</option></select></label>
-        <button onClick={queueReport} className="btn-base btn-primary">Queue report</button>
+      <section className="rounded-xl border border-border bg-card p-5 flex flex-col gap-3 md:flex-row md:items-end mb-6"><RequiredFieldsKey/>
+        <label className="block text-sm flex-1"><span>Report type<FieldMark required={true}/></span><select aria-required={true} className="input mt-1" value={reportType} onChange={(event) => setReportType(event.target.value)}>{REPORT_TYPES.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+        <label className="block text-sm md:w-36"><span>Format<FieldMark required={false}/></span><select aria-required={false} className="input mt-1" value={fileFormat} onChange={(event) => setFileFormat(event.target.value)}><option value="xlsx">XLSX</option><option value="csv">CSV</option></select></label>
+        <button onClick={() => queueReport().catch(() => setError("The report could not be confirmed. Check recent reports."))} className="btn-base btn-primary">Queue report</button>
       </section>
       <div className="grid gap-4 md:grid-cols-3 mb-6">
         <div className="stat-card"><span className="stat-value">{workerJobs?.exports.length ?? 0}</span><span className="stat-label">Export jobs</span></div>
         <div className="stat-card"><span className="stat-value">{workerJobs?.imports.length ?? 0}</span><span className="stat-label">Import jobs</span></div>
         <div className="stat-card"><span className="stat-value">{workerJobs?.reports.length ?? 0}</span><span className="stat-label">Report jobs</span></div>
       </div>
-      {workerJobs && (
-        <section className="rounded-xl border border-border bg-card p-5 mb-6">
-          <h2 className="font-semibold mb-3">Worker verification</h2>
-          <div className="grid gap-3 md:grid-cols-3">
-            {workerJobs.worker_statuses.map((item) => (
-              <div key={item.id} className="rounded-lg border border-border p-3 text-sm">
-                <p className="font-medium">{item.worker_key.split(":")[0].replaceAll("_", " ")}</p>
-                <p className="text-muted-foreground">Heartbeat: {item.last_heartbeat_at ? new Date(item.last_heartbeat_at).toLocaleString() : "none"}</p>
-                <p className="text-muted-foreground">Avg duration: {item.average_duration_seconds}s</p>
-                <p className="text-muted-foreground">Failures: {item.failure_count} | Stuck: {item.stuck_job_count}</p>
-              </div>
-            ))}
-          </div>
-        </section>
+      {workerJobs && Object.values(workerJobs.stuck_counts).some(count => count > 0) && (
+        <p role="status">Some jobs are taking longer than expected. Check their status before starting another.</p>
       )}
       {reports.length === 0 ? <OrgEmptyState title="No reports yet" body="Queue an enterprise report to generate a downloadable file." /> : (
         <section className="rounded-xl border border-border bg-card p-5">
@@ -95,7 +85,7 @@ export default function OrganizationReportsPage() {
                 <span>{report.status}</span>
                 <span>{report.progress_percentage}%</span>
                 <span className="text-muted-foreground">{new Date(report.created_at).toLocaleString()}</span>
-                <button disabled={!report.export || report.export.status !== "completed"} onClick={() => download(report)} className="btn-sm btn-secondary disabled:opacity-50">Download</button>
+                <button disabled={!report.export?.file_url} onClick={() => download(report).catch(() => setError("This report is unavailable. Check your access or generate a new copy."))} className="btn-sm btn-secondary disabled:opacity-50">Download</button>
               </div>
             ))}
           </div>

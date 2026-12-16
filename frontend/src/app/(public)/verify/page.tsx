@@ -1,4 +1,6 @@
 "use client";
+import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -23,10 +25,10 @@ export default function CertificateVerificationLandingPage() {
         <p className="mt-3 text-sm leading-7 text-muted-foreground">
           Enter a T-Career certificate number to confirm whether the credential is valid and still active.
         </p>
-        <form onSubmit={handleSubmit} className="mt-8 rounded-xl border border-border bg-card p-5">
-          <label className="text-sm font-medium" htmlFor="certificate-number">Certificate number</label>
+        <form onSubmit={handleSubmit} className="mt-8 rounded-xl border border-border bg-card p-5"><RequiredFieldsKey/>
+          <label className="text-sm font-medium" htmlFor="certificate-number"><span>Certificate number<FieldMark required={true}/></span></label>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row">
-            <input
+            <input aria-required={true}
               id="certificate-number"
               className="input flex-1"
               value={certNumber}

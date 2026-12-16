@@ -1,4 +1,9 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
+from django.db.models import Q
+
+from common.entitlements import EntitlementService
+from common.permission_service import ORGANIZATION_ADMIN_ROLES, RECRUITER_ROLES, PermissionService
 from .models import (
     ApplicationActivity,
     ApplicationAttachment,
@@ -22,6 +27,33 @@ from .models import (
 
 @admin.register(JobListing)
 class JobListingAdmin(admin.ModelAdmin):
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        organizations = request.user.organization_memberships.filter(
+            status="active", role__in=RECRUITER_ROLES | ORGANIZATION_ADMIN_ROLES
+        ).values("organization_id")
+        return qs.filter(Q(organization__isnull=True) | Q(organization_id__in=organizations))
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return [*fields, "organization"] if obj else fields
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "organization":
+            kwargs["queryset"] = db_field.remote_field.model.objects.filter(
+                memberships__user=request.user, memberships__status="active",
+                memberships__role__in=RECRUITER_ROLES | ORGANIZATION_ADMIN_ROLES,
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        if obj.organization_id:
+            if not PermissionService.can_manage_job(request.user, obj):
+                raise PermissionDenied
+            if (not change or ("is_active" in form.changed_data and obj.is_active)) and not EntitlementService.can_post_job(request.user, obj.organization):
+                raise PermissionDenied
+        super().save_model(request, obj, form, change)
+
     list_display = ["title", "company_name", "job_type", "experience_level", "location", "is_active", "created_at"]
     list_filter = ["job_type", "experience_level", "is_active"]
     search_fields = ["title", "company_name", "description"]

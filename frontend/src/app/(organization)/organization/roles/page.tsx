@@ -1,5 +1,8 @@
 "use client";
+import {RequiredFieldsKey} from "@/components/shared/FieldMark";
 
+
+import { FormField } from "@/components/shared/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { OrganizationShell, OrgEmptyState, useOrganizationContext } from "@/components/organization/OrganizationShell";
 import { assignEnterpriseRole, getEnterpriseRoles } from "@/lib/api/organizations.api";
@@ -41,8 +44,8 @@ export default function OrganizationRolesPage() {
       {error && <p className="text-sm text-destructive mb-4">{error}</p>}
       {!data ? <OrgEmptyState title="Loading roles" body="Role assignments are being loaded." /> : (
         <div className="space-y-6">
-          <section className="rounded-xl border border-border bg-card p-5">
-            <input className="input mb-4" placeholder="Search members or roles" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <section className="rounded-xl border border-border bg-card p-5"><RequiredFieldsKey/>
+            <FormField label="Member or role search"><input aria-required={false} className="input mb-4" placeholder="Search members or roles" value={query} onChange={(event) => setQuery(event.target.value)} /></FormField>
             <div className="divide-y divide-border">
               {members.map((member) => (
                 <div key={member.id} className="py-3 grid gap-3 md:grid-cols-[1fr_220px] md:items-center">
@@ -50,9 +53,9 @@ export default function OrganizationRolesPage() {
                     <p className="font-medium text-sm">{member.user_full_name || member.user_email}</p>
                     <p className="text-xs text-muted-foreground">{member.user_email} · {member.status}</p>
                   </div>
-                  <select className="input" value={member.role} onChange={(event) => changeRole(member.id, event.target.value)}>
+                  <FormField label="Member role"><select aria-required={true} className="input" value={member.role} onChange={(event) => changeRole(member.id, event.target.value)}>
                     {ROLES.map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
-                  </select>
+                  </select></FormField>
                 </div>
               ))}
             </div>

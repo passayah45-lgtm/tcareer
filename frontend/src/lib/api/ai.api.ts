@@ -1,4 +1,4 @@
-import api, { getAccessToken } from "@/lib/api/client";
+import api, { API_URL, getAccessToken } from "@/lib/api/client";
 import type { ApiResponse } from "@/types/api.types";
 import type {
   AIAdminOverview,
@@ -185,6 +185,21 @@ export async function runInstructorLearningTool(payload: { course_id: string; le
 export async function getLearningHistory(): Promise<AILearningHistory> {
   const response = await api.get<ApiResponse<AILearningHistory>>("/ai/learning/history/");
   return unwrap(response.data);
+}
+
+export interface LearningContext {id:string; title:string; can_author:boolean; lessons:{id:string;title:string}[]}
+export type LearningMode = "available" | "simulation" | "unavailable";
+export async function getLearningAvailability() {
+  return unwrap((await api.get<ApiResponse<{tutor:LearningMode;plans:LearningMode}>>("/ai/learning/availability/")).data);
+}
+export async function getLearningContext() {
+  return unwrap((await api.get<ApiResponse<LearningContext[]>>("/ai/learning/context/")).data);
+}
+
+export interface LearningRecord {id:string; lesson__title?:string; enrollment__course__title?:string; percentage?:number; created_at?:string; completed_at?:string}
+export async function getLearningRecords(kind: "lessons"|"quizzes", page: number) {
+  const res = await api.get<ApiResponse<LearningRecord[]>>("/ai/learning/records/", {params:{kind,page}});
+  return {rows:res.data.data, hasNext:Boolean(res.data.meta.next)};
 }
 
 export async function getLearningAnalytics(): Promise<AILearningAnalytics> {
@@ -393,8 +408,7 @@ export async function streamAIChat(
   onEvent: (event: AIStreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
-  const response = await fetch(`${apiUrl}/ai/chat/`, {
+  const response = await fetch(`${API_URL}/ai/chat/`, {
     method: "POST",
     credentials: "include",
     signal,
