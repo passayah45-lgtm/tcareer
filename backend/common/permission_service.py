@@ -1,4 +1,5 @@
 from apps.users.models import UserRole
+from common.core_security import held
 
 PRIVILEGED_PLATFORM_ROLES = {
     UserRole.ADMIN,
@@ -39,7 +40,8 @@ class PermissionService:
     @staticmethod
     def is_platform_admin(user) -> bool:
         return bool(
-            user
+            not held()
+            and user
             and user.is_authenticated
             and (user.is_superuser or user.role in PRIVILEGED_PLATFORM_ROLES)
         )

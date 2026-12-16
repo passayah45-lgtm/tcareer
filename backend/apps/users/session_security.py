@@ -30,6 +30,9 @@ class SessionRefreshSerializer(TokenRefreshSerializer):
 class SessionAuthentication(JWTAuthentication):
     def authenticate(self, request):
         session = super().authenticate(request)
+        if session and getattr(settings, "CORE_PRIVILEGE_HOLD", False):
+            from common.core_security import limited_session
+            session = limited_session(request, session)
         if session and getattr(settings, "FREE_PILOT", False):
             from common.free_pilot import enforce_session
             enforce_session(request, *session)
