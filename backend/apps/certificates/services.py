@@ -10,7 +10,7 @@ from django.template.loader import render_to_string
 from apps.courses.models import Enrollment, EnrollmentStatus
 from common.audit import AuditService
 from common.exceptions import ConflictError, ServiceError
-from common.storage import upload_to_s3
+from common.storage import object_storage_paused, upload_to_s3
 
 from .models import Certificate
 
@@ -146,7 +146,8 @@ class CertificateService:
             },
         )
 
-        pdf_url = CertificateService._render_and_upload(html_content, cert_number)
+        # Preserve eligible awards and their verification records without a file.
+        pdf_url = "" if object_storage_paused() else CertificateService._render_and_upload(html_content, cert_number)
 
         certificate = Certificate.objects.create(
             user=enrollment.user,
@@ -259,6 +260,6 @@ class CertificateService:
                 "student_name": cert.user.get_full_name(),
                 "course_title": cert.course.title,
                 "issued_at": cert.issued_at.isoformat(),
-                "pdf_url": cert.pdf_url,
+                "pdf_url": "" if object_storage_paused() else cert.pdf_url,
             },
         }

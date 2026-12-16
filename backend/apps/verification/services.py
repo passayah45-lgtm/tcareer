@@ -22,6 +22,7 @@ from apps.trust.models import TrustChangeReason, TrustSubjectType
 from apps.trust.services import apply_trust_event
 from common.audit import AuditService
 from common.permission_service import PermissionService
+from common.storage import require_object_storage
 from common.uploads import UploadValidationService
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ def _parse_device(user_agent: str) -> str:
 
 
 def _get_s3_client():
+    require_object_storage()
     import boto3
 
     return boto3.client(
@@ -112,6 +114,7 @@ def upload_verification_document(
     uploaded_by,
     expires_at: Optional[date] = None,
 ) -> IdentityVerificationDocument:
+    require_object_storage()
     validate_document(file, document_type)
 
     import uuid as uuid_lib
@@ -177,6 +180,7 @@ def generate_signed_document_url(
         raise PermissionError("Only verification staff may access document URLs.")
 
 
+    require_object_storage()
     if getattr(settings, "FREE_PILOT", False):
         from common.free_pilot import checked_download
         if doc.s3_bucket != settings.AWS_S3_VERIFICATION_BUCKET:

@@ -11,7 +11,7 @@ from common.audit import AuditService
 from common.entitlements import EntitlementService
 from common.exceptions import ConflictError, NotFoundError, PermissionError, ServiceError
 from common.permission_service import PermissionService
-from common.storage import generate_presigned_download_url, generate_presigned_upload_url
+from common.storage import generate_presigned_download_url, generate_presigned_upload_url, require_object_storage
 from common.uploads import UploadValidationService
 
 from .models import (
@@ -289,6 +289,7 @@ class LessonService:
             raise PermissionError("Current course access is required.")
         if not video_lesson or not s3_key or video_lesson.original_s3_key != s3_key:
             raise PermissionError("This upload does not match the lesson. Start a new upload.")
+        require_object_storage()
         if video_lesson.mediaconvert_job_id or video_lesson.transcoding_status == TranscodingStatus.COMPLETE:
             return video_lesson
         video_lesson.file_size_bytes = file_size_bytes
@@ -1740,12 +1741,11 @@ class ResourceLibraryService(AuthoringPermissionMixin):
                 metadata={"malware_scan_status": resource.malware_scan_status},
             )
             raise PermissionError("Resource download is blocked by malware scan status.")
+        url = generate_presigned_download_url(resource.storage_key) if resource.storage_key else resource.file_url
         resource.download_count += 1
         resource.save(update_fields=["download_count", "updated_at"])
         AuditService.record(actor=user, action="academic_resource_downloaded", target=resource)
-        if resource.storage_key:
-            return generate_presigned_download_url(resource.storage_key)
-        return resource.file_url
+        return url
 
 
 class CourseQualityService:

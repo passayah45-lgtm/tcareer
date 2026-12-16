@@ -31,6 +31,7 @@ IAM requirements:
 import logging
 import boto3
 from django.conf import settings
+from common.storage import require_object_storage
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ def get_mediaconvert_client():
     MediaConvert requires a regional endpoint, not the global one.
     We discover the endpoint once and cache it.
     """
+    require_object_storage()
     mc = boto3.client(
         "mediaconvert",
         region_name=settings.AWS_REGION,

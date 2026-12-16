@@ -1,6 +1,7 @@
 from rest_framework.decorators import api_view, permission_classes, renderer_classes
 from common.recipient_errors import RecipientErrorRenderer
 from common.renderers import StandardRenderer
+from common.storage import object_storage_paused
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework import serializers
@@ -20,6 +21,12 @@ class VerificationRenderer(RecipientErrorRenderer):
 
 
 class CertificateSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if object_storage_paused():
+            data["pdf_url"] = ""
+        return data
+
     course_title = serializers.CharField(source="course.title", read_only=True)
     student_name = serializers.CharField(source="user.full_name", read_only=True)
     verify_url = serializers.ReadOnlyField()

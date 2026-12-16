@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from common.permission_service import PermissionService
+from common.storage import object_storage_paused
 from common.uploads import UploadValidationService
 
 from .models import (
@@ -29,6 +30,12 @@ from .models import (
 
 
 class VideoLessonSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if object_storage_paused() and (instance.original_s3_key or instance.hls_s3_key or instance.thumbnail_s3_key):
+            data["hls_url"] = data["thumbnail_url"] = ""
+        return data
+
     class Meta:
         model = VideoLesson
         fields = [
@@ -494,6 +501,12 @@ class CourseProjectReviewSerializer(serializers.Serializer):
 
 
 class ResourceLibraryItemSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if object_storage_paused() and instance.storage_key:
+            data["storage_key"] = data["file_url"] = ""
+        return data
+
     owner_email = serializers.EmailField(source="owner.email", read_only=True)
     course_title = serializers.CharField(source="course.title", read_only=True)
     course_id = serializers.UUIDField(required=False, allow_null=True, write_only=True)

@@ -14,6 +14,7 @@ from apps.certificates.models import Certificate
 from apps.courses.models import Enrollment, EnrollmentStatus
 from common.uploads import UploadValidationService
 from common.privacy import PrivacyService
+from common.storage import object_storage_paused
 from .models import (
     CareerResume,
     Portfolio,
@@ -393,6 +394,13 @@ class ExperienceItemSerializer(serializers.Serializer):
 
 class ResumeSerializer(serializers.ModelSerializer):
     """Full resume serializer with nested section data."""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if object_storage_paused():
+            data["pdf_url"] = ""
+        return data
+
     certificates = serializers.SerializerMethodField()
     skills = serializers.SerializerMethodField()
 
@@ -465,7 +473,9 @@ class ResumeFileSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if not data.get("file_url") and instance.file:
+        if object_storage_paused():
+            data["file_url"] = ""
+        elif not data.get("file_url") and instance.file:
             data["file_url"] = instance.file.url
         return data
 

@@ -4,6 +4,7 @@ from celery import shared_task
 from .celery import app
 from django.conf import settings
 from services.email import send_html_email, get_base_context
+from common.storage import object_storage_paused
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +75,10 @@ def send_certificate_email(self, certificate_id):
         "course_title": cert.course.title,
         "cert_number": cert.cert_number,
         "verify_url": cert.verify_url,
-        "pdf_url": cert.pdf_url,
+        "pdf_url": "" if object_storage_paused() else cert.pdf_url,
     }
     attachments = []
-    if cert.pdf_url and cert.pdf_url.startswith("https://"):
+    if context["pdf_url"] and context["pdf_url"].startswith("https://"):
         try:
             with urllib.request.urlopen(cert.pdf_url, timeout=15) as r:
                 pdf_data = r.read()
