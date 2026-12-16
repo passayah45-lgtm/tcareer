@@ -384,6 +384,22 @@ def workspace_directory(user, workspaces, recruiting, reporting, *, jobs=(), man
 class Workspaces(StaffView):
     def get(self,request):
         u=request.user;out={}
+        from common.core_security import held, privileged
+        if held() and privileged(u):
+            if u.role == "student":
+                out["Learning"] = "/dashboard"
+            elif u.role != "internal" and (PermissionService.can_participate_as_learner(u)
+                    or u.enrollments.filter(status__in=("active", "completed")).exists()):
+                out["Learning"] = "/courses"
+            return Response({"workspaces": out, "dashboard_organizations": {"Recruiting": [], "Organization": []},
+                "navigation": {
+                    "links": out, "home": out.get("Learning", "/settings/notifications"),
+                    "personal": u.role != "internal", "language_learner": u.role == "student",
+                    "administration": {}, "departments": [], "languages": {}, "manage_languages": False,
+                    "certification": False, "certification_desk": False,
+                    "reviews": {"offers": False, "author": False, "review": False, "activate": False},
+                    "tenants": {"Organization": [], "Recruiting": [], "jobs": [], "import": []},
+                }})
         if u.role=="internal":
             from .internal_access import internal_reviewer
             if internal_reviewer(u):out["LMS Review"]="/reviewer/dashboard"

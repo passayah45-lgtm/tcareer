@@ -1,5 +1,8 @@
 import sentry_sdk
 import logging
+import os
+import sys
+from django.db.backends.signals import connection_created
 from django.core.exceptions import ImproperlyConfigured
 from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.celery import CeleryIntegration
@@ -7,6 +10,7 @@ from sentry_sdk.integrations.redis import RedisIntegration
 
 from .base import *  # noqa: F401, F403
 from common.ops import release_metadata, validate_production_redis_settings
+from common.core_security import check_runtime_role
 
 DEBUG = False
 
@@ -21,6 +25,19 @@ if OBJECT_STORAGE_PAUSED and any((
     env("AWS_SESSION_TOKEN", default=""), env("TCAREER_FREE_PILOT", default="") == "1",  # noqa: F405
 )):
     raise ImproperlyConfigured("Paused object storage requires an isolated configuration without S3 credentials or buckets.")
+
+# Core release stays restricted even if object storage is later re-enabled.
+CORE_PRIVILEGE_HOLD = os.environ.get("DJANGO_SETTINGS_MODULE", __name__) == __name__
+if CORE_PRIVILEGE_HOLD:
+    MIDDLEWARE = [*MIDDLEWARE, "common.core_security.AdminHold"]  # noqa: F405
+    _migration = (os.path.basename(sys.argv[0]) == "manage.py" and sys.argv[1:2] == ["migrate"])
+    if not _migration:
+        if any(os.environ.get(k) for k in ("POSTGRES_PASSWORD", "POSTGRES_USER", "PGPASSWORD",
+                                          "PGPASSFILE", "MIGRATION_DATABASE_URL")):
+            raise ImproperlyConfigured("Database administration credentials are forbidden in application processes.")
+        if DATABASES["default"]["USER"] != "tcareer_core_runtime":  # noqa: F405
+            raise ImproperlyConfigured("Unexpected runtime database user.")
+        connection_created.connect(check_runtime_role, dispatch_uid="core.runtime", weak=False)
 
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
