@@ -5,12 +5,23 @@ from typing import BinaryIO
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied as AccessDenied
 from common import free_pilot
 
 logger = logging.getLogger(__name__)
 
 
+def object_storage_paused():
+    return getattr(settings, "OBJECT_STORAGE_PAUSED", False)
+
+
+def require_object_storage():
+    if object_storage_paused():
+        raise AccessDenied("File storage is temporarily unavailable. Please try again later.")
+
+
 def get_s3_client():
+    require_object_storage()
     import boto3
 
     return boto3.client(
@@ -133,6 +144,7 @@ def generate_private_download_url(file_field=None, fallback_url: str = "", expir
     if free_pilot.enabled():
         key = getattr(file_field, "name", "")
         return generate_presigned_download_url(key, expiry_seconds) if key else ""
+    require_object_storage()
     if fallback_url:
         return fallback_url
     if not file_field:

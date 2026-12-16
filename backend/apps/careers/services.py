@@ -196,6 +196,8 @@ class ResumeService:
 
         Falls back gracefully if WeasyPrint or S3 is not available.
         """
+        from common.storage import require_object_storage
+        require_object_storage()
         import base64
         from django.template.loader import render_to_string
         from apps.certificates.models import Certificate

@@ -1,6 +1,7 @@
 import logging
 from celery import shared_task
 from django.db import transaction
+from common.storage import object_storage_paused
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,9 @@ logger = logging.getLogger(__name__)
     name="tasks.video.trigger_transcoding",
 )
 def trigger_transcoding(self, s3_key: str, lesson_id: str, video_lesson_id: str = "", actor_id=None) -> None:
+    if object_storage_paused():
+        logger.warning("Video processing deferred: object storage is paused.")
+        return
     failure = _submit(s3_key, lesson_id, video_lesson_id, actor_id)
     if failure:
         raise failure

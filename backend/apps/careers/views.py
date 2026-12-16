@@ -24,7 +24,7 @@ from common.candidate_visibility import CandidateVisibilityService
 from common.entitlements import EntitlementService
 from common.exceptions import PermissionError
 from common.privacy import PrivacyService
-from common.storage import generate_private_download_url
+from common.storage import generate_private_download_url, require_object_storage
 from common.uploads import UploadValidationService
 from common.audit import AuditService
 from common.throttles import ResumeDownloadRateThrottle
@@ -459,6 +459,7 @@ def career_resume_archive(request, resume_id):
 @permission_classes([IsAuthenticated])
 def career_resume_file_upload(request, resume_id):
     resume = get_object_or_404(CareerResume, id=resume_id, user=request.user)
+    require_object_storage()
     data = request.data.copy()
     uploaded = request.FILES.get("file")
     if uploaded:
@@ -508,6 +509,7 @@ def career_resume_download(request, resume_id):
             extra={"actor_id": str(request.user.id), "resume_id": str(resume.id), "owner_id": str(resume.user_id)},
         )
         raise PermissionError("You cannot access this resume file.")
+    require_object_storage()
     file = resume.files.order_by("-created_at").first()
     ResumeAnalytics.objects.create(resume=resume, event_type=ResumeAnalytics.EventType.DOWNLOADED, actor=request.user)
     AnalyticsService.track(name="resume_downloaded", user=request.user, target=resume)

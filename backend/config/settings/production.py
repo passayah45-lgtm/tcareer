@@ -10,6 +10,18 @@ from common.ops import release_metadata, validate_production_redis_settings
 
 DEBUG = False
 
+# Explicit core-only release. Missing bucket settings never opt a deployment in.
+_storage_mode = env("TCAREER_OBJECT_STORAGE", default="s3")  # noqa: F405
+if _storage_mode not in {"s3", "paused"}:
+    raise ImproperlyConfigured("Unknown object storage mode.")
+OBJECT_STORAGE_PAUSED = _storage_mode == "paused"
+if OBJECT_STORAGE_PAUSED and any((
+    AWS_S3_BUCKET_NAME, AWS_S3_VERIFICATION_BUCKET, AWS_S3_CUSTOM_DOMAIN,  # noqa: F405
+    AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,  # noqa: F405
+    env("AWS_SESSION_TOKEN", default=""), env("TCAREER_FREE_PILOT", default="") == "1",  # noqa: F405
+)):
+    raise ImproperlyConfigured("Paused object storage requires an isolated configuration without S3 credentials or buckets.")
+
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=31536000)  # noqa: F405

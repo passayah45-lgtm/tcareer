@@ -18,6 +18,7 @@ from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
 from common.audit import AuditService
 from common.privacy import PrivacyService
+from common.storage import object_storage_paused
 from common.throttles import AuthRateThrottle, RefreshRateThrottle
 from common.openapi import DETAIL_RESPONSE
 
@@ -541,7 +542,7 @@ def public_profile(request, username):
                 "course_title": c.course.title,
                 "issued_at": c.issued_at,
                 "verify_url": c.verify_url,
-                "pdf_url": c.pdf_url,
+                "pdf_url": "" if object_storage_paused() else c.pdf_url,
             }
             for c in certificates
         ],

@@ -94,9 +94,18 @@ class Command(BaseCommand):
         )
 
     def check_storage(self):
+        from common.storage import object_storage_paused
+
         storage_name = default_storage.__class__.__name__
         public_bucket = bool(getattr(settings, "AWS_S3_BUCKET_NAME", ""))
         private_bucket = bool(getattr(settings, "AWS_S3_VERIFICATION_BUCKET", ""))
+        if object_storage_paused():
+            if (settings.SETTINGS_MODULE != "config.settings.production" or settings.DEBUG
+                    or settings.DEPLOY_ENVIRONMENT != "production" or public_bucket or private_bucket
+                    or settings.AWS_ACCESS_KEY_ID or settings.AWS_SECRET_ACCESS_KEY
+                    or settings.AWS_S3_CUSTOM_DOMAIN or getattr(settings, "FREE_PILOT", False)):
+                return self.fail("storage", "Paused storage configuration is inconsistent")
+            return self.warn("storage", "Object storage deliberately paused; S3 services not validated")
         if settings.DEPLOY_ENVIRONMENT == "production" and not (public_bucket and private_bucket):
             return self.fail(
                 "storage",

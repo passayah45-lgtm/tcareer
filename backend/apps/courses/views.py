@@ -949,6 +949,7 @@ def lesson_inline_update(request, lesson_id):
 @permission_classes([AllowAny])
 def mediaconvert_webhook_v2(request):
     from django.conf import settings
+    from common.storage import require_object_storage
 
     from apps.courses.models import TranscodingStatus, VideoLesson
 
@@ -963,6 +964,7 @@ def mediaconvert_webhook_v2(request):
         )
         return Response({"detail": "Forbidden."}, status=status.HTTP_403_FORBIDDEN)
 
+    require_object_storage()
     if not isinstance(request.data, dict):
         return Response({"detail":"Invalid job event."}, status=400)
     event_type = request.data.get("detail-type", "")
