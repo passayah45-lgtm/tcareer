@@ -1,7 +1,10 @@
 import axios, { AxiosInstance, AxiosError } from "axios";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ||
-  (process.env.NODE_ENV === "development" ? "http://localhost:8000/api/v1" : "/api/v1");
+// Only browser traffic uses the reverse proxy. Server-side requests need an absolute URL.
+export const API_URL = typeof window !== "undefined" && process.env.NEXT_PUBLIC_SAME_ORIGIN_API === "1"
+  ? "/api/v1"
+  : process.env.NEXT_PUBLIC_API_URL ||
+    (process.env.NODE_ENV === "development" ? "http://localhost:8000/api/v1" : "/api/v1");
 const AUTH_CSRF_COOKIE_NAME = "tcareer_csrf";
 export const LOGIN_PATH = "/auth/login/";
 

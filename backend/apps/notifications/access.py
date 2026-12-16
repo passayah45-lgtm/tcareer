@@ -41,9 +41,16 @@ def selected(request):
 class Inbox:
     """One actor, one operation. No authority or response cached between requests."""
 
-    def __init__(self, user):
+    def __init__(self, user, *, account_only=False):
         self.user = user
         self._bindings = {}
+        self.account_only = account_only
+
+    @classmethod
+    def for_session(cls, user):
+        # Do not change notification generation or background delivery decisions.
+        from common.core_security import held, privileged
+        return cls(user, account_only=held() and privileged(user))
 
     @cached_property
     def muted(self):
@@ -59,6 +66,8 @@ class Inbox:
     def project(self, note, *, email=False):
         if not self.user.is_active or note.recipient_id != self.user.pk:
             return None
+        if self.account_only and note.notification_type != T.WELCOME:
+            return None
         if not email and (note.category in self.muted or note.payload.get("in_app_suppressed")):
             return None
         return self.resolve(note)
@@ -67,6 +76,9 @@ class Inbox:
         from .models import Notification
         from apps.profiles.lesson_management import scope
         rows = Notification.objects.filter(recipient=self.user).exclude(category__in=self.muted)
+        # Restrict before counting and before any legacy unavailable-item fallback.
+        if self.account_only:
+            rows = rows.filter(notification_type=T.WELCOME)
         # Cheap candidate selection only. In particular an interview can belong to
         # either side, so the policy below still decides which workspace sees it.
         groups = {
@@ -281,6 +293,11 @@ class Inbox:
     def mail_allowed(self, note, template):
         if not note or not self.user.is_active:
             return False
+        if self.account_only:
+            return note.recipient_id == self.user.pk and (
+                (template == "security_notification" and note.category == C.SECURITY and standalone(note))
+                or self.project(note, email=True) is not None
+            )
         if template in LESSON_KEYS:
             match = LESSON.fullmatch(note.action_url)
             if not match or note.notification_type != T.TRIAL_LESSON_ACTIVITY:

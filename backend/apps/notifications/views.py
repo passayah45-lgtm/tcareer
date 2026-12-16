@@ -142,7 +142,7 @@ def list_notifications(request):
     page = serializers.IntegerField(min_value=1, max_value=100000).run_validation(request.query_params.get("page", 1))
     offset = (page - 1) * 20
     from itertools import islice
-    inbox = Inbox(request.user)
+    inbox = Inbox.for_session(request.user)
     counts = Counter(row.context for row in inbox.rows(unread=True))
     counts["all"] = sum(counts.values())
     window = list(islice(inbox.rows(context=context), offset, offset + 21))
@@ -221,7 +221,7 @@ def notification_preferences(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def delivery_history(request):
-    inbox = Inbox(request.user)
+    inbox = Inbox.for_session(request.user)
     deliveries = (
         EmailDelivery.objects.filter(recipient=request.user)
         .select_related("notification")
@@ -477,7 +477,7 @@ def mark_read(request, notification_id):
     """
     try:
         notification = Notification.objects.get(id=notification_id, recipient=request.user)
-        target = Inbox(request.user).project(notification)
+        target = Inbox.for_session(request.user).project(notification)
         if not target or selected(request) not in ("all", target[0]):
             return Response({"detail": "Not found."}, status=404)
         notification.mark_read()
@@ -495,7 +495,7 @@ def mark_all_read(request):
     Mark all notifications as read.
     """
     context = selected(request)
-    ids = [row.pk for row in Inbox(request.user).rows(unread=True, context=context)]
+    ids = [row.pk for row in Inbox.for_session(request.user).rows(unread=True, context=context)]
     Notification.objects.filter(recipient=request.user, is_read=False, pk__in=ids).update(
         is_read=True, read_at=timezone.now()
     )
