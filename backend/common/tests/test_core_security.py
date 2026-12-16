@@ -6,9 +6,61 @@ from django.test import override_settings
 from django.urls import reverse
 
 from apps.courses.tests.factories import EnrollmentFactory, LessonFactory
+from apps.notifications.access import Inbox
+from apps.notifications.models import Notification, NotificationType
 from apps.users.tests.factories import UserFactory
 from apps.users.tests.test_governance_reconciliation import session
 from common.core_security import check_runtime_role
+
+
+@pytest.mark.django_db
+@override_settings(CORE_PRIVILEGE_HOLD=True)
+def test_hold_keeps_personal_notifications_without_restoring_staff_access():
+    owner = UserFactory(role="admin", is_staff=True, is_superuser=True)
+    client = session(owner)
+    personal = Notification.objects.create(recipient=owner, notification_type=NotificationType.WELCOME,
+                                           title="Welcome", body="Account notice")
+    hidden = Notification.objects.create(recipient=owner, notification_type=NotificationType.STAFF_APPOINTMENT_INVITATION,
+                                         title="Restricted", body="Private invitation")
+    other = Notification.objects.create(recipient=UserFactory(), notification_type=NotificationType.WELCOME,
+                                        title="Other", body="Other account")
+    for endpoint in ("preferences", "delivery-history"):
+        assert client.get(reverse("notifications:" + endpoint)).status_code == 200
+    result = client.get(reverse("notifications:list"))
+    assert result.status_code == 200
+    assert result.data["unread_count"] == 1
+    assert [str(row["id"]) for row in result.data["notifications"]] == [str(personal.pk)]
+    assert not client.get(reverse("notifications:list"), {"context": "staff"}).data["notifications"]
+    for blocked in (hidden, other):
+        assert not Inbox.for_session(owner).mail_allowed(blocked, "welcome")
+        assert client.post(reverse("notifications:read", args=[blocked.pk])).status_code == 404
+    assert client.post(reverse("notifications:read-all")).status_code == 200
+    assert Notification.objects.filter(pk__in=[hidden.pk, other.pk], is_read=False).count() == 2
+    assert client.get("/api/v1/staff/management/accounts/").status_code == 403
+
+
+@pytest.mark.django_db
+@override_settings(CORE_PRIVILEGE_HOLD=True, AUTH_COOKIE_DOMAIN=None, AUTH_COOKIE_SECURE=True)
+def test_held_account_logout_requires_csrf_and_revokes_session(settings):
+    from secrets import token_urlsafe
+
+    from rest_framework.test import APIClient
+
+    user = UserFactory(role="admin", is_staff=True, is_superuser=True, is_email_verified=True)
+    password = token_urlsafe(32)
+    user.set_password(password)
+    user.save()
+    client = APIClient()
+    response = client.post(reverse("users:login"), {"email": user.email, "password": password},
+                           format="json", secure=True)
+    assert response.status_code == 200
+    csrf = response.cookies[settings.AUTH_CSRF_COOKIE_NAME]
+    assert not csrf["domain"] and csrf["secure"]
+    client.credentials(HTTP_AUTHORIZATION="Bearer " + response.json()["data"]["access"])
+    path = reverse("users:logout")
+    assert client.post(path, {}, format="json", secure=True).status_code == 403
+    assert client.post(path, {}, format="json", secure=True, HTTP_X_CSRFTOKEN=csrf.value).status_code == 204
+    assert client.get(reverse("users:me"), secure=True).status_code == 401
 
 
 @pytest.mark.django_db

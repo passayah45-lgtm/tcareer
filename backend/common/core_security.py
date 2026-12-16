@@ -28,6 +28,9 @@ def privileged(user):
 PERSONAL = frozenset({
     "account-workspaces", "users:me", "users:update-profile", "users:logout",
     "users:token-refresh", "users:privacy-settings", "users:change-password",
+    "notifications:list", "notifications:preferences", "notifications:delivery-history",
+    "notifications:read-all", "notifications:read", "notifications:unsubscribe",
+    "notifications:resubscribe",
     "users:resend-verification", "profiles:learner-language",
     "certificates:my-certificates", "courses:course-detail", "courses:course-list",
     "courses:lesson-list", "courses:lesson-detail", "courses:enroll",

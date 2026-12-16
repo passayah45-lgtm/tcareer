@@ -2,7 +2,38 @@
 import assert from "node:assert/strict";
 import {readFile,readdir} from "node:fs/promises";
 import {test} from "node:test";
+import {runInNewContext} from "node:vm";
 import ts from "typescript";
+
+test("production browser keeps refresh and logout on the session host", async () => {
+  const dockerfile=await readFile(new URL("../Dockerfile",import.meta.url),"utf8");
+  assert.match(dockerfile.split("RUN npm run build")[0],/^ENV NEXT_PUBLIC_SAME_ORIGIN_API=1$/m);
+  const source=await readFile(new URL("../src/lib/api/client.ts",import.meta.url),"utf8");
+  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const env={NODE_ENV:"production",NEXT_PUBLIC_API_URL:"https://example.test/api/v1",NEXT_PUBLIC_SAME_ORIGIN_API:"1"};
+  const calls=[];
+  const axios={
+    create:({baseURL})=>({baseURL,interceptors:{request:{use(){}},response:{use(){}}}}),
+    post:async (url,body,config)=>{
+      calls.push([url,config.headers["X-CSRFToken"],config.withCredentials]);
+      return {data:{access:"synthetic"}};
+    },
+  };
+  const storage={getItem:()=>null,setItem(){},removeItem(){}};
+  function load(browser) {
+    const exports={};
+    runInNewContext(js,{exports,require:()=>({default:axios}),process:{env},navigator:{},
+      crypto:{randomUUID:()=>"test"},localStorage:storage,document:{cookie:"tcareer_csrf=sample"},
+      window:browser?{localStorage:storage}:undefined});
+    return exports;
+  }
+  assert.equal(load(false).default.baseURL,env.NEXT_PUBLIC_API_URL);
+  const client=load(true);
+  assert.equal(client.default.baseURL,"/api/v1");
+  await client.refreshAccessToken();
+  await client.endSession();
+  assert.deepEqual(calls,[["/api/v1/auth/token/refresh/","sample",true],["/api/v1/auth/logout/","sample",true]]);
+});
 
 async function compiled(file, imports={}){
   const source=await readFile(new URL("../src/lib/auth/"+file+".ts",import.meta.url),"utf8");
