@@ -30,8 +30,7 @@ services:
       - "127.0.0.1:3459:3459"
       - "${CLASSROOM_MEDIA_IP:?private host binding required}:7881:7881/tcp"
       - "${CLASSROOM_MEDIA_IP:?private host binding required}:7882:7882/udp"
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1:8000/api/v1/health/ready/"]
+    # Inherit the strict web readiness check from docker-compose.prod.yml.
   frontend:
     ports: !override
       - "127.0.0.1:${FRONTEND_PORT:?confirm existing UI port}:3000"
