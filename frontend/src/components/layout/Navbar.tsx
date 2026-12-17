@@ -6,6 +6,7 @@ import {usePathname, useRouter} from "next/navigation";
 import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from "react";
 import {ArrowRight, ChevronDown, LogOut, Menu, Search, X} from "lucide-react";
 import {Brand} from "@/components/shared/Brand";
+import {FieldMark} from "@/components/shared/FieldMark";
 import {NotificationBell} from "@/components/notifications/NotificationBell";
 import {useAuthStore} from "@/stores/auth.store";
 import {logout} from "@/lib/api/auth.api";
@@ -164,7 +165,8 @@ function NavigationBar({path,tools,inbox}:Props & {path:string}) {
           router.push("/search?q="+encodeURIComponent(term));
           setPanel(null);
         }}>
-          <input ref={search} aria-label="Search" type="search" required placeholder="Search courses, tracks..."/>
+          <label htmlFor="site-search" className="font-medium">Search<FieldMark required={true}/></label>
+          <input ref={search} id="site-search" type="search" required placeholder="Search courses, tracks..."/>
           <button type="submit" className={styles.icon} aria-label="Submit search" title="Submit search"><ArrowRight size={18}/></button>
         </form>}
       </div>
