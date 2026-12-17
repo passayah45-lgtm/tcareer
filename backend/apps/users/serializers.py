@@ -39,6 +39,14 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 class UserSerializer(serializers.ModelSerializer):
     """Read-only user representation returned in API responses."""
 
+    photo_version = serializers.SerializerMethodField()
+
+    def get_photo_version(self, user) -> str:
+        if user.role != UserRole.STUDENT:
+            return ""
+        profile = getattr(user, "learner_profile", None)
+        return profile.updated_at.isoformat() if profile and profile.photo_key else ""
+
     class Meta:
         model = User
         fields = [
@@ -46,6 +54,7 @@ class UserSerializer(serializers.ModelSerializer):
             "email",
             "full_name",
             "avatar_url",
+            "photo_version",
             "role",
             "is_verified",
             "created_at",

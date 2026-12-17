@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, BriefcaseBusiness, CalendarDays, GraduationCap, LayoutDashboard, RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
+import {AccountPhoto} from "@/components/shared/AccountPhoto";
 import { useAuthStore } from "@/stores/auth.store";
 import { getLearnerHome } from "@/lib/api/student-career.api";
 import { getDashboardPathForUser } from "@/lib/auth/role-redirects";
@@ -46,10 +47,13 @@ function Home() {
     <div className={styles.home}>
       <div className={styles.wrap}>
         <header className={styles.header}>
-          <div>
+          <Link href="/profile" aria-label="My profile" className="flex min-w-0 items-center gap-3">
+            <AccountPhoto user={user} size={48}/>
+            <div className="min-w-0 break-words">
             <h1>Career dashboard</h1>
             {user.full_name && <p>Welcome back, {user.full_name.split(" ")[0]}</p>}
-          </div>
+            </div>
+          </Link>
           {data && !query.isError && <span><CalendarDays size={17} />
             {date(data.schedule.now, data.schedule.zone, { weekday:"long", day:"numeric", month:"long" })}
           </span>}

@@ -24,6 +24,10 @@ class EmailVerificationToken(BaseModel):
     token_hash = models.CharField(max_length=64, unique=True, db_index=True)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
+    # Registration tokens never carry an address change.
+    original_email = models.EmailField(null=True, editable=False)
+    next_email = models.EmailField(null=True, editable=False)
+    current_confirmed = models.BooleanField(null=True, editable=False)
 
     TOKEN_LIFETIME_HOURS = 24
 
@@ -34,28 +38,37 @@ class EmailVerificationToken(BaseModel):
         return f"Verification token for {self.user.email}"
 
     @classmethod
-    def create_for_user(cls, user) -> str:
+    def create_for_user(cls, user, *, next_email=None, current_confirmed=None) -> str:
         """
         Generate a new verification token for a user.
         Invalidates any existing unused tokens.
         Returns the plaintext token to be sent in the email.
         """
-        cls.objects.filter(user=user, used_at=None).delete()
+        if next_email:
+            cls.objects.filter(user=user, used_at=None, next_email__isnull=False).update(used_at=timezone.now())
+        else:
+            cls.objects.filter(user=user, used_at=None, next_email__isnull=True).delete()
         plaintext = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(plaintext.encode()).hexdigest()
         cls.objects.create(
             user=user,
             token_hash=token_hash,
-            expires_at=timezone.now() + timedelta(hours=cls.TOKEN_LIFETIME_HOURS),
+            expires_at=timezone.now() + (timedelta(minutes=15) if next_email else timedelta(hours=cls.TOKEN_LIFETIME_HOURS)),
+            original_email=user.email if next_email else None,
+            next_email=next_email, current_confirmed=current_confirmed,
         )
         return plaintext
 
     @classmethod
-    def validate(cls, token: str, *, for_update=False):
+    def validate(cls, token: str, *, for_update=False, change_user=None):
         """Validate a plaintext token. Returns the token object if valid."""
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         try:
             rows = cls.objects.select_related("user")
+            if change_user is None:
+                rows = rows.filter(next_email__isnull=True)
+            else:
+                rows = rows.filter(user=change_user, original_email=change_user.email, next_email__isnull=False)
             if for_update:
                 rows = rows.select_for_update(of=("self",))
             obj = rows.get(token_hash=token_hash)

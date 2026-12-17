@@ -58,18 +58,6 @@
 }
 .icon {display:flex}
 .account {padding:4px;gap:6px}
-.avatar {
-  border-radius:50%;
-  background:var(--soft);
-  color:var(--navy);
-  display:grid;
-  place-items:center;
-  width:32px;
-  height:32px;
-  font-size:12px;
-  font-weight:700;
-  overflow:hidden;
-}
 .join {background:#082c75;color:white;padding-inline:16px}
 .join:hover {background:#124793}
 :global(.dark) .join {background:#cce1ff;color:#082c75}
@@ -94,9 +82,10 @@
 .dropdown button {width:100%}
 .dropdown>div,.dropdown>nav:not(:empty) {border-bottom:1px solid hsl(var(--border));padding-bottom:6px;margin-bottom:5px}
 .dropdown strong {display:block;padding:6px 12px 3px;font-size:12px;color:hsl(var(--muted-foreground))}
-.identity strong {font-size:15px;color:var(--navy)}
-.identity {overflow-wrap:anywhere}
-.identity span {display:block;font-size:13px;padding:0 12px 6px}
+.identity strong {font-size:15px;color:var(--navy);padding:0}
+.dropdown>.identity {display:flex;align-items:center;gap:12px;padding:8px 10px 14px;overflow-wrap:anywhere}
+.identity>div>span {display:block;font-size:13px;margin-top:2px;text-transform:capitalize}
+.dropdown a svg {color:var(--navy)}
 .header[data-tools] .menuButton {display:flex}
 .header[data-tools] .actions {margin-left:0}
 .header[data-tools] .links {display:none}

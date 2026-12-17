@@ -35,6 +35,7 @@ export function activeWorkspace(path:string, nav?:Navigation) {
   const space = (name:string, allowed=!!nav?.links[name], href=nav?.links[name]) =>
     ({name,allowed,href:allowed && href ? href : nav?.home});
   if (personalCareerPath(path)) return space("Personal career",!!nav?.personal,"/career-profile");
+  if (path==="/profile") return space("Learning",nav?.links.Learning==="/dashboard");
   if (/^\/settings\//.test(path)) return space("Account settings",true,"/settings/notifications");
   if (path==="/staff/invitations") return space("Staff invitations");
   if (path==="/departments") return space("Department workspace",!!nav?.departments?.length,"/departments");
@@ -84,18 +85,15 @@ export function dashboardTarget(nav?:Navigation, workspace?:string) {
   return href && href!=="/courses" ? href : nav.home;
 }
 
-export function siteLinks(path:string, nav?:Navigation, workspace?:string) {
-  const target=dashboardTarget(nav,workspace);
+export function siteLinks(path:string, nav?:Navigation) {
   const language="/language-learning";
   const selected = path==="/" ? "/" :
     /^\/(courses|learn|quiz)(\/|$)/.test(path) ? "/courses" :
     /^\/tracks(\/|$)/.test(path) ? "/tracks" :
     /^\/(jobs|applications|saved-jobs)(\/|$)/.test(path) ? "/jobs" :
-    /^\/language-learning(\/|$)/.test(path) && path!==target ? language :
-    path===target || (activeWorkspace(path,nav)?.allowed && !path.startsWith("/settings/")) ? target : undefined;
+    /^\/language-learning(\/|$)/.test(path) ? language : undefined;
   const links = [
     {href:"/",label:"Home"},
-    ...(target && target!=="/courses" ? [{href:target,label:target==="/settings/notifications" ? "Account settings" : "Dashboard"}] : []),
     {href:"/courses",label:"Courses"},
     {href:nav?.language_learner ? language : catalogue,label:"Language Learning"},
     {href:"/tracks",label:"Tracks"},

@@ -457,6 +457,13 @@ class LearnerProfile(BaseModel):
     bio = models.TextField(blank=True, default="")
     country_code = models.CharField(max_length=2, blank=True, default="GN", db_index=True)
     city = models.CharField(max_length=100, blank=True, default="")
+    # Private learner data. Neither the public portfolio nor recruiter projections use these fields.
+    given_name_length = models.PositiveSmallIntegerField(null=True, blank=True)
+    phone = models.CharField(max_length=30, null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    learning_interests = models.CharField(max_length=300, null=True, blank=True)
+    learning_goals = models.TextField(null=True, blank=True)
+    photo_key = models.CharField(max_length=160, null=True, blank=True, editable=False)
 
     languages_spoken = models.JSONField(
         default=list,

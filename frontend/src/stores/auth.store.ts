@@ -9,6 +9,7 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   setAuth: (user: User, token: string) => void;
+  updateAccount: (user: User) => void;
   clearAuth: () => void;
   setLoading: (loading: boolean) => void;
 }
@@ -17,6 +18,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   isAuthenticated: false,
   isLoading: true,
+  updateAccount: (user) => set(state => state.user?.id === user.id ? {user} : state),
 
   setAuth: (user, token) => {
     setAccessToken(token);
