@@ -1,5 +1,6 @@
 """Personal learning data, independent of portfolio visibility and recruiting."""
 from django.conf import settings
+from django.core.files.uploadhandler import MemoryFileUploadHandler
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -143,6 +144,14 @@ class PhotoUpload(StrictFields):
     photo = serializers.FileField()
 
 
+class PhotoMemoryHandler(MemoryFileUploadHandler):
+    def handle_raw_input(self, input_data, META, content_length, boundary, encoding=None):
+        # Bound the whole multipart request before accepting any file bytes.
+        if not 0 < content_length <= learner_photos.MAX_SIZE + 65536:
+            raise serializers.ValidationError("Choose a photo up to 5 MB.")
+        self.activated = True
+
+
 class MyPhoto(APIView):
     permission_classes = (IsAuthenticated, IsStudent)
     parser_classes = (MultiPartParser,)
@@ -155,8 +164,11 @@ class MyPhoto(APIView):
     def put(self, request):
         if not learner_photos.available():
             raise learner_photos.PhotoUnavailable()
+        request.upload_handlers[:] = [PhotoMemoryHandler(request)]
         form = PhotoUpload(data=request.data)
         form.is_valid(raise_exception=True)
+        if len(request.FILES.getlist("photo")) != 1:
+            raise serializers.ValidationError("Choose one photo.")
         return self.write(request, learner_photos.normalized(form.validated_data["photo"]))
 
     @extend_schema(responses=UserSerializer)

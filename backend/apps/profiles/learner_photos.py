@@ -15,6 +15,7 @@ from PIL import Image, ImageOps
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
 from common.storage import get_s3_client, object_storage_paused
+from . import private_photo_files as vps
 
 logger = logging.getLogger(__name__)
 MAX_SIZE = 5 * 1024 * 1024
@@ -37,7 +38,11 @@ def local_root():
 
 
 def available():
-    if object_storage_paused() or getattr(settings, "FREE_PILOT", False):
+    if getattr(settings, "FREE_PILOT", False):
+        return False
+    if settings.LEARNER_PHOTO_VPS:
+        return object_storage_paused() and not settings.LEARNER_PHOTO_STORAGE_VERIFIED and vps.ready()
+    if object_storage_paused():
         return False
     return bool(local_root() or (
         getattr(settings, "LEARNER_PHOTO_STORAGE_VERIFIED", False)
@@ -67,9 +72,12 @@ def normalized(file):
 def storage(action, user_id, key, data=None):
     if not available():
         raise PhotoUnavailable()
-    if not key or not re.fullmatch(rf"learner-photos/{user_id}/[a-f0-9]{{32}}\.jpg", key):
+    prefix = vps.PREFIX if settings.LEARNER_PHOTO_VPS else "learner-photos"
+    if not key or not re.fullmatch(rf"{prefix}/{re.escape(str(user_id))}/[a-f0-9]{{32}}\.jpg", key):
         raise PermissionDenied()
     try:
+        if settings.LEARNER_PHOTO_VPS:
+            return vps.access(action, key, data, MAX_SIZE)
         if directory := local_root():
             store = FileSystemStorage(location=directory, file_permissions_mode=0o600)
             if action == "read":
@@ -107,15 +115,26 @@ def read_photo(user):
 
 def replace(user, profile, data):
     old_key = profile.photo_key
+    prefix = vps.PREFIX if settings.LEARNER_PHOTO_VPS else "learner-photos"
+    if old_key and not old_key.startswith(f"{prefix}/{user.pk}/"):
+        raise PhotoUnavailable()
     if data is not None:
-        key = f"learner-photos/{user.pk}/{uuid.uuid4().hex}.jpg"
+        key = f"{prefix}/{user.pk}/{uuid.uuid4().hex}.jpg"
         storage("write", user.pk, key, data)
     else:
         key = None
         if old_key and not available():
             raise PhotoUnavailable()
     profile.photo_key = key
-    profile.save(update_fields=["photo_key", "updated_at"])
+    try:
+        profile.save(update_fields=["photo_key", "updated_at"])
+    except Exception:
+        if key:
+            try:
+                storage("delete", user.pk, key)
+            except APIException:
+                logger.error("Uncommitted learner photo needs storage reconciliation")
+        raise
     if not key and user.avatar_url:
         user.avatar_url = ""
         user.save(update_fields=["avatar_url", "updated_at"])

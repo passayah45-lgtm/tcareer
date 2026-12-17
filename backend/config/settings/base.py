@@ -328,6 +328,7 @@ AWS_S3_CUSTOM_DOMAIN = env("AWS_S3_CUSTOM_DOMAIN", default="")
 # Private bucket for verification documents only
 AWS_S3_VERIFICATION_BUCKET = env("AWS_S3_VERIFICATION_BUCKET", default="")
 LEARNER_PHOTO_STORAGE_VERIFIED = env.bool("LEARNER_PHOTO_STORAGE_VERIFIED", default=False)
+LEARNER_PHOTO_VPS = env.bool("LEARNER_PHOTO_VPS", default=False)
 
 AI_AUTHORIZED_PROVIDER_TYPES = ()  # Fail closed; development and test explicitly allow simulation.
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
