@@ -2,6 +2,7 @@ import { Navbar } from "@/components/layout/Navbar";
 
 const SECTIONS = [
   ["Account data", "T-Career stores account details needed for authentication, learning progress, certificates, career profiles, applications, and organization membership."],
+  ["Profile photo backups", "We keep encrypted backups of uploaded learner profile photos for 30 days. When you replace or remove a photo, new snapshots exclude the old photo. Earlier backups may still contain it until they expire. We keep the latest verified recovery copy until a newer one is verified and pause deletion if an integrity check fails. This policy applies only to profile photo backups."],
   ["Career visibility", "Students control public profile, recruiter resume visibility, portfolio visibility, open-to-work status, and recruiter contact preferences."],
   ["Recruiter access", "Recruiters see candidate information only when candidate visibility, organization permissions, and entitlement checks allow it."],
   ["AI privacy", "AI features use the centralized AI service with privacy redaction, moderation, usage tracking, budgets, and feature flags."],
