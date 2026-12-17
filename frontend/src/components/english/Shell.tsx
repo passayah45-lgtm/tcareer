@@ -21,7 +21,7 @@ export function Shell({title,children,role,header}:{title:string;children:ReactN
   const directory=path==="/language-learning/teachers";
   const classroom=path.endsWith("/classroom")&&path.includes("/lessons/");
   const editorial=path==="/language-learning/academic"||path==="/language-learning/career-english/manage";
-  return <>{!classroom&&<Navbar marketplace={directory}/>}<section data-study-workspace={editorial||undefined} data-classroom-route={classroom||undefined} className={directory?styles.shell:classroom?"mx-auto max-w-5xl px-4 py-7 sm:px-6":ui.workspace}>
+  return <>{!classroom&&<Navbar/>}<section data-study-workspace={editorial||undefined} data-classroom-route={classroom||undefined} className={directory?styles.shell:classroom?"mx-auto max-w-5xl px-4 py-7 sm:px-6":ui.workspace}>
     {!classroom&&<EnglishNav/>}{header??<h1 className="mt-7 mb-5 text-2xl font-semibold">{title}</h1>}
     {role && isLoading?<p role="status">Checking account...</p>:role && !user?<Link className={textLink} href={"/login?next="+encodeURIComponent(path)}>Sign in to continue</Link>:
       role && role!=="signed-in" && user?.role!==role?<p role="alert">{messages[403]}</p>:<div key={user?.id ?? "public"}>{children}</div>}

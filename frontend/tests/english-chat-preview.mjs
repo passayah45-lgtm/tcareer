@@ -63,7 +63,7 @@ for(const width of [1280,390]){
       await learner.waitForURL(origin+inbox);
       await learner.getByRole("link",{name:/Trial Booking Demo/}).click();
       await learner.waitForURL(thread);
-      await learner.getByRole("button",{name:"LQ",exact:true}).click();
+      await learner.getByRole("button",{name:"Account and workspaces",exact:true}).filter({hasText:/^LQ$/}).click();
       await learner.getByRole("button",{name:"Sign out",exact:true}).click();
       await learner.waitForURL(origin+"/login");
       await login(learner,"booking-peer",new URL(thread).pathname);

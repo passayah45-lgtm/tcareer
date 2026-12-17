@@ -89,7 +89,7 @@ export default function LessonPlayerPage() {
   const nextLesson = publishedLessons[currentIndex + 1];
 
   return (
-    <div className="flex flex-col md:flex-row min-h-screen md:h-screen md:overflow-hidden bg-background">
+    <div className="flex flex-col md:flex-row min-h-[calc(100dvh-65px)] md:h-[calc(100dvh-65px)] md:overflow-hidden bg-background">
       <LessonSidebar
         courseSlug={params.courseSlug}
         lessons={publishedLessons}

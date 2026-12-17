@@ -4,8 +4,8 @@ import Link from "next/link";
 import {useAuthStore} from "@/stores/auth.store";
 import {usePathname} from "next/navigation";
 import {activeWorkspace} from "@/lib/auth/workspace-contract";
-import {useWorkspaces} from "@/lib/auth/workspaces";
-import {hasPersonalCareer,personalCareerPath} from "@/lib/auth/catalogue-access";
+import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
+import {personalCareerPath} from "@/lib/auth/catalogue-access";
 
 const FOOTER_GROUPS = [
   {
@@ -23,6 +23,7 @@ const FOOTER_GROUPS = [
     title: "Learning",
     links: [
       { label: "Courses", href: "/courses" },
+      { label: "Language Learning", href: "/language-learning/languages" },
       { label: "Career tracks", href: "/tracks" },
       { label: "Certificates", href: "/certificates" },
       { label: "AI tutor", href: "/ai" },
@@ -41,8 +42,6 @@ const FOOTER_GROUPS = [
     title: "For partners",
     links: [
       { label: "For recruiters", href: "/recruit" },
-      { label: "For companies", href: "/organization" },
-      { label: "For universities", href: "/organization" },
       { label: "Organization console", href: "/organization/dashboard" },
     ],
   },
@@ -59,14 +58,14 @@ const FOOTER_GROUPS = [
 
 export function Footer() {
   const user=useAuthStore(s=>s.user);
-  const spaces=useWorkspaces();
+  const directory=useWorkspaceDirectory();
+  const nav=directory.isError?undefined:directory.data?.navigation;
   const path=usePathname();
   if (["/login", "/register", "/forgot-password", "/reset-password", "/verify-email"].includes(path)) return null;
-  if(user && activeWorkspace(path))return null;
+  if(user && activeWorkspace(path,nav))return null;
   function visible(href:string) {
-    if(personalCareerPath(href))return hasPersonalCareer(user);
-    if(href==="/certificates" || href==="/ai")return !!user && user.role!=="internal";
-    if(href==="/organization" || href==="/organization/dashboard")return !!spaces.data?.Organization;
+    if(personalCareerPath(href) || href==="/certificates" || href==="/ai")return !!nav?.personal;
+    if(href==="/organization/dashboard")return nav?.links.Organization===href;
     return true;
   }
   return (

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Navbar } from "@/components/layout/Navbar";
+import { GuestOnly, Navbar } from "@/components/layout/Navbar";
 
 const FEATURES = [
   {
@@ -271,7 +271,7 @@ export default function LandingPage() {
         </section>
 
         {/* Bottom CTA */}
-        <section className="py-16 md:py-20">
+        <GuestOnly><section className="py-16 md:py-20">
           <div className="max-w-2xl mx-auto px-4 sm:px-6 text-center">
             <h2 className="text-2xl md:text-3xl font-bold tracking-tight mb-3">
               Start learning today
@@ -290,7 +290,7 @@ export default function LandingPage() {
               </svg>
             </Link>
           </div>
-        </section>
+        </section></GuestOnly>
 
       </main>
     </>

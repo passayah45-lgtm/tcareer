@@ -41,12 +41,36 @@ async function compiled(file, imports={}){
   for(const [specifier,url] of Object.entries(imports))js=js.replace(specifier,url);
   return "data:text/javascript;base64,"+Buffer.from(js).toString("base64");
 }
-const {activeWorkspace,tenantScope}=await import(await compiled("workspace-contract",{
+const {activeWorkspace,tenantScope,dashboardTarget,siteLinks}=await import(await compiled("workspace-contract",{
   "./catalogue-access":await compiled("catalogue-access")
 }));
 const none={links:{},home:"/settings/notifications",languages:{},manage_languages:false,
   personal:false,language_learner:false,tenants:{Organization:[],Recruiting:[],jobs:[],import:[]}};
 const l="/language-learning";
+test("global links keep public browsing separate from learner routes",()=>{
+  const learner={...none,home:"/dashboard",links:{Learning:"/dashboard"},language_learner:true};
+  const review={...none,home:"/reviewer/dashboard",links:{"LMS Review":"/reviewer/dashboard"}};
+  for(const nav of [undefined,none,review,learner]){
+    for(const [path,section] of [["/","Home"],["/tracks/test","Tracks"],["/jobs/123","Jobs"],
+      ["/courses/abc","Courses"],[l+"/languages/fr","Language Learning"]]){
+      const rows=siteLinks(path,nav);
+      assert.deepEqual(rows.filter(r=>r.current).map(r=>r.label),[section]);
+      assert.equal(rows.find(r=>r.label==="Language Learning").href,nav===learner?l:l+"/languages");
+      assert.equal(rows.find(r=>r.label==="Dashboard")?.href,nav===review||nav===learner?nav.home:undefined);
+      assert.equal(new Set(rows.map(r=>r.href)).size,rows.length);
+    }
+  }
+});
+test("return from public browsing uses current grants, not a stale multi-role destination",()=>{
+  const home="/instructor/dashboard";
+  const dual={...none,home,links:{"Course instructor":home,"LMS Review":"/reviewer/dashboard"}};
+  assert.equal(dashboardTarget(dual,"LMS Review"),"/reviewer/dashboard");
+  assert.equal(dashboardTarget({...dual,links:{"Course instructor":home}},"LMS Review"),home);
+  assert.equal(dashboardTarget(none,"LMS Review"),none.home);
+  assert.equal(dashboardTarget(undefined,"LMS Review"),undefined);
+  assert.equal(dashboardTarget({...none,departments:[{}]},"Department workspace"),"/departments");
+  assert.equal(dashboardTarget(none,"Department workspace"),none.home);
+});
 test("department discovery never implies a separate platform or publishing role",()=>{
   const page="/departments";
   for(const name of ["Academic publishing","Platform administration","Staff and access"]){
