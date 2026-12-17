@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import learner_account, views
 
 app_name = "users"
 
@@ -11,6 +11,9 @@ urlpatterns = [
     path("google/", views.google_auth, name="google-auth"),
     path("me/", views.me, name="me"),
     path("me/update/", views.update_profile, name="update-profile"),
+    path("me/learner/", learner_account.MyProfile.as_view(), name="learner-profile"),
+    path("me/photo/", learner_account.MyPhoto.as_view(), name="learner-photo"),
+    path("me/email-change/", learner_account.ChangeEmail.as_view(), name="learner-email-change"),
     path("privacy/", views.privacy_settings, name="privacy-settings"),
     path("change-password/", views.change_password, name="change-password"),
     path("forgot-password/", views.forgot_password, name="forgot-password"),

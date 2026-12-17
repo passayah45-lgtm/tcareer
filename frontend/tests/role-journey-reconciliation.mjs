@@ -49,17 +49,26 @@ try {
       const header=p.getByRole("navigation",{name:"Workspace header",exact:true});
       const switcher=p.getByRole("navigation",{name:"Switch workspace"});
       const spaces=[...(contract.departments?.length?[["Department workspace","/departments"]]:[]),...Object.entries(contract.links)];
+      const switchLinks=spaces.length===1 && spaces[0][0]==="Learning"?[]:spaces;
+      const accountLinks=[
+        ...(result.landing!=="/settings/notifications"?[result.landing]:[]),
+        ...(label==="learner"?["/profile","/dashboard?view=learning"]:contract.links.Learning?[contract.links.Learning]:[]),
+        ...(result.landing==="/instructor/dashboard"?["/instructor/courses"]:[]),
+        ...(contract.personal?["/career-profile","/certificates"]:[]),
+        "/settings/notifications","/settings/privacy",
+      ];
       const publicLinks=["/courses",contract.language_learner?"/language-learning":"/language-learning/languages","/tracks","/jobs"];
       async function checkMenu(){
         await header.getByRole("button",{name:"Sign out",exact:true}).waitFor();
         const pairs=await switcher.locator("a").evaluateAll(rows=>rows.map(a=>[a.textContent,a.getAttribute("href")]));
-        assert.deepEqual(pairs,spaces);
+        assert.deepEqual(pairs,switchLinks);
+        assert.deepEqual(await header.locator("#site-sections a").allTextContents(),["Home","Courses","Language Learning","Tracks","Jobs"]);
         const platform=result.landing.startsWith("/platform/");
         const tools=platform?[result.landing]:[];
         if(platform && contract.links["Staff and access"] && await header.getByTitle("Your decisions").count())tools.push("/platform/staff");
         assert.deepEqual(await header.locator("a").evaluateAll(
-          rows=>rows.filter(a=>!a.closest('[aria-label="Switch workspace"]')).map(a=>a.pathname)
-        ),["/",...tools,"/",result.landing,...publicLinks,...(result.landing==="/instructor/dashboard"?["/instructor/courses"]:[]),...(contract.personal?["/career-profile"]:[]),"/settings/notifications","/settings/privacy"]);
+          rows=>rows.filter(a=>!a.closest('[aria-label="Switch workspace"]')).map(a=>a.pathname+(a.search==="?view=learning"?a.search:""))
+        ),["/",...tools,"/",...publicLinks,...accountLinks]);
         assert.equal(await header.locator(platform?"input:not([name=term])":"input").count(),0);
         assert.equal(await p.locator("footer").count(),0);
       }
@@ -85,8 +94,9 @@ try {
         await header.getByRole("link",{name:"T-Career home"}).click();
         await p.waitForURL(proxy.origin+"/");
         const site=p.getByRole("navigation",{name:"Site header",exact:true});
-        const back=result.landing==="/settings/notifications"?"Account settings":"Dashboard";
-        await site.getByRole("link",{name:back,exact:true}).waitFor();
+        const back=result.landing==="/settings/notifications"?"Notification settings":"My dashboard";
+        await site.getByTitle("Account and workspaces").waitFor();
+        assert.equal(await site.getByRole("link",{name:back,exact:true}).count(),0);
         assert.equal(await site.locator("#site-sections [aria-current]").innerText(),"Home");
         assert.equal(await site.getByRole("link",{name:"Sign in",exact:true}).count(),0);
         if(["learner","instructor","organization","admin","reviewer"].includes(label)){
@@ -107,7 +117,7 @@ try {
         await site.getByRole("button",{name:"Menu",exact:true}).click();
         await site.getByRole("link",{name:"Courses",exact:true}).click();
         await p.waitForURL(proxy.origin+"/courses");
-        await site.getByRole("button",{name:"Menu",exact:true}).click();
+        await site.getByTitle("Account and workspaces").click();
         await site.getByRole("link",{name:back,exact:true}).click();
         await p.waitForURL(u=>u.pathname===result.landing);
         await header.getByTitle("Account and workspaces").waitFor();
@@ -129,9 +139,14 @@ try {
       await menu.click();
       const nav=p.getByRole("navigation",{name:"Switch workspace"});
       await p.getByRole("button",{name:"Sign out",exact:true}).waitFor();
-      if(spaces.length)await nav.getByRole("link").first().waitFor();
+      if(switchLinks.length)await nav.getByRole("link").first().waitFor();
       const labels=await nav.getByRole("link").allTextContents();
-      assert.deepEqual(labels,spaces.map(([name])=>name));
+      assert.deepEqual(labels,switchLinks.map(([name])=>name));
+      if(spaces.length && !switchLinks.length){
+        const target=await p.getByRole("link",{name:"My learning",exact:true}).getAttribute("href");
+        assert.equal(target,contract.links.Learning==="/dashboard"?"/dashboard?view=learning":contract.links.Learning);
+        labels.push("Learning");
+      }
       result.menu=labels.filter(name=>name!=="Department workspace");
       result.myCourses=await p.getByRole("link",{name:"My Courses",exact:true}).count();
       if(["reviewer","lead"].includes(label)){

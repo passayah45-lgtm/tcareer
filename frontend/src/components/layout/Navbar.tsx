@@ -1,18 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import {usePathname, useRouter} from "next/navigation";
 import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from "react";
-import {ArrowRight, ChevronDown, LogOut, Menu, Search, X} from "lucide-react";
+import {ArrowRight, Award, Bell, BookOpen, BriefcaseBusiness, ChevronDown, LayoutDashboard, LogOut, Menu, Search, Shield, UserRound, X, type LucideIcon} from "lucide-react";
+import {AccountPhoto} from "@/components/shared/AccountPhoto";
 import {Brand} from "@/components/shared/Brand";
 import {FieldMark} from "@/components/shared/FieldMark";
 import {NotificationBell} from "@/components/notifications/NotificationBell";
 import {useAuthStore} from "@/stores/auth.store";
 import {logout} from "@/lib/api/auth.api";
-import {activeWorkspace, siteLinks} from "@/lib/auth/workspace-contract";
+import {activeWorkspace, dashboardTarget, siteLinks} from "@/lib/auth/workspace-contract";
 import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
-import {getInitials} from "@/lib/utils";
 import styles from "./Navbar.module.css";
 
 export const HeaderProvided=createContext(false);
@@ -43,7 +42,8 @@ function NavigationBar({path,tools,inbox}:Props & {path:string}) {
   const {name,remember}=useContext(WorkspaceMemory);
   const current=active?.allowed && (nav?.links[active.name] || active.name==="Department workspace") ? active.name : undefined;
   useEffect(()=>{if(current)remember(current)},[current,remember]);
-  const sections=siteLinks(path,nav,current??name);
+  const sections=siteLinks(path,nav);
+  const dashboard=dashboardTarget(nav,current??name);
   const [panel,setPanel]=useState<Panel|null>(null);
   const [logoutPending,setLogoutPending]=useState(false);
   const [logoutError,setLogoutError]=useState("");
@@ -85,16 +85,26 @@ function NavigationBar({path,tools,inbox}:Props & {path:string}) {
     }
   }
 
-  const accountLinks=[
-    ...(nav?.personal?[["Career profile","/career-profile"]]:[]),
-    ["Notification settings","/settings/notifications"],
-    ["Privacy settings","/settings/privacy"],
+  const personal:[string,string,LucideIcon][]=[];
+  if(dashboard && dashboard!=="/settings/notifications" && dashboard!=="/courses")
+    personal.push(["My dashboard",dashboard,LayoutDashboard]);
+  if(nav?.links.Learning==="/dashboard")
+    personal.push(["My profile","/profile",UserRound],["My learning","/dashboard?view=learning",BookOpen]);
+  else if(nav?.links.Learning)personal.push(["My learning",nav.links.Learning,BookOpen]);
+  if(current==="Course instructor")personal.push(["My Courses","/instructor/courses",BookOpen]);
+  if(nav?.personal)personal.push(["Career profile","/career-profile",BriefcaseBusiness],["My certificates","/certificates",Award]);
+  const accountLinks:[string,string,LucideIcon][]=[
+    ["Notification settings","/settings/notifications",Bell],
+    ["Privacy settings","/settings/privacy",Shield],
   ];
+  const accountLink=([label,href,Icon]:[string,string,LucideIcon])=>
+    <Link key={href} href={href} prefetch={false} aria-current={path===href?"page":undefined}><Icon size={16} aria-hidden/>{label}</Link>;
   const workspaces=[
     ...(nav?.departments?.length?[["Department workspace","/departments"]]:[]),
     ...Object.entries(nav?.links??{}),
   ];
-  const mine=current==="Course instructor";
+  const accountType=user && (user.role==="recruiter"?"Organisation":user.role.replaceAll("_"," "));
+  const showWorkspaces=workspaces.length>1 || workspaces.some(([label])=>label!=="Learning");
   return (
     <nav ref={header} aria-label={active?"Workspace header":"Site header"}
       className={styles.header} data-tools={!!tools || undefined}
@@ -116,7 +126,6 @@ function NavigationBar({path,tools,inbox}:Props & {path:string}) {
           {sections.map(({href,label,current})=>(
             <Link key={href} href={href} prefetch={false} aria-current={current?"page":undefined}>{label}</Link>
           ))}
-          {mine && <Link href="/instructor/courses" aria-current={path.startsWith("/instructor/courses")?"page":undefined}>My Courses</Link>}
           {!user && !isLoading && <Link className={styles.mobileSignIn} href="/login">Sign in</Link>}
         </div>
         <div className={styles.actions}>
@@ -130,24 +139,25 @@ function NavigationBar({path,tools,inbox}:Props & {path:string}) {
             </div>
             <button type="button" title="Account and workspaces" aria-label="Account and workspaces"
               aria-expanded={panel==="account"} onClick={e=>toggle("account",e.currentTarget)} className={styles.account}>
-              <span className={styles.avatar}>{user.avatar_url?
-                <Image src={user.avatar_url} alt="" width={32} height={32}/>:getInitials(user.full_name)}</span>
+              <AccountPhoto user={user}/>
               <ChevronDown size={15} aria-hidden/>
             </button>
             {panel==="account" && <div className={styles.dropdown}>
               <div className={styles.identity}>
-                <strong>{user.full_name}</strong>
-                <span>{user.email}</span>
+                <AccountPhoto user={user} size={44}/>
+                <div><strong>{user.full_name}</strong><span>{accountType}</span></div>
               </div>
-              <nav aria-label="Switch workspace">
-                {workspaces.length>0 && <strong>Workspaces</strong>}
+              {personal.length>0 && <div>{personal.map(accountLink)}</div>}
+              {directory.isLoading && <p role="status" className="p-3">Loading workspaces...</p>}
+              {(showWorkspaces||directory.isError) && <nav aria-label="Switch workspace">
+                {showWorkspaces && <strong>Workspaces</strong>}
                 {workspaces.map(([label,href])=><Link key={label} href={href} prefetch={false}
                   aria-current={path===href?"page":current===label?"location":undefined}>{label}</Link>)}
                 {directory.isError && <button type="button" onClick={()=>void directory.refetch()}>Reload workspaces</button>}
-              </nav>
+              </nav>}
               <div>
                 <strong>Account settings</strong>
-                {accountLinks.map(([label,href])=><Link key={href} href={href} aria-current={path===href?"page":undefined}>{label}</Link>)}
+                {accountLinks.map(accountLink)}
               </div>
               <button type="button" className="text-destructive" disabled={logoutPending} onClick={handleLogout}>
                 <LogOut size={16} aria-hidden/>Sign out

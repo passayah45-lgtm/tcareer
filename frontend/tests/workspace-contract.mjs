@@ -56,7 +56,9 @@ test("global links keep public browsing separate from learner routes",()=>{
       const rows=siteLinks(path,nav);
       assert.deepEqual(rows.filter(r=>r.current).map(r=>r.label),[section]);
       assert.equal(rows.find(r=>r.label==="Language Learning").href,nav===learner?l:l+"/languages");
-      assert.equal(rows.find(r=>r.label==="Dashboard")?.href,nav===review||nav===learner?nav.home:undefined);
+      assert.deepEqual(rows.map(r=>r.label),["Home","Courses","Language Learning","Tracks","Jobs"]);
+      assert.equal(activeWorkspace("/profile",nav).allowed,nav===learner);
+      assert.equal(dashboardTarget(nav),nav?.home);
       assert.equal(new Set(rows.map(r=>r.href)).size,rows.length);
     }
   }

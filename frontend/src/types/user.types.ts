@@ -22,6 +22,7 @@ export interface User {
   email: string;
   full_name: string;
   avatar_url: string;
+  photo_version?: string;
   role: UserRole;
   is_verified: boolean;
   created_at: string;
