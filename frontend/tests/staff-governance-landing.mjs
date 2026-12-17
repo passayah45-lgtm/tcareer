@@ -13,7 +13,7 @@ try{
   const u=JSON.parse((await readFile(join(privateDir,file+".json"),"utf8")).replace(/^\uFEFF/,""));
   assert.ok(u.email.endsWith("@classroom.example.test"));
   const p=await browser.newPage({viewport:{width:390,height:844}});
-  await p.goto(origin+"/login");await p.getByLabel("Email",{exact:true}).fill(u.email);
+  await p.goto(origin+"/login");await p.getByLabel("Email address",{exact:true}).fill(u.email);
   await p.locator("[name=password]").fill(u.password);
   await p.getByRole("button",{name:"Sign in",exact:true}).click();await p.waitForURL(origin+path);
   if(file==="governance/qa-super-admin"){

@@ -16,7 +16,7 @@ try{
   const qa=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private",file),"utf8"));
   assert.ok(qa.email.endsWith("@classroom.example.test"));
   await page.goto(origin+"/login?next="+encodeURIComponent(routes[0]));
-  await page.getByLabel("Email",{exact:true}).fill(qa.email);await page.locator("[name=password]").fill(qa.password);
+  await page.getByLabel("Email address",{exact:true}).fill(qa.email);await page.locator("[name=password]").fill(qa.password);
   await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.waitForURL(origin+routes[0]);
   for(const route of routes){
    await page.goto(origin+route);await page.waitForLoadState("networkidle");

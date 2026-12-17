@@ -1,5 +1,6 @@
 "use client";
 
+import { Brand } from "@/components/shared/Brand";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
@@ -68,8 +69,8 @@ export function Navbar({marketplace=false,tools,inbox}:{marketplace?:boolean;too
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-4">
 
-          <Link href={active?.href??"/"} className={marketplace?"shrink-0 text-2xl font-bold text-blue-700 dark:text-blue-300":"flex-shrink-0 text-lg font-bold text-primary tracking-tight hover:opacity-80 transition-opacity"}>
-            T-Career
+          <Link href={active?.href??"/"} className="shrink-0 text-base sm:text-xl text-[#082c75] dark:text-white hover:opacity-80">
+            <Brand />
           </Link>
 
           {tools??(active?<div className="min-w-0 flex-1 border-l border-border pl-3 text-sm font-semibold">

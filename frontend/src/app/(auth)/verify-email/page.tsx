@@ -2,6 +2,9 @@
 
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { AuthPanel } from "../AuthFields";
+import styles from "../auth.module.css";
 import Link from "next/link";
 import api from "@/lib/api/client";
 
@@ -17,7 +20,7 @@ function VerifyEmailForm() {
     api.post("/auth/verify-email/", { token })
       .then((res) => {
         setStatus("success");
-        setMessage(res.data.detail);
+        setMessage(res.data?.data?.detail || res.data?.detail || "Your email address has been verified.");
       })
       .catch((err) => {
         setStatus("error");
@@ -47,51 +50,17 @@ function VerificationShell({
   status: "loading" | "success" | "error";
   message: string;
 }) {
+  const success = status === "success";
+  const loading = status === "loading";
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-muted/30">
-      <div className="max-w-sm w-full text-center">
-        <Link href="/" className="text-xl font-bold text-primary block mb-8">
-          T-Career
-        </Link>
-
-        <div className="bg-background border rounded-xl p-8 shadow-sm">
-          {status === "loading" && (
-            <>
-              <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-              <p className="text-sm text-muted-foreground">Verifying your email...</p>
-            </>
-          )}
-
-          {status === "success" && (
-            <>
-              <div className="text-4xl mb-4">&#10003;</div>
-              <h1 className="font-semibold mb-2">Email verified</h1>
-              <p className="text-sm text-muted-foreground mb-6">{message}</p>
-              <Link
-                href="/dashboard"
-                className="block w-full bg-primary text-primary-foreground py-2.5 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
-              >
-                Go to dashboard
-              </Link>
-            </>
-          )}
-
-          {status === "error" && (
-            <>
-              <div className="text-4xl mb-4">&#10007;</div>
-              <h1 className="font-semibold mb-2">Verification failed</h1>
-              <p className="text-sm text-muted-foreground mb-6">{message}</p>
-              <Link
-                href="/login"
-                className="block w-full border py-2.5 rounded-lg text-sm hover:bg-muted transition-colors"
-              >
-                Back to sign in
-              </Link>
-            </>
-          )}
-        </div>
+    <AuthPanel title={loading ? "Verify email" : success ? "Email verified" : "Verification failed"}
+      footer={success ? <Link href="/dashboard">Go to dashboard</Link> : undefined}>
+      <div className={styles.notice} role={status === "error" ? "alert" : "status"}>
+        {loading ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+          : success ? <CircleCheck aria-hidden="true" /> : <CircleX aria-hidden="true" />}
+        <p>{loading ? "Verifying your email..." : message}</p>
       </div>
-    </div>
+    </AuthPanel>
   );
 }
 

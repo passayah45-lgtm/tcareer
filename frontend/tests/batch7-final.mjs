@@ -23,7 +23,7 @@ try{
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" overflow");
  await page.screenshot({path:join(process.env.TCAREER_EVIDENCE_DIR,[stage,channel,name,width,theme].join("-")+".png"),fullPage:true,animations:"disabled"});
  }await page.setViewportSize({width:1280,height:830});}
- await page.goto(origin+"/login?next="+encodeURIComponent(course));await page.getByLabel("Email",{exact:true}).fill(account.email);
+ await page.goto(origin+"/login?next="+encodeURIComponent(course));await page.getByLabel("Email address",{exact:true}).fill(account.email);
  await page.locator("[name=password]").fill(account.password);await btn("Sign in").click();await page.waitForURL(origin+course);
  const enter=page.getByRole("button",{name:/^(Start|Continue) learning$/}).or(link("Review course"));
  await enter.or(btn("Enroll for free")).waitFor();if(await btn("Enroll for free").isVisible())await btn("Enroll for free").click();

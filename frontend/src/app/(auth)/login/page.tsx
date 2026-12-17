@@ -1,14 +1,16 @@
 "use client";
-import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
-
-
+import Image from "next/image";
+import { Brand } from "@/components/shared/Brand";
+import { AuthField } from "../AuthFields";
+import { GoogleLogin } from "./GoogleLogin";
+import styles from "../auth.module.css";
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { messages } from "@/lib/api/friendly-error";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { isAxiosError } from "axios";
 import { login } from "@/lib/api/auth.api";
 import { useAuthStore } from "@/stores/auth.store";
@@ -20,19 +22,22 @@ function LoginForm() {
   const router = useRouter();
   const { setAuth } = useAuthStore();
   const [serverError, setServerError] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [googlePending, setGooglePending] = useState(false);
   const nextPath = searchParams.get("next");
   const registerHref = nextPath ? `/register?next=${encodeURIComponent(nextPath)}` : "/register";
 
   const {
-    register,
+    register, getValues,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
+    defaultValues: { remember_me: false },
     resolver: zodResolver(loginSchema),
   });
 
-  async function onSubmit(values: LoginFormValues) {
+  const busy = googlePending || isSubmitting;
+  async function signIn(values: LoginFormValues) {
+    if (googlePending) return;
     setServerError("");
     try {
       const switchingSession = Boolean(useAuthStore.getState().user);
@@ -54,115 +59,51 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-gradient-to-br from-primary/5 via-background to-background">
-      <div className="w-full max-w-sm">
-
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-block text-xl font-bold text-primary mb-6 hover:opacity-80 transition-opacity">
-            T-Career
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-          <p className="text-sm text-muted-foreground mt-1.5">
-            Sign in to continue learning
-          </p>
+    <div className={styles.canvas}>
+      <div className={styles.login}>
+        <Link href="/" className={styles.brand}><Brand /></Link>
+        <div className={styles.intro}>
+          <div className={styles.photo}>
+            <Image src="/brand/learning.png" alt="Two students learning together at a laptop"
+              width={1672} height={941} unoptimized loading="eager" />
+          </div>
+          <h2>Learn today. Build tomorrow.</h2>
+          <p>Develop your skills, learn languages and connect with career opportunities.</p>
+          <Link href="/" className={styles.back} aria-label="Back to home" title="Back to home"><ArrowLeft /></Link>
         </div>
-
-        {/* Card */}
-        <div className="bg-card border border-border rounded-xl p-6 shadow-sm">
-
-          {!serverError && searchParams.get("reason") === "session-ended" && <p role="status" className="mb-4">{messages[401]}</p>}
+        <section className={styles.signIn} aria-labelledby="login-title">
+          <h1 id="login-title">Welcome back</h1>
+          <p>Sign in to your T-Career account.</p>
+          <GoogleLogin remember={() => !!getValues("remember_me")} busy={busy} setPending={setGooglePending} />
+          {!serverError && searchParams.get("reason") === "session-ended" && <p role="status">{messages[401]}</p>}
           {serverError && (
-            <div className="mb-5 flex items-start gap-3 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">
-              <svg className="w-4 h-4 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-              </svg>
+            <div className={styles.alert}>
               <span role="alert">{serverError}</span>
-              <button type="button" aria-label="Dismiss sign-in error" onClick={() => setServerError("")}
-                className="ml-auto shrink-0 rounded p-1 focus-visible:outline-2"><X size={16} aria-hidden="true" /></button>
+              <button type="button" aria-label="Dismiss sign-in error" title="Dismiss sign-in error"
+                onClick={() => setServerError("")}><X size={18} aria-hidden="true" /></button>
             </div>
           )}
-
-          <form onSubmit={handleSubmit(onSubmit)} onChange={() => setServerError("")} className="space-y-4"><RequiredFieldsKey/>
-            <div className="space-y-1.5">
-              <label htmlFor="login-email" className="block text-sm font-medium"><span>Email<FieldMark required={true}/></span></label>
-              <input aria-required={true}
-                {...register("email")}
-                id="login-email" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "login-email-error" : undefined}
-                type="email"
-                placeholder="you@example.com"
-                autoComplete="email"
-                className={`w-full h-10 px-3 text-sm rounded-lg border bg-background text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent ${errors.email ? "border-destructive" : "border-input"}`}
-              />
-              {errors.email && (
-                <p id="login-email-error" role="alert" className="text-xs text-destructive">{errors.email.message}</p>
-              )}
+          <form noValidate aria-busy={busy} onChange={() => setServerError("")}
+            onSubmit={handleSubmit(signIn)}>
+            <AuthField label="Email address" error={errors.email?.message} showKey
+              input={{ ...register("email"), id: "login-email", type: "email", placeholder: "you@example.com", autoComplete: "email" }} />
+            <AuthField label="Password" error={errors.password?.message}
+              input={{ ...register("password"), id: "login-password", type: "password", placeholder: "Enter your password", autoComplete: "current-password" }} />
+            <div className={styles.options}>
+              <label><input type="checkbox" {...register("remember_me")} />Remember me</label>
+              <Link href="/forgot-password">Forgot password?</Link>
             </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor="login-password" className="block text-sm font-medium"><span>Password<FieldMark required={true}/></span></label>
-                <Link href="/forgot-password" className="text-xs text-primary hover:text-primary-600 transition-colors">
-                  Forgot password?
-                </Link>
-              </div>
-              <div className="relative">
-                <input aria-required={true}
-                  {...register("password")}
-                  id="login-password" aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? "login-password-error" : undefined}
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  className={`w-full h-10 pl-3 pr-11 text-sm rounded-lg border bg-background text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent ${errors.password ? "border-destructive" : "border-input"}`}
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((current) => !current)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-              {errors.password && (
-                <p id="login-password-error" role="alert" className="text-xs text-destructive">{errors.password.message}</p>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full h-10 flex items-center justify-center gap-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary-600 active:bg-primary-700 disabled:opacity-50 disabled:pointer-events-none transition-colors duration-150 mt-2"
-            >
-              {isSubmitting ? (
-                <>
-                  <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Signing in...
-                </>
-              ) : (
-                "Sign in"
-              )}
+            <button type="submit" className={styles.primary} disabled={busy}>
+              {busy ? "Signing in..." : "Sign in"}
             </button>
           </form>
-        </div>
-
-        <p className="text-center text-sm text-muted-foreground mt-5">
-          No account yet?{" "}
-          <Link href={registerHref} className="text-primary hover:text-primary-600 font-medium transition-colors">
-            Create one free
-          </Link>
-        </p>
+          <p className={styles.foot}>New to T-Career? <Link href={registerHref}>Create an account</Link></p>
+        </section>
       </div>
     </div>
   );
 }
 
-export default function LoginPage() { return <Suspense><LoginForm /></Suspense>; }
+export default function LoginPage() {
+  return <Suspense><LoginForm /></Suspense>;
+}

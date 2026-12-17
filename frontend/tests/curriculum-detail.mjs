@@ -17,7 +17,7 @@ try{
   assert.equal(user.email,account+"@classroom.example.test");
   const p=await b.newPage({viewport:{width:1280,height:900}});
   await p.goto(origin+"/login?next=/language-learning/curriculum");
-  await p.getByLabel("Email",{exact:true}).fill(user.email);
+  await p.getByLabel("Email address",{exact:true}).fill(user.email);
   await p.locator("[name=password]").fill(user.password);
   const btn=name=>p.getByRole("button",{name,exact:true});
   await btn("Sign in").click();

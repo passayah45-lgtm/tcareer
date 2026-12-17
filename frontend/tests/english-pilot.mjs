@@ -278,7 +278,7 @@ export async function englishPilot(browser,origin,mode="english-pilot") {
         if(new URL(r.url()).pathname===refreshPath)refreshes++;
         if(r.resourceType()==="document")documents++;
       });
-      const address=editor.getByLabel("Email",{exact:true}),passwordBox=editor.getByLabel("Password",{exact:true});
+      const address=editor.getByLabel("Email address",{exact:true}),passwordBox=editor.getByLabel("Password",{exact:true});
       const signIn=editor.getByRole("button",{name:"Sign in",exact:true});
       await address.fill(process.env.TCAREER_TEST_INSTRUCTOR);
       await passwordBox.fill("invalid-workspace-test");

@@ -13,7 +13,7 @@ try{
  assert.equal(u.email,"student-qa-suiteadvancedtest@classroom.example.test");
  const btn=name=>page.getByRole("button",{name,exact:true});
  await page.goto(origin+"/login?next=/language-learning/plan");
- await page.getByLabel("Email",{exact:true}).fill(u.email);
+ await page.getByLabel("Email address",{exact:true}).fill(u.email);
  await page.locator("[name=password]").fill(u.password);await btn("Sign in").click();
  await page.getByText("Add a personal word",{exact:true}).click();
  const term=page.getByLabel("Word or expression",{exact:true});

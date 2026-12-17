@@ -1,5 +1,4 @@
 import pytest
-from unittest.mock import patch, MagicMock
 from django.core.cache import cache
 
 from apps.users.models import User, UserRole, OAuthAccount
@@ -118,64 +117,36 @@ class TestAuthServiceRevokeToken:
 @pytest.mark.django_db
 class TestAuthServiceGoogleAuth:
 
-    def _mock_google_response(self, email="google@example.com", sub="12345", name="Google User"):
-        return {
-            "sub": sub,
-            "email": email,
-            "name": name,
-            "picture": "https://lh3.googleusercontent.com/photo",
-            "aud": "test-google-client-id",
-            "email_verified": "true",
-        }
-
     @pytest.mark.parametrize("claim", [False, "false", None, 1])
-    @patch("apps.users.services.requests.get")
-    def test_unverified_google_identity_cannot_claim_existing_account(self, mock_get, claim):
+    def test_unverified_google_identity_cannot_claim_existing_account(self, google_token, claim):
         user = UserFactory(email="google@example.com")
-        mock_get.return_value = MagicMock(
-            status_code=200, json=lambda: {**self._mock_google_response(), "email_verified": claim}
-        )
         with pytest.raises(ServiceError, match="verify"):
-            AuthService.authenticate_google("unverified")
+            AuthService.authenticate_google(google_token(email_verified=claim))
         assert not OAuthAccount.objects.filter(user=user).exists()
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_creates_new_user(self, mock_get):
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: self._mock_google_response(),
-        )
-        user, created = AuthService.authenticate_google("valid-google-token")
+    def test_google_auth_creates_new_user(self, google_token):
+        user, created = AuthService.authenticate_google(google_token())
         assert created is True
         assert user.email == "google@example.com"
-        assert user.is_verified is True
+        assert user.is_verified and user.is_email_verified and user.username
+        assert not user.has_usable_password()
         assert OAuthAccount.objects.filter(provider="google-oauth2", user=user).exists()
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_returns_existing_user(self, mock_get):
+    def test_google_auth_returns_existing_user(self, google_token):
         existing_user = UserFactory(email="google@example.com")
         OAuthAccount.objects.create(
             user=existing_user,
             provider="google-oauth2",
             provider_uid="12345",
         )
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: self._mock_google_response(),
-        )
-        user, created = AuthService.authenticate_google("valid-google-token")
+        user, created = AuthService.authenticate_google(google_token())
         assert created is False
         assert user.id == existing_user.id
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_links_existing_email_account(self, mock_get):
+    def test_google_auth_links_existing_email_account(self, google_token):
         # User already has an account with the same email
-        existing_user = UserFactory(email="google@example.com")
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: self._mock_google_response(sub="new-sub"),
-        )
-        user, created = AuthService.authenticate_google("valid-google-token")
+        existing_user = UserFactory(email="google@example.com", is_email_verified=True)
+        user, created = AuthService.authenticate_google(google_token(sub="new-sub"))
         assert created is False
         assert user.id == existing_user.id
         # OAuth account should have been created
@@ -184,30 +155,18 @@ class TestAuthServiceGoogleAuth:
             provider_uid="new-sub",
         ).exists()
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_fails_with_invalid_token(self, mock_get):
-        mock_get.return_value = MagicMock(status_code=400, json=lambda: {"error": "invalid_token"})
+    def test_google_auth_fails_with_invalid_token(self, google_token):
         with pytest.raises(ServiceError, match="Invalid Google token"):
             AuthService.authenticate_google("bad-token")
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_fails_with_wrong_audience(self, mock_get):
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {**self._mock_google_response(), "aud": "other-app-client-id"},
-        )
+    def test_google_auth_fails_with_wrong_audience(self, google_token):
         with pytest.raises(ServiceError, match="not issued for T-Career"):
-            AuthService.authenticate_google("token-for-other-app")
+            AuthService.authenticate_google(google_token(aud="other-app-client-id"))
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_fails_for_deactivated_user(self, mock_get):
+    def test_google_auth_fails_for_deactivated_user(self, google_token):
         UserFactory(email="google@example.com", is_active=False)
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: self._mock_google_response(),
-        )
         with pytest.raises(ServiceError, match="deactivated"):
-            AuthService.authenticate_google("valid-token")
+            AuthService.authenticate_google(google_token())
 
 
 @pytest.mark.django_db

@@ -13,7 +13,7 @@ async function login(pair,route,width){
  const u=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private",name+".json"),"utf8"));
  assert.equal(u.email,name+"@classroom.example.test");
  await p.goto(origin+"/login?next="+encodeURIComponent(route));
- await p.getByLabel("Email",{exact:true}).fill(u.email);
+ await p.getByLabel("Email address",{exact:true}).fill(u.email);
  await p.locator("[name=password]").fill(u.password);await btn(p,"Sign in").click();await p.waitForURL(origin+route);
  return p;
 }

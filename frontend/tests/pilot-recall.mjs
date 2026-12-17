@@ -13,7 +13,7 @@ try {
  const account=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private","student-"+pair+".json"),"utf8"));
  assert.equal(account.email,"student-"+pair+"@classroom.example.test");
  await p.goto(origin+"/login?next=/language-learning/plan");
- await p.getByLabel("Email",{exact:true}).fill(account.email);
+ await p.getByLabel("Email address",{exact:true}).fill(account.email);
  await p.locator("[name=password]").fill(account.password);
  const btn=name=>p.getByRole("button",{name,exact:true});
  await btn("Sign in").click();

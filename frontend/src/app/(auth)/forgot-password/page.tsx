@@ -1,8 +1,11 @@
 "use client";
-import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
+import { RequiredFieldsKey } from "@/components/shared/FieldMark";
+import { AuthField, AuthPanel } from "../AuthFields";
+import styles from "../auth.module.css";
 
 import { useState } from "react";
-import Link from "next/link";
+import { MailCheck } from "lucide-react";
+import { isAxiosError } from "axios";
 import api from "@/lib/api/client";
 
 export default function ForgotPasswordPage() {
@@ -10,42 +13,39 @@ export default function ForgotPasswordPage() {
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const [error, setError] = useState("");
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault(); setLoading(true);
-    try { await api.post("/auth/forgot-password/", { email }); } catch { /* always show success */ }
-    finally { setSent(true); setLoading(false); }
+    setError("");
+    try {
+      await api.post("/auth/forgot-password/", { email });
+      setSent(true);
+    } catch (err) {
+      const status = isAxiosError(err) ? err.response?.status : undefined;
+      if (!status || status >= 500 || status === 429) setError("Unable to request a link right now. Please try again later.");
+      else setSent(true); // Never disclose whether the address has an account.
+    } finally { setLoading(false); }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-muted/30">
-      <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <Link href="/" className="text-xl font-bold text-primary">T-Career</Link>
-          <h1 className="text-2xl font-semibold mt-4 mb-1">Reset password</h1>
-          <p className="text-sm text-muted-foreground">Enter your email and we will send a reset link</p>
+    <AuthPanel title="Reset password" subtitle="Enter your email and we will send a reset link.">
+      {sent ? (
+        <div role="status" className={styles.notice}>
+          <MailCheck aria-hidden="true" />
+          <p>If an account exists with that email, a reset link has been sent. Check your inbox.</p>
         </div>
-        <div className="bg-background border rounded-xl p-6 shadow-sm">
-          {sent ? (
-            <div className="text-center py-4">
-              <div className="text-4xl mb-3">📧</div>
-              <p className="text-sm text-muted-foreground">If an account exists with that email, a reset link has been sent. Check your inbox.</p>
-              <Link href="/login" className="block mt-4 text-sm text-primary hover:underline">Back to sign in</Link>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4"><RequiredFieldsKey/>
-              <div>
-                <label htmlFor="email" className="text-sm font-medium block mb-1"><span>Email<FieldMark required={true}/></span></label>
-                <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="you@example.com"
-                  className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 bg-background" />
-              </div>
-              <button type="submit" disabled={loading} className="w-full bg-primary text-primary-foreground py-2.5 rounded-lg font-medium hover:bg-primary/90 transition-colors disabled:opacity-50">
-                {loading ? "Sending..." : "Send reset link"}
-              </button>
-              <p className="text-center text-sm text-muted-foreground"><Link href="/login" className="text-primary hover:underline">Back to sign in</Link></p>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+      ) : (
+        <form onSubmit={handleSubmit} aria-busy={loading}>
+          <RequiredFieldsKey />
+          {error && <p role="alert" className={styles.alert}>{error}</p>}
+          <AuthField label="Email" input={{ id: "email", type: "email", value: email, autoComplete: "email",
+            placeholder: "you@example.com", onChange: e => setEmail(e.target.value) }} />
+          <button type="submit" disabled={loading} className={styles.primary}>
+            {loading ? "Sending..." : "Send reset link"}
+          </button>
+        </form>
+      )}
+    </AuthPanel>
   );
 }

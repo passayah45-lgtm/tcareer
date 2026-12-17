@@ -30,6 +30,8 @@ export function PersonalCareerBoundary({children}:{children:React.ReactNode}){
     {!user?<Link className="btn-base btn-primary" href={"/login?next="+encodeURIComponent(path)}>Sign in to continue</Link>:
       query.isError?<><p role="alert">We could not check workspace access.</p><button className="btn-base btn-secondary" onClick={()=>void query.refetch()}>Retry</button></>:
       path==="/staff/invitations"?<p role="status">No current staff invitations are available for this account.</p>:
+      path==="/recruiter/dashboard" && user.role==="recruiter"?
+        <p role="status">Your account is ready. Ask your organisation administrator for an invitation and recruiting access.</p>:
       <p role="alert">{path.startsWith("/language-learning/languages/")?"This workspace is not available.":messages[403]}</p>}
     {career?<Link href="/jobs" className="btn-base btn-secondary">Browse jobs</Link>:nav&&<Link href={nav.home} className="btn-base btn-secondary">Return to my workspace</Link>}
   </section></>;
