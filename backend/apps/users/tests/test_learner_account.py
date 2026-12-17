@@ -165,7 +165,10 @@ def test_encrypted_vps_lifecycle(learner, settings, tmp_path, monkeypatch, djang
     first, = root.iterdir()
     ciphertext = first.read_bytes()
     response = owner.get(PHOTO)
-    assert response.status_code == 200 and response["Cache-Control"] == "private, no-store"
+    assert response.status_code == 200 and response["X-Content-Type-Options"] == "nosniff"
+    assert {directive.strip() for directive in response["Cache-Control"].split(",")} == {
+        "private", "no-store", "max-age=0", "no-cache", "must-revalidate",
+    }
     assert response.content.startswith(b"\xff\xd8") and response.content not in ciphertext
     assert first.stat().st_mode & 0o777 == 0o600
     assert other.get(PHOTO).status_code == 404
