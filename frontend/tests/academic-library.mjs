@@ -20,7 +20,7 @@ async function login(role,route){
  assert.equal(account.email,(fresh?"governance-"+fixture+"-qa":name)+"@classroom.example.test");
  const p=await browser.newPage({viewport:{width:1280,height:900}});
  await p.goto(origin+"/login?next="+encodeURIComponent(route));
- await p.getByLabel("Email",{exact:true}).fill(account.email);
+ await p.getByLabel("Email address",{exact:true}).fill(account.email);
  await p.locator("[name=password]").fill(account.password);
  await btn(p,"Sign in").click();await p.waitForURL(origin+route);
  return p;

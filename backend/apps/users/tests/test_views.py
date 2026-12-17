@@ -1,5 +1,5 @@
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from django.urls import reverse
@@ -433,22 +433,10 @@ class TestMeEndpoint:
 @pytest.mark.django_db
 class TestGoogleAuthEndpoint:
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_success_new_user(self, mock_get, client):
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {
-                "sub": "google-uid-123",
-                "email": "google@example.com",
-                "name": "Google User",
-                "picture": "https://lh3.googleusercontent.com/photo",
-                "aud": "test-google-client-id",
-                "email_verified": "true",
-            },
-        )
+    def test_google_auth_success_new_user(self, google_token, client):
         response = client.post(
             reverse("users:google-auth"),
-            {"id_token": "valid-google-id-token"},
+            {"id_token": google_token(sub="google-uid-123")},
             format="json",
         )
         assert response.status_code == status.HTTP_201_CREATED
@@ -459,31 +447,17 @@ class TestGoogleAuthEndpoint:
         assert response.cookies.get("tcareer_refresh") is not None
         assert data["user"]["email"] == "google@example.com"
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_returns_200_for_existing_user(self, mock_get, client):
-        UserFactory(email="existing@example.com")
-        mock_get.return_value = MagicMock(
-            status_code=200,
-            json=lambda: {
-                "sub": "google-uid-456",
-                "email": "existing@example.com",
-                "name": "Existing User",
-                "picture": "",
-                "aud": "test-google-client-id",
-                "email_verified": "true",
-            },
-        )
+    def test_google_auth_returns_200_for_existing_user(self, google_token, client):
+        UserFactory(email="existing@example.com", is_email_verified=True)
         response = client.post(
             reverse("users:google-auth"),
-            {"id_token": "valid-google-id-token"},
+            {"id_token": google_token(sub="google-uid-456", email="existing@example.com")},
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["data"]["created"] is False
 
-    @patch("apps.users.services.requests.get")
-    def test_google_auth_fails_with_invalid_token(self, mock_get, client):
-        mock_get.return_value = MagicMock(status_code=400, json=lambda: {"error": "invalid"})
+    def test_google_auth_fails_with_invalid_token(self, google_token, client):
         response = client.post(
             reverse("users:google-auth"),
             {"id_token": "bad-token"},

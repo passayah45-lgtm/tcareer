@@ -20,7 +20,7 @@ try {
  const u=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private","student-qa-suiteadvancedtest.json"),"utf8"));
  assert.equal(u.email,"student-qa-suiteadvancedtest@classroom.example.test");
  await page.goto(origin+"/login?next="+encodeURIComponent(dest));
- await page.getByLabel("Email",{exact:true}).fill(u.email);
+ await page.getByLabel("Email address",{exact:true}).fill(u.email);
  await page.locator("[name=password]").fill(u.password);
  await page.getByRole("button",{name:"Sign in",exact:true}).click();
  await page.locator("article").filter({hasText:"Explain a decision"}).getByRole("button").click();

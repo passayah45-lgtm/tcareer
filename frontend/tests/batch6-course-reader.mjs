@@ -15,7 +15,7 @@ const button=(p,name)=>p.getByRole("button",{name,exact:true});
 const link=(p,name)=>p.getByRole("link",{name,exact:true});
 async function login(p,role,path){
  const account=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private",role+"-"+proof+".json"),"utf8"));
- await go(p,"/login?next="+encodeURIComponent(path));await p.getByLabel("Email",{exact:true}).fill(account.email);
+ await go(p,"/login?next="+encodeURIComponent(path));await p.getByLabel("Email address",{exact:true}).fill(account.email);
  await p.locator('[name=password]').fill(account.password);await button(p,"Sign in").click();await p.waitForURL(origin+path);
 }
 async function capture(p,tag){

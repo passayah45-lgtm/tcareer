@@ -10,7 +10,7 @@ try {
  const page=await browser.newPage({viewport:{width:1280,height:850}});
  page.on("response",r=>{const path=new URL(r.url()).pathname;if((path.includes("/auth/")||path.includes("/ai/learning/"))&&r.status()>=400)console.warn("QA response",path,r.status());});
  const account=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private","student-qa-suitecoursereadertwo.json"),"utf8"));
- await page.goto(origin+"/login?next="+encodeURIComponent(target));await page.getByLabel("Email",{exact:true}).fill(account.email);
+ await page.goto(origin+"/login?next="+encodeURIComponent(target));await page.getByLabel("Email address",{exact:true}).fill(account.email);
  await page.locator('[name=password]').fill(account.password);await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.waitForURL(origin+target);
  async function capture(surface){
   for(const width of [1280,820,390])for(const theme of ["light","dark"]){

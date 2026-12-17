@@ -1,0 +1,106 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from apps.users.models import OAuthAccount, User
+from apps.users.tests.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+
+def enter(token, **options):
+    return APIClient().post(reverse("users:google-auth"), {"id_token": token, **options}, format="json")
+
+
+@pytest.mark.parametrize("role", ["student", "instructor", "recruiter"])
+def test_google_public_registration_and_returning_identity(google_token, role):
+    token = google_token()
+    first = enter(token, role=role, is_staff=True, is_superuser=True)
+    assert first.status_code == 201
+    account = User.objects.get(email="google@example.com")
+    assert account.role == role and account.is_email_verified and account.is_verified
+    assert not account.has_usable_password() and not account.is_staff and not account.is_superuser
+    repeat = enter(google_token(email="updated@example.com"), role="student")
+    assert repeat.status_code == 200 and not repeat.json()["data"]["created"]
+    assert repeat.json()["data"]["user"] == first.json()["data"]["user"]
+    assert not User.objects.filter(email="updated@example.com").exists()
+    assert account.oauth_accounts.count() == 1
+    assert enter(google_token(sub="different")).status_code == 400
+    assert account.oauth_accounts.count() == 1
+    account.is_active = False
+    account.save(update_fields=["is_active"])
+    assert enter(token).status_code == 400
+
+
+@pytest.mark.parametrize("role", ["internal", "company_admin", "finance_admin", "admin", "mentor", "teacher"])
+def test_not_a_public_google_role(google_token, role):
+    assert enter(google_token(), role=role).status_code == 400
+    assert not User.objects.filter(email="google@example.com").exists()
+
+
+@pytest.mark.parametrize("claims", [
+    {"iss": "other"}, {"exp": 1}, {"iat": 4102444800}, {"azp": "other"},
+    {"hd": None}, {"sub": ""}, {"aud": ["other", "test-google-client-id"]},
+])
+def test_untrusted_claims(google_token, claims):
+    response = enter(google_token(**claims))
+    assert response.status_code == 400 and "tcareer_refresh" not in response.cookies
+    assert not OAuthAccount.objects.exists()
+
+
+def test_invalid_signature(google_token):
+    claims = jwt.decode(google_token(), options={"verify_signature": False})
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    assert enter(jwt.encode(claims, other, algorithm="RS256")).status_code == 400
+    assert not OAuthAccount.objects.exists()
+
+
+def test_cross_site_form_cannot_start_a_google_session(google_token):
+    response = APIClient().post(reverse("users:google-auth"), {"id_token": google_token()},
+                                format="multipart", HTTP_ORIGIN="https://other.example.test")
+    assert response.status_code == 415
+    assert not OAuthAccount.objects.exists()
+
+
+@pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_email_verified": False}, {"role": "internal"}])
+def test_no_implicit_sensitive_or_unverified_link(google_token, flags):
+    user = UserFactory(email="google@example.com", **{"is_email_verified": True, **flags})
+    assert enter(google_token()).status_code == 400
+    assert not user.oauth_accounts.exists()
+
+
+def test_existing_verified_email_match_without_role_or_password_changes(google_token):
+    user = UserFactory(email="Example@gmail.com", is_email_verified=True, role="instructor")
+    initial = user.password
+    response = enter(google_token(email="example@gmail.com", hd=None), role="recruiter")
+    assert response.status_code == 200
+    assert response.json()["data"]["user"]["role"] == "instructor"
+    user.refresh_from_db()
+    assert user.password == initial and user.oauth_accounts.count() == 1
+    assert User.objects.filter(email__iexact=user.email).count() == 1
+
+
+@pytest.mark.skipif(os.getenv("TCAREER_GOOGLE_BROWSER") != "1", reason="Requires a built loopback preview with GIS")
+@pytest.mark.django_db(transaction=True)
+def test_google_callback_journey(google_token, live_server, settings):
+    settings.AUTH_COOKIE_SECURE = False
+    roles = ["student", "instructor", "recruiter"]
+    credentials = {role: google_token(email=f"{role}@example.com", sub=str(index))
+                   for index, role in enumerate(roles, start=1)}
+    subprocess.run(
+        ["node", "tests/google-onboarding.mjs"],
+        cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=100,
+        env={**os.environ, "TCAREER_TEST_API": live_server.url},
+        input=json.dumps(credentials), text=True,
+    )
+    for role in roles:
+        user = User.objects.get(email=f"{role}@example.com")
+        assert user.role == role and user.oauth_accounts.count() == 1
+        assert not user.organization_memberships.exists()

@@ -1,4 +1,5 @@
 "use client";
+import { Brand } from "@/components/shared/Brand";
 import Link from "next/link";
 import {useAuthStore} from "@/stores/auth.store";
 import {usePathname} from "next/navigation";
@@ -60,6 +61,7 @@ export function Footer() {
   const user=useAuthStore(s=>s.user);
   const spaces=useWorkspaces();
   const path=usePathname();
+  if (["/login", "/register", "/forgot-password", "/reset-password", "/verify-email"].includes(path)) return null;
   if(user && activeWorkspace(path))return null;
   function visible(href:string) {
     if(personalCareerPath(href))return hasPersonalCareer(user);
@@ -68,15 +70,15 @@ export function Footer() {
     return true;
   }
   return (
-    <footer className="border-t border-primary/30 bg-[#6366f1] text-white">
+    <footer className="border-t border-primary/30 bg-[#092b68] text-white">
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
         <div className="grid gap-6 md:grid-cols-3 xl:grid-cols-[1.25fr_repeat(5,1fr)]">
           <div>
             <Link href="/" className="text-xl font-bold tracking-tight text-white">
-              T-Career
+              <Brand />
             </Link>
             <p className="mt-3 max-w-xs text-xs leading-6 text-white/85">
-              Learn in-demand skills, build your career profile, earn verified certificates, and connect with employers.
+              Learn today. Build tomorrow.
             </p>
           </div>
 

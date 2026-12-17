@@ -13,7 +13,7 @@ try{
  const {email,password}=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private","instructor-qa-canvasowner.json")));
  const lesson="/instructor/language-teaching/lessons/"+id+"/materials";
  await page.goto(origin+"/login?next="+encodeURIComponent(lesson));
- await page.getByLabel("Email",{exact:true}).fill(email);await page.locator("[name=password]").fill(password);
+ await page.getByLabel("Email address",{exact:true}).fill(email);await page.locator("[name=password]").fill(password);
  await page.getByRole("button",{name:"Sign in",exact:true}).click();await page.waitForURL(origin+lesson);
  await page.getByRole("heading",{name:"Automatic lesson report"}).waitFor();
  await page.getByText("Teacher feedback",{exact:true}).click();

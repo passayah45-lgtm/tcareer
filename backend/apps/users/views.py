@@ -9,7 +9,8 @@ from django.http import HttpResponse
 from django.middleware.csrf import constant_time_compare
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiResponse
 from rest_framework import serializers, status
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, parser_classes, permission_classes, throttle_classes
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -42,7 +43,7 @@ def _set_auth_cookies(response, refresh_token):
     response.set_cookie(
         settings.AUTH_CSRF_COOKIE_NAME,
         secrets.token_urlsafe(32),
-        max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
+        max_age=response.cookies[settings.AUTH_REFRESH_COOKIE_NAME]["max-age"] or None,
         httponly=False,
         secure=settings.AUTH_COOKIE_SECURE,
         samesite=settings.AUTH_COOKIE_SAMESITE,
@@ -308,12 +309,14 @@ def logout(request):
     request=GoogleAuthSerializer,
     responses={
         200: OpenApiResponse(description="Authenticated"),
+        201: OpenApiResponse(description="Registered and authenticated"),
         400: OpenApiResponse(description="Invalid Google token"),
     },
 )
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @throttle_classes([AuthRateThrottle])
+@parser_classes([JSONParser])
 def google_auth(request):
     """
     POST /api/v1/auth/google/
@@ -326,8 +329,13 @@ def google_auth(request):
     serializer = GoogleAuthSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    user, created = AuthService.authenticate_google(serializer.validated_data["id_token"])
-    tokens = AuthService.issue_tokens(user)
+    user, created = AuthService.authenticate_google(
+        serializer.validated_data["id_token"], role=serializer.validated_data["role"],
+    )
+    if created:
+        from apps.notifications.models import NotificationService
+        NotificationService.welcome(user)
+    tokens = AuthService.issue_tokens(user, remember_me=serializer.validated_data["remember_me"])
 
     response = Response(
         {
@@ -338,6 +346,7 @@ def google_auth(request):
         status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
     )
     _set_auth_cookies(response, tokens["refresh"])
+    _audit_admin_login(request, response)
     return response
 
 

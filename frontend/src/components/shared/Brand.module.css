@@ -1,0 +1,26 @@
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .32em;
+  white-space: nowrap;
+  font-weight: 750;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.mark {
+  position: relative;
+  width: var(--brand-size, 1.75em);
+  aspect-ratio: 1;
+  overflow: hidden;
+  flex: none;
+}
+
+.mark img {
+  position: absolute;
+  width: 211%;
+  max-width: none;
+  height: auto;
+  left: -55.5%;
+  top: -20.5%;
+}

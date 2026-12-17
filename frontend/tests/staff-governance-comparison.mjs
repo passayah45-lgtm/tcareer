@@ -14,7 +14,7 @@ try{
    const user=JSON.parse(await readFile(join(process.env.LOCALAPPDATA,"TCareer-Classroom-Private",file),"utf8"));
    assert.ok(user.email.endsWith("@classroom.example.test"));
    await p.goto(origin+"/login?next="+encodeURIComponent(route));
-   await p.getByLabel("Email",{exact:true}).fill(user.email);await p.locator("[name=password]").fill(user.password);
+   await p.getByLabel("Email address",{exact:true}).fill(user.email);await p.locator("[name=password]").fill(user.password);
    await p.getByRole("button",{name:"Sign in",exact:true}).click();await p.waitForURL(origin+route);
    await p.getByRole("heading",{name:heading,exact:true}).waitFor();
    if(role==="academic")await p.getByRole("button",{name:"New material"}).waitFor();

@@ -14,6 +14,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     """
 
     token_class = SessionRefreshToken
+    remember_me = serializers.BooleanField(write_only=True, default=True)
 
     @classmethod
     def get_token(cls, user: User):
@@ -25,7 +26,12 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        remember = attrs.pop("remember_me")
         data = super().validate(attrs)
+        if not remember:
+            refresh = SessionRefreshToken(data["refresh"])
+            refresh["session_only"] = True
+            data["refresh"] = str(refresh)
         data["user"] = UserSerializer(self.user).data
         return data
 
@@ -77,7 +83,7 @@ class RegisterSerializer(serializers.Serializer):
 
     def validate_email(self, value: str) -> str:
         email = value.lower().strip()
-        if User.objects.filter(email=email).exists():
+        if User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError("An account with this email already exists.")
         return email
 
@@ -137,4 +143,9 @@ class UpdateProfileSerializer(serializers.ModelSerializer):
 class GoogleAuthSerializer(serializers.Serializer):
     """Receives the Google ID token from the frontend and validates it."""
 
-    id_token = serializers.CharField()
+    id_token = serializers.CharField(write_only=True, max_length=8192)
+    role = serializers.ChoiceField(
+        choices=[UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.RECRUITER],
+        default=UserRole.STUDENT, write_only=True,
+    )
+    remember_me = serializers.BooleanField(write_only=True, default=True)

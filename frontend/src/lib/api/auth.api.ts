@@ -15,6 +15,7 @@ export interface RegisterPayload {
 export interface LoginPayload {
   email: string;
   password: string;
+  remember_me?: boolean;
 }
 
 export async function register(payload: RegisterPayload): Promise<AuthResponse> {
@@ -32,9 +33,13 @@ export async function getMe(): Promise<User> {
   return res.data.data;
 }
 
-export async function googleAuth(idToken: string): Promise<AuthResponse> {
+export async function googleAuth(
+  idToken: string, rememberMe = true, role?: Exclude<PublicRegistrationRole, "mentor">
+): Promise<AuthResponse> {
   return signInOperation(async () => (await api.post<ApiResponse<AuthResponse>>("/auth/google/", {
     id_token: idToken,
+    remember_me: rememberMe,
+    role,
   })).data.data);
 }
 

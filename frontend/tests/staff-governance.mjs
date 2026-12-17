@@ -15,7 +15,7 @@ async function signIn(label,route,file){
  assert.ok(credential.email.endsWith("@classroom.example.test"));
  const p=await browser.newPage({viewport:{width:1280,height:900}});
  await p.goto(origin+"/login?next="+encodeURIComponent(route));
- await p.getByLabel("Email",{exact:true}).fill(credential.email);
+ await p.getByLabel("Email address",{exact:true}).fill(credential.email);
  await p.locator("[name=password]").fill(credential.password);
  await button(p,"Sign in").click();
  await p.waitForURL(origin+route);

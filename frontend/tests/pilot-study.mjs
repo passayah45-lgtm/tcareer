@@ -24,7 +24,7 @@ try {
    }
  };
  await p.goto(origin+"/login?next=/language-learning/plan");
- await p.getByLabel("Email",{exact:true}).fill(account.email);
+ await p.getByLabel("Email address",{exact:true}).fill(account.email);
  await p.locator("[name=password]").fill(account.password);await btn("Sign in").click();
  const cards=p.getByRole("navigation",{name:"Weekly learning records"});
  await cards.waitFor();assert.equal(await cards.getByRole("link").count(),3);
