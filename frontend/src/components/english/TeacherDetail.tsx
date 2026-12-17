@@ -91,7 +91,7 @@ export function TeacherDetail({id}:{id:string}) {
   const q=useQuery({queryKey:["english-teacher",id,display.value],queryFn:()=>teacher(id,display.value),...queryPolicy});
   const name=q.isSuccess?q.data.display_name:"Teacher profile";
   const unavailable=isAxiosError(q.error)&&q.error.response?.status===404;
-  return <><Navbar marketplace/><div className={market.shell}>
+  return <><Navbar/><div className={market.shell}>
     <EnglishNav/><header><nav aria-label="Breadcrumb" className={s.crumb}>
       <Link href="/" aria-label="Home"><House size={17}/></Link><ChevronRight/>
       <Link href={directory} aria-label="Back to teachers">Teachers</Link><ChevronRight/><span aria-current="page">{name}</span>

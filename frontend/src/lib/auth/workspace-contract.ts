@@ -74,3 +74,32 @@ export function activeWorkspace(path:string, nav?:Navigation) {
   if (/^\/(quiz|learn)(\/|$)/.test(path)) return space("Course study",true,"/courses");
   return null;
 }
+
+// Only remember a workspace name. Its current URL and access always come from
+// the latest directory, including when an appointment is withdrawn mid-session.
+export function dashboardTarget(nav?:Navigation, workspace?:string) {
+  if (!nav) return;
+  if (workspace==="Department workspace" && nav.departments?.length) return "/departments";
+  const href = workspace && nav.links[workspace];
+  return href && href!=="/courses" ? href : nav.home;
+}
+
+export function siteLinks(path:string, nav?:Navigation, workspace?:string) {
+  const target=dashboardTarget(nav,workspace);
+  const language="/language-learning";
+  const selected = path==="/" ? "/" :
+    /^\/(courses|learn|quiz)(\/|$)/.test(path) ? "/courses" :
+    /^\/tracks(\/|$)/.test(path) ? "/tracks" :
+    /^\/(jobs|applications|saved-jobs)(\/|$)/.test(path) ? "/jobs" :
+    /^\/language-learning(\/|$)/.test(path) && path!==target ? language :
+    path===target || (activeWorkspace(path,nav)?.allowed && !path.startsWith("/settings/")) ? target : undefined;
+  const links = [
+    {href:"/",label:"Home"},
+    ...(target && target!=="/courses" ? [{href:target,label:target==="/settings/notifications" ? "Account settings" : "Dashboard"}] : []),
+    {href:"/courses",label:"Courses"},
+    {href:nav?.language_learner ? language : catalogue,label:"Language Learning"},
+    {href:"/tracks",label:"Tracks"},
+    {href:"/jobs",label:"Jobs"},
+  ];
+  return links.map(link=>({...link,current:link.label==="Language Learning"?selected===language:link.href===selected}));
+}

@@ -8,7 +8,7 @@ import { getMe, refreshToken } from "@/lib/api/auth.api";
 import { currentSession, getAccessToken, SESSION_EVENT, sessionGeneration } from "@/lib/api/client";
 import { ToastContainer } from "@/components/shared/Toast";
 import Link from "next/link";
-import {Navbar} from "@/components/layout/Navbar";
+import {Navbar, WorkspaceMemory} from "@/components/layout/Navbar";
 import {activeWorkspace} from "@/lib/auth/workspace-contract";
 import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
 import {messages} from "@/lib/api/friendly-error";
@@ -20,11 +20,12 @@ export function PersonalCareerBoundary({children}:{children:React.ReactNode}){
   const nav=query.isError?undefined:query.data?.navigation;
   const route=activeWorkspace(path,nav);
   // These layouts already handle their own redirect and access-denied states.
+  if(path.startsWith("/verify/"))return <><Navbar/>{children}</>;
   if(!route || path.startsWith("/reviewer/") || path==="/instructor/dashboard")return children;
   if(isLoading || (user && query.isLoading))return <p role="status" className="p-6">Checking your session...</p>;
   const career=route.name==="Personal career";
   if(!user && !career && !path.startsWith("/ai"))return children;
-  if(user && route.allowed)return path.startsWith("/ai")?<><Navbar/>{children}</>:children;
+  if(user && route.allowed)return /^\/(ai|onboarding|learn|subscribe|payment)(\/|$)/.test(path)?<><Navbar/>{children}</>:children;
   return <><Navbar/><section className="mx-auto max-w-3xl space-y-4 px-4 py-10">
     <h1 className="text-2xl font-bold">{career?"Personal career workspace":"Workspace access"}</h1>
     {!user?<Link className="btn-base btn-primary" href={"/login?next="+encodeURIComponent(path)}>Sign in to continue</Link>:
@@ -94,11 +95,13 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 function AccountScope({ children }: { children: React.ReactNode }) {
+  // AccountScope is remounted on sign-out or identity change.
+  const [name,remember]=useState<string>();
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { staleTime: 60 * 1000, retry: 1 } } }));
   useEffect(() => () => client.clear(), [client]);
   return (
     <QueryClientProvider client={client}>
-        {children}
+        <WorkspaceMemory.Provider value={{name,remember}}>{children}</WorkspaceMemory.Provider>
         <ToastContainer />
     </QueryClientProvider>
   );

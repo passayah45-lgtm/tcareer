@@ -11,6 +11,7 @@ try {
       await ctx.route(url=>![origin,new URL(api).origin].includes(url.origin),r=>r.abort());
       const page = await ctx.newPage();
       const button = (p,name) => p.getByRole("button",{name,exact:true});
+      const account = (p,initials) => button(p,"Account and workspaces").filter({hasText:new RegExp("^"+initials+"$")});
       async function login(prefix) {
         const email = process.env[prefix+"_EMAIL"];
         assert.ok(email?.endsWith("@sprint2.example.test"));
@@ -30,11 +31,11 @@ try {
         assert.equal(user.email,email);
         const initials=user.full_name.split(" ").map(n=>n[0]).join("").toUpperCase().slice(0,2);
         await page.waitForURL("**/settings/notifications");
-        await button(page,initials).waitFor();
+        await account(page,initials).waitFor();
         return initials;
       }
       async function logout(initials) {
-        await button(page,initials).click();
+        await account(page,initials).click();
         await button(page,"Sign out").click();
       }
       const first=await login("FIRST");
@@ -44,7 +45,7 @@ try {
       assert.equal(new URL(page.url()).pathname,"/settings/notifications");
 
       // Expire one read and hold the real rotated response while sign-out starts.
-      await button(page,first).click();
+      await account(page,first).click();
       await page.getByRole("link",{name:"Privacy settings",exact:true}).first().click();
       await page.waitForURL("**/settings/privacy");
       const held=Promise.withResolvers(), release=Promise.withResolvers();
@@ -57,7 +58,7 @@ try {
         await release.promise;
         await r.fulfill({response});
       },{times:1});
-      await button(page,first).click();
+      await account(page,first).click();
       await page.getByRole("link",{name:"Notification settings",exact:true}).first().click();
       try {
         assert.equal(await Promise.race([held.promise,page.waitForTimeout(15000).then(()=>0)]),200);
@@ -70,17 +71,17 @@ try {
       rotatedAccess=undefined;
       await page.goBack();
       await page.waitForFunction(()=>!document.cookie.includes("tcareer_csrf="));
-      assert.equal(await button(page,first).count(),0);
+      assert.equal(await account(page,first).count(),0);
       await page.goto(origin+"/settings/notifications");
       await page.getByText("Sign in to manage notification settings.").waitFor();
       await login("FIRST");
       const peer=await ctx.newPage();
       await peer.goto(origin+"/settings/notifications");
-      await button(peer,first).waitFor();
+      await account(peer,first).waitFor();
       const second=await login("SECOND");
       assert.notEqual(first,second);
-      await button(peer,second).waitFor();
-      assert.equal(await button(peer,first).count(),0);
+      await account(peer,second).waitFor();
+      assert.equal(await account(peer,first).count(),0);
       await logout(second);
       await page.waitForURL("**/login");
       await peer.getByText("Sign in to manage notification settings.").waitFor();

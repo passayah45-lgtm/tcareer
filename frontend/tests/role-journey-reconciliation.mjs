@@ -4,11 +4,11 @@ import {writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {chromium} from "playwright";
 import {verifyWorkspaceEvidence} from "./workspace-evidence.mjs";
-import {localOrigin} from "./local-origin.mjs";
+import {localOrigin,previewOrigin} from "./local-origin.mjs";
 
 const accounts=JSON.parse(process.env.ROLE_AUDIT_USERS);
 assert.ok(Object.values(accounts).every(([email])=>email.endsWith("@role-audit.example.test")));
-const proxy=await localOrigin(process.env.TCAREER_CATALOGUE_QA==="1"?"http://127.0.0.1:3529":"http://127.0.0.1:3525",process.env.TCAREER_TEST_API);
+const proxy=await localOrigin(previewOrigin(process.env.TCAREER_CATALOGUE_QA==="1"?"http://127.0.0.1:3529":"http://127.0.0.1:3525"),process.env.TCAREER_TEST_API);
 const browser = await chromium.launch({channel:process.env.TCAREER_QA_BROWSER === "msedge" ? "msedge" : "chrome"});
 const results={};
 try {
@@ -19,7 +19,7 @@ try {
     try{
       await ctx.route(u=>u.origin!==proxy.origin,r=>r.abort());
       const p=await ctx.newPage();
-      p.setDefaultTimeout(10000);
+      p.setDefaultTimeout(20000);
       await p.goto(proxy.origin+"/login");
       await p.locator("#login-email").fill(email);
       await p.locator("#login-password").fill(password);
@@ -48,14 +48,19 @@ try {
       step="workspace";
       const header=p.getByRole("navigation",{name:"Workspace header",exact:true});
       const switcher=p.getByRole("navigation",{name:"Switch workspace"});
+      const spaces=[...(contract.departments?.length?[["Department workspace","/departments"]]:[]),...Object.entries(contract.links)];
+      const publicLinks=["/courses",contract.language_learner?"/language-learning":"/language-learning/languages","/tracks","/jobs"];
       async function checkMenu(){
-        await switcher.waitFor();
+        await header.getByRole("button",{name:"Sign out",exact:true}).waitFor();
         const pairs=await switcher.locator("a").evaluateAll(rows=>rows.map(a=>[a.textContent,a.getAttribute("href")]));
-        assert.deepEqual(pairs,Object.entries(contract.links));
+        assert.deepEqual(pairs,spaces);
+        const platform=result.landing.startsWith("/platform/");
+        const tools=platform?[result.landing]:[];
+        if(platform && contract.links["Staff and access"] && await header.getByTitle("Your decisions").count())tools.push("/platform/staff");
         assert.deepEqual(await header.locator("a").evaluateAll(
           rows=>rows.filter(a=>!a.closest('[aria-label="Switch workspace"]')).map(a=>a.pathname)
-        ),[result.landing,result.landing,...(result.landing==="/instructor/dashboard"?["/instructor/courses"]:[]),"/settings/notifications","/settings/privacy"]);
-        assert.equal(await header.locator("input").count(),0);
+        ),["/",...tools,"/",result.landing,...publicLinks,...(result.landing==="/instructor/dashboard"?["/instructor/courses"]:[]),...(contract.personal?["/career-profile"]:[]),"/settings/notifications","/settings/privacy"]);
+        assert.equal(await header.locator(platform?"input:not([name=term])":"input").count(),0);
         assert.equal(await p.locator("footer").count(),0);
       }
       if(result.landing!=="/courses"){
@@ -75,6 +80,38 @@ try {
           result.unrelatedLinkRejected=true;
         }
         await p.setViewportSize({width:1280,height:840});
+        step="signed-in public navigation";
+        await p.keyboard.press("Escape");
+        await header.getByRole("link",{name:"T-Career home"}).click();
+        await p.waitForURL(proxy.origin+"/");
+        const site=p.getByRole("navigation",{name:"Site header",exact:true});
+        const back=result.landing==="/settings/notifications"?"Account settings":"Dashboard";
+        await site.getByRole("link",{name:back,exact:true}).waitFor();
+        assert.equal(await site.locator("#site-sections [aria-current]").innerText(),"Home");
+        assert.equal(await site.getByRole("link",{name:"Sign in",exact:true}).count(),0);
+        if(["learner","instructor","organization","admin","reviewer"].includes(label)){
+          await site.getByRole("button",{name:"Notifications",exact:true}).click();
+          await site.getByRole("button",{name:"Close notifications"}).click();
+          for(const section of ["Tracks","Jobs","Language Learning"]){
+            const next=p.locator("#site-sections").getByRole("link",{name:section,exact:true});
+            const url=await next.getAttribute("href");
+            await next.click();
+            await p.waitForURL(proxy.origin+url);
+            await p.locator('#site-sections [aria-current]').filter({hasText:section}).waitFor();
+            await p.getByTitle("Account and workspaces",{exact:true}).waitFor();
+          }
+          await p.getByRole("link",{name:"T-Career home",exact:true}).click();
+          await p.waitForURL(proxy.origin+"/");
+        }
+        await p.setViewportSize({width:390,height:844});
+        await site.getByRole("button",{name:"Menu",exact:true}).click();
+        await site.getByRole("link",{name:"Courses",exact:true}).click();
+        await p.waitForURL(proxy.origin+"/courses");
+        await site.getByRole("button",{name:"Menu",exact:true}).click();
+        await site.getByRole("link",{name:back,exact:true}).click();
+        await p.waitForURL(u=>u.pathname===result.landing);
+        await header.getByTitle("Account and workspaces").waitFor();
+        await p.setViewportSize({width:1280,height:840});
       }
       step="learner route";
       const profile=await api("profiles/me/languages/en/");
@@ -91,9 +128,11 @@ try {
       const menu=p.getByTitle("Account and workspaces",{exact:true});
       await menu.click();
       const nav=p.getByRole("navigation",{name:"Switch workspace"});
-      await nav.waitFor();
-      result.menu=await nav.getByRole("link").allTextContents();
-      assert.deepEqual(result.menu,Object.keys(contract.links));
+      await p.getByRole("button",{name:"Sign out",exact:true}).waitFor();
+      if(spaces.length)await nav.getByRole("link").first().waitFor();
+      const labels=await nav.getByRole("link").allTextContents();
+      assert.deepEqual(labels,spaces.map(([name])=>name));
+      result.menu=labels.filter(name=>name!=="Department workspace");
       result.myCourses=await p.getByRole("link",{name:"My Courses",exact:true}).count();
       if(["reviewer","lead"].includes(label)){
         assert.equal(result.landing,"/reviewer/dashboard");

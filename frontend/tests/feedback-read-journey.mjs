@@ -42,7 +42,7 @@ try{
   await retry.click();await acknowledged;
   await p.goto(proxy.origin+dashboard);
   await counts(p,["0","1"]);await p.reload();await counts(p,["0","1"]);
-  await p.getByRole("button",{name:"DR",exact:true}).click();
+  await p.getByRole("button",{name:"Account and workspaces",exact:true}).filter({hasText:/^DR$/}).click();
   const logout=p.waitForResponse(r=>r.url().endsWith("/auth/logout/"));
   await p.getByRole("button",{name:"Sign out",exact:true}).click();assert.equal((await logout).status(),204);
   const mobile=await browser.newPage({viewport:{width:390,height:844}});

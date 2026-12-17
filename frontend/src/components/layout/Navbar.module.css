@@ -1,0 +1,136 @@
+.header {
+  --navy: #082c75;
+  --ink: #30425e;
+  --soft: #eef4ff;
+  --gold: #e8ac27;
+  position:sticky;
+  top:0;
+  z-index:50;
+  background:hsl(var(--background));
+  border-bottom:1px solid hsl(var(--border));
+  color:var(--ink);
+  font-size:14px;
+}
+:global(.dark) .header {
+  --navy:#eff5ff;
+  --ink:#d9e3f5;
+  --soft:#213457;
+}
+.bar,.links,.actions,.account,.search {display:flex;align-items:center}
+.bar {
+  position:relative;
+  height:64px;
+  max-width:80rem;
+  padding:0 clamp(16px,3%,32px);
+  margin:auto;
+  gap:18px;
+}
+.logo {color:var(--navy);font-size:21px;flex:none}
+.links {gap:2px;margin:auto}
+.links a,.signIn,.join,.dropdown a,.dropdown button {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:40px;
+  padding:8px 12px;
+  font-weight:500;
+  border-radius:6px;
+  white-space:nowrap;
+}
+.links a:hover,.signIn:hover,.icon:hover,.menuButton:hover,.account:hover,.dropdown a:hover,.dropdown button:hover {
+  background:var(--soft);
+  color:var(--navy);
+}
+.links a[aria-current],.dropdown a[aria-current] {
+  color:var(--navy);
+  background:var(--soft);
+  font-weight:650;
+}
+.links a[aria-current] {box-shadow:inset 0 -3px var(--gold)}
+.header :is(a,button,input):focus-visible {outline:2px solid var(--navy);outline-offset:2px}
+.actions {gap:4px;flex:none;margin-left:auto}
+.icon,.menuButton,.account {
+  min-width:40px;
+  height:40px;
+  justify-content:center;
+  align-items:center;
+  border-radius:6px;
+}
+.icon {display:flex}
+.account {padding:4px;gap:6px}
+.avatar {
+  border-radius:50%;
+  background:var(--soft);
+  color:var(--navy);
+  display:grid;
+  place-items:center;
+  width:32px;
+  height:32px;
+  font-size:12px;
+  font-weight:700;
+  overflow:hidden;
+}
+.join {background:#082c75;color:white;padding-inline:16px}
+.join:hover {background:#124793}
+:global(.dark) .join {background:#cce1ff;color:#082c75}
+.menuButton,.links .mobileSignIn {display:none}
+.dropdown,.search,.header[data-tools] .links {
+  position:absolute;
+  right:16px;
+  top:100%;
+  background:hsl(var(--background));
+  border:1px solid hsl(var(--border));
+  box-shadow:0 10px 28px #0c254b1a;
+  border-radius:8px;
+  padding:8px;
+  width:min(288px,100% - 24px);
+  max-height:calc(100dvh - 80px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  z-index:55;
+}
+.search {width:min(420px,100% - 24px);gap:8px}
+.search input {padding:8px 10px;min-width:0;flex:1;border:1px solid hsl(var(--border));background:transparent;border-radius:6px}
+.dropdown button {width:100%}
+.dropdown>div,.dropdown>nav:not(:empty) {border-bottom:1px solid hsl(var(--border));padding-bottom:6px;margin-bottom:5px}
+.dropdown strong {display:block;padding:6px 12px 3px;font-size:12px;color:hsl(var(--muted-foreground))}
+.identity strong {font-size:15px;color:var(--navy)}
+.identity {overflow-wrap:anywhere}
+.identity span {display:block;font-size:13px;padding:0 12px 6px}
+.header[data-tools] .menuButton {display:flex}
+.header[data-tools] .actions {margin-left:0}
+.header[data-tools] .links {display:none}
+.header[data-tools] .links[data-open=true] {display:block}
+@media (max-width:1099px) {
+  .bar {gap:8px}
+  .menuButton {display:flex;margin-left:auto}
+  .actions {margin-left:0}
+  .links {
+    display:none;
+    position:absolute;
+    inset:100% 0 auto;
+    padding:8px 16px;
+    max-height:calc(100dvh - 72px);
+    overflow:auto;
+    background:hsl(var(--background));
+    border-bottom:1px solid hsl(var(--border));
+    box-shadow:0 10px 22px #0c254b14;
+  }
+  .links[data-open=true] {display:block}
+  .links a,.dropdown a,.dropdown button {min-height:44px}
+  .links a[aria-current] {box-shadow:inset 3px 0 var(--gold)}
+}
+@media (max-width:639px) {
+  .bar {padding:0 10px;gap:2px}
+  .logo {font-size:17px}
+  .signIn,.account>svg {display:none}
+  .links .mobileSignIn {display:flex}
+  .actions {gap:0}
+  .join {font-size:13px;padding:8px 10px}
+  .header[data-tools] .links {width:auto;max-height:calc(100dvh - 126px)}
+}
+@media (max-width:379px) {
+  .header[data-tools] .logo {font-size:14px}
+  .header[data-tools] .bar {padding:0 4px}
+  .header[data-tools] .bar>div:first-of-type {gap:2px}
+}

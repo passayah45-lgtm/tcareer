@@ -61,7 +61,7 @@ export async function testAuthForms(browser, origin, live, mode, width = 1280) {
         })).status);
         assert.equal(denied, 403, "Cookie-backed refresh must reject a missing CSRF header");
         const reauthenticate = async () => {
-          await page.getByRole("button", {name: "CL", exact: true}).click();
+          await page.getByRole("button", {name: "Account and workspaces", exact: true}).filter({hasText:/^CL$/}).click();
           const loggedOut = page.waitForResponse(r => new URL(r.url()).pathname === "/api/v1/auth/logout/");
           await page.getByRole("button", {name: "Sign out", exact: true}).click();
           assert.equal((await loggedOut).status(), 204);

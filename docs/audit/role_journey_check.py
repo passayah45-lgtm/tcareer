@@ -197,8 +197,8 @@ def test_reviewer_instructor_switch_and_session_isolation(live_server):
         env.update({prefix+"_EMAIL":user.email,prefix+"_PASSWORD":password})
     env["TCAREER_TEST_API"]=live_server.url
     script="""
-      import {localOrigin} from './tests/local-origin.mjs';
-      const p=await localOrigin(process.env.TCAREER_CATALOGUE_QA==='1'?'http://127.0.0.1:3529':'http://127.0.0.1:3525',process.env.TCAREER_TEST_API);
+      import {localOrigin,previewOrigin} from './tests/local-origin.mjs';
+      const p=await localOrigin(previewOrigin(process.env.TCAREER_CATALOGUE_QA==='1'?'http://127.0.0.1:3529':'http://127.0.0.1:3525'),process.env.TCAREER_TEST_API);
       process.env.TEST_LOCAL_ORIGIN=p.origin;
       try{await import('./tests/account-session.mjs');}finally{await p.close();}
     """

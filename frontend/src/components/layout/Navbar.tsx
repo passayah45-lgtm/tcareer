@@ -1,47 +1,79 @@
 "use client";
 
-import { Brand } from "@/components/shared/Brand";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter, usePathname } from "next/navigation";
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
-import { useAuthStore } from "@/stores/auth.store";
-import { logout } from "@/lib/api/auth.api";
-import { getInitials } from "@/lib/utils";
-import { NotificationBell } from "@/components/notifications/NotificationBell";
-import {activeWorkspace} from "@/lib/auth/workspace-contract";
+import {usePathname, useRouter} from "next/navigation";
+import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from "react";
+import {ArrowRight, ChevronDown, LogOut, Menu, Search, X} from "lucide-react";
+import {Brand} from "@/components/shared/Brand";
+import {FieldMark} from "@/components/shared/FieldMark";
+import {NotificationBell} from "@/components/notifications/NotificationBell";
+import {useAuthStore} from "@/stores/auth.store";
+import {logout} from "@/lib/api/auth.api";
+import {activeWorkspace, siteLinks} from "@/lib/auth/workspace-contract";
 import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
-
-const NAV_LINKS = [
-  { href: "/courses", label: "Courses" },
-  { href: "/tracks", label: "Tracks" },
-  { href: "/jobs", label: "Jobs" },
-];
-
+import {getInitials} from "@/lib/utils";
+import styles from "./Navbar.module.css";
 
 export const HeaderProvided=createContext(false);
-export function Navbar({marketplace=false,tools,inbox}:{marketplace?:boolean;tools?:ReactNode;inbox?:"career"|"learning"}={}) {
+export function GuestOnly({children}:{children:ReactNode}) {
+  const {user,isLoading}=useAuthStore();
+  return !user && !isLoading ? children : null;
+}
+export const WorkspaceMemory=createContext<{
+  name?:string;
+  remember:(name:string)=>void;
+}>({remember:()=>{}});
+
+type Props={tools?:ReactNode;inbox?:"career"|"learning"};
+type Panel="account"|"menu"|"search";
+
+export function Navbar(props:Props) {
   const nested=useContext(HeaderProvided);
-  const { user, isAuthenticated, clearAuth } = useAuthStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const [search, setSearch] = useState("");
-  const [showSiteSearch, setShowSiteSearch] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [logoutPending, setLogoutPending] = useState(false);
-  const [logoutError, setLogoutError] = useState("");
+  const path=usePathname();
+  return nested?null:<NavigationBar key={path} path={path} {...props}/>;
+}
+
+function NavigationBar({path,tools,inbox}:Props & {path:string}) {
+  const {user, isLoading, clearAuth}=useAuthStore();
+  const router=useRouter();
   const directory=useWorkspaceDirectory();
   const nav=directory.isError?undefined:directory.data?.navigation;
-  const active=user?activeWorkspace(pathname,nav):null;
-  const links=nav?.links;
+  const active=user?activeWorkspace(path,nav):null;
+  const {name,remember}=useContext(WorkspaceMemory);
+  const current=active?.allowed && (nav?.links[active.name] || active.name==="Department workspace") ? active.name : undefined;
+  useEffect(()=>{if(current)remember(current)},[current,remember]);
+  const sections=siteLinks(path,nav,current??name);
+  const [panel,setPanel]=useState<Panel|null>(null);
+  const [logoutPending,setLogoutPending]=useState(false);
+  const [logoutError,setLogoutError]=useState("");
+  const header=useRef<HTMLElement>(null);
+  const trigger=useRef<HTMLButtonElement|null>(null);
+  const search=useRef<HTMLInputElement>(null);
+
+  useEffect(()=>{
+    if(!panel)return;
+    if(panel==="search")search.current?.focus();
+    function outside(event:Event){
+      if(!header.current?.contains(event.target as Node))setPanel(null);
+    }
+    document.addEventListener("pointerdown",outside);
+    document.addEventListener("focusin",outside);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside);
+      document.removeEventListener("focusin",outside);
+    };
+  },[panel]);
+
+  function toggle(next:Panel,button:HTMLButtonElement) {
+    trigger.current=button;
+    setPanel(panel===next?null:next);
+  }
 
   async function handleLogout() {
     if (logoutPending) return;
     setLogoutPending(true);
-    setUserMenuOpen(false);
-    setMobileOpen(false);
+    setPanel(null);
     setLogoutError("");
     try {
       await logout();
@@ -53,141 +85,90 @@ export function Navbar({marketplace=false,tools,inbox}:{marketplace?:boolean;too
     }
   }
 
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (search.trim()) {
-      router.push(`/search?q=${encodeURIComponent(search.trim())}`);
-      setSearch("");
-      setMobileOpen(false);
-    }
-  }
-
-  if(nested)return null;
+  const accountLinks=[
+    ...(nav?.personal?[["Career profile","/career-profile"]]:[]),
+    ["Notification settings","/settings/notifications"],
+    ["Privacy settings","/settings/privacy"],
+  ];
+  const workspaces=[
+    ...(nav?.departments?.length?[["Department workspace","/departments"]]:[]),
+    ...Object.entries(nav?.links??{}),
+  ];
+  const mine=current==="Course instructor";
   return (
-    <nav aria-label={active?"Workspace header":"Site header"} className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur-sm">
+    <nav ref={header} aria-label={active?"Workspace header":"Site header"}
+      className={styles.header} data-tools={!!tools || undefined}
+      onKeyDown={e=>{
+        if(panel && e.key==="Escape"){e.stopPropagation();setPanel(null);trigger.current?.focus()}
+      }}
+      onClick={e=>{
+        if((e.target as Element).closest("a, [aria-controls='center-menu']"))setPanel(null);
+      }}>
       {logoutError && <div role="alert" className="px-4 py-2 text-sm text-destructive">{logoutError} <button className="underline" disabled={logoutPending} onClick={handleLogout}>Retry sign-out</button></div>}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-4">
-
-          <Link href={active?.href??"/"} className="shrink-0 text-base sm:text-xl text-[#082c75] dark:text-white hover:opacity-80">
-            <Brand />
-          </Link>
-
-          {tools??(active?<div className="min-w-0 flex-1 border-l border-border pl-3 text-sm font-semibold">
-            {active.allowed && active.href?<Link className="hover:text-primary" href={active.href}>{active.name}</Link>:"Account"}
-            {active.name==="Course instructor"&&active.allowed&&<Link className="ml-4 hidden text-sm font-normal text-primary sm:inline" href="/instructor/courses">My Courses</Link>}
-          </div>:<>
-          <div className="hidden md:flex items-center gap-1">
-            {isAuthenticated && <span className="px-2 text-xs text-muted-foreground">Browse</span>}
-            {NAV_LINKS.map((link) => (
-              <Link key={link.href} href={link.href} aria-current={pathname===link.href?"page":undefined} className={`px-3 py-2 rounded-md text-sm font-medium transition-colors duration-150 ${pathname === link.href ? "text-primary bg-primary/8" : "text-muted-foreground hover:text-foreground hover:bg-muted"}`}>
-                {link.label}
-              </Link>
-            ))}
-            {marketplace&&<Link href={nav?.language_learner?"/language-learning":"/language-learning/teachers"} className="rounded-md bg-blue-50 px-3 py-2 text-sm font-bold text-blue-800 dark:bg-blue-950 dark:text-blue-200">Language Learning</Link>}
-          </div>
-
-          <form onSubmit={handleSearch} className={marketplace?"hidden":"hidden md:flex flex-1 max-w-xs"}>
-            <div className="relative w-full">
-              <label className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium" htmlFor="desktop-search">Search</label>
-              <input id="desktop-search" type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search courses, tracks..." className="w-full h-9 pl-16 pr-3 text-sm rounded-lg border border-input bg-muted/50 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:bg-background transition-all duration-150" />
-            </div>
-          </form></>)}
-
-          <div className="flex items-center gap-2">
-            {!active&&marketplace&&<button type="button" onClick={()=>setShowSiteSearch(v=>!v)} aria-label="Search the platform" aria-expanded={showSiteSearch} className="grid size-10 place-items-center rounded-md hover:bg-muted"><Search aria-hidden size={18}/></button>}
-            {isAuthenticated && user ? (
-              <>
-                <NotificationBell key={user?.id + ":" + pathname + ":" + inbox} path={pathname} inbox={inbox} />
-
-                <div className="relative" onKeyDown={e=>{if(e.key==="Escape")setUserMenuOpen(false)}}>
-                  <span id="account-workspaces-hint" className="sr-only">Open your account menu and switch workspaces</span>
-                  <button title="Account and workspaces" aria-describedby="account-workspaces-hint" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen(!userMenuOpen)} className="flex items-center gap-2 p-1 rounded-lg hover:bg-muted transition-colors duration-150">
-                    <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-semibold overflow-hidden flex-shrink-0">
-                      {user.avatar_url ? (
-                        <Image src={user.avatar_url} alt={user.full_name} width={32} height={32} className="w-full h-full object-cover" />
-                      ) : (
-                        getInitials(user.full_name)
-                      )}
-                    </div>
-                    <svg className="hidden lg:block w-3.5 h-3.5 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                    </svg>
-                  </button>
-
-                  {userMenuOpen && (
-                    <>
-                      <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
-                      <div className="absolute max-h-[75vh] overflow-y-auto right-0 top-11 w-52 bg-background border border-border rounded-xl shadow-lg z-50 overflow-hidden animate-scale-in">
-                        <div className="px-4 py-3 border-b border-border">
-                          <p className="text-sm font-medium truncate">{user.full_name}</p>
-                          <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-                        </div>
-                        <div className="py-1">
-                          {links&&<nav aria-label="Switch workspace" className="border-b border-border p-2"><strong className="block px-2 pb-1 text-xs text-muted-foreground">Workspaces</strong>{!!nav?.departments?.length&&<Link href="/departments" className="block rounded px-2 py-2 text-sm hover:bg-muted" aria-current={pathname==="/departments"?"page":undefined} onClick={()=>setUserMenuOpen(false)}>Department workspace</Link>}{Object.entries(links).map(([name,href])=><Link key={href} aria-current={pathname===href?"page":undefined} className="block rounded px-2 py-2 text-sm hover:bg-muted" href={href} onClick={()=>setUserMenuOpen(false)}>{name}</Link>)}</nav>}
-                          {directory.isError&&<button type="button" onClick={()=>void directory.refetch()}>Reload workspaces</button>}
-                        </div>
-                        <div className="border-t border-border py-1">
-                          <strong className="block px-4 py-1 text-xs text-muted-foreground">Account settings</strong>
-                          <Link href="/settings/notifications" onClick={() => setUserMenuOpen(false)} className="flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors">Notification settings</Link>
-                          <Link href="/settings/privacy" onClick={() => setUserMenuOpen(false)} className="flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors">Privacy settings</Link>
-                          <button onClick={handleLogout} className="w-full flex items-center gap-2 px-4 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors">
-                            Sign out
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {!active&&<button onClick={() => setMobileOpen(!mobileOpen)} className="md:hidden p-2 rounded-lg hover:bg-muted transition-colors" aria-label="Menu">
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    {mobileOpen ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /> : <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />}
-                  </svg>
-                </button>}
-              </>
-            ) : (
-              <>
-                <Link href="/login" className="hidden sm:block px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors duration-150">
-                  Sign in
-                </Link>
-                <Link href="/register" className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary-600 transition-colors duration-150">
-                  Get started
-                </Link>
-                <button onClick={() => setMobileOpen(!mobileOpen)} className="sm:hidden p-2 rounded-lg hover:bg-muted transition-colors">
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    {mobileOpen ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /> : <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />}
-                  </svg>
-                </button>
-              </>
-            )}
-          </div>
+      <div className={styles.bar}>
+        <Link href="/" className={styles.logo} aria-label="T-Career home"><Brand/></Link>
+        {tools}
+        <button type="button" className={styles.menuButton} aria-label="Menu" title="Menu"
+          aria-controls="site-sections" aria-expanded={panel==="menu"} onClick={e=>toggle("menu",e.currentTarget)}>
+          {panel==="menu"?<X size={20}/>:<Menu size={20}/>}
+        </button>
+        <div id="site-sections" className={styles.links} data-open={panel==="menu"}>
+          {sections.map(({href,label,current})=>(
+            <Link key={href} href={href} prefetch={false} aria-current={current?"page":undefined}>{label}</Link>
+          ))}
+          {mine && <Link href="/instructor/courses" aria-current={path.startsWith("/instructor/courses")?"page":undefined}>My Courses</Link>}
+          {!user && !isLoading && <Link className={styles.mobileSignIn} href="/login">Sign in</Link>}
         </div>
-
-        {!active&&<div className={marketplace?(showSiteSearch?"pb-3":"hidden"):"md:hidden pb-3"}>
-          <form onSubmit={handleSearch}>
-            <div className="relative">
-              <label className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium" htmlFor="mobile-search">Search</label>
-              <input id="mobile-search" type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search courses, tracks..." className="w-full h-9 pl-16 pr-3 text-sm rounded-lg border border-input bg-muted/50 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:bg-background transition-all" />
+        <div className={styles.actions}>
+          {!tools && <button type="button" aria-label="Search the platform" title="Search the platform"
+            className={styles.icon} aria-expanded={panel==="search"} onClick={e=>toggle("search",e.currentTarget)}>
+            {panel==="search"?<X size={19}/>:<Search size={19}/>}
+          </button>}
+          {user ? <>
+            <div onFocus={()=>setPanel(null)} onPointerDown={()=>setPanel(null)}>
+              <NotificationBell key={user.id+":"+inbox} path={path} inbox={inbox}/>
             </div>
-          </form>
-        </div>}
-
-        {!active&&mobileOpen && (
-          <div className="md:hidden border-t border-border py-3 space-y-1 animate-slide-down">
-            {isAuthenticated && <p className="px-3 text-xs text-muted-foreground">Browse</p>}
-            {NAV_LINKS.map((link) => (
-              <Link key={link.href} href={link.href} onClick={() => setMobileOpen(false)} className="block px-3 py-2.5 rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
-                {link.label}
-              </Link>
-            ))}
-            {!isAuthenticated && (
-              <Link href="/login" onClick={() => setMobileOpen(false)} className="block px-3 py-2.5 rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
-                Sign in
-              </Link>
-            )}
-          </div>
-        )}
+            <button type="button" title="Account and workspaces" aria-label="Account and workspaces"
+              aria-expanded={panel==="account"} onClick={e=>toggle("account",e.currentTarget)} className={styles.account}>
+              <span className={styles.avatar}>{user.avatar_url?
+                <Image src={user.avatar_url} alt="" width={32} height={32}/>:getInitials(user.full_name)}</span>
+              <ChevronDown size={15} aria-hidden/>
+            </button>
+            {panel==="account" && <div className={styles.dropdown}>
+              <div className={styles.identity}>
+                <strong>{user.full_name}</strong>
+                <span>{user.email}</span>
+              </div>
+              <nav aria-label="Switch workspace">
+                {workspaces.length>0 && <strong>Workspaces</strong>}
+                {workspaces.map(([label,href])=><Link key={label} href={href} prefetch={false}
+                  aria-current={path===href?"page":current===label?"location":undefined}>{label}</Link>)}
+                {directory.isError && <button type="button" onClick={()=>void directory.refetch()}>Reload workspaces</button>}
+              </nav>
+              <div>
+                <strong>Account settings</strong>
+                {accountLinks.map(([label,href])=><Link key={href} href={href} aria-current={path===href?"page":undefined}>{label}</Link>)}
+              </div>
+              <button type="button" className="text-destructive" disabled={logoutPending} onClick={handleLogout}>
+                <LogOut size={16} aria-hidden/>Sign out
+              </button>
+            </div>}
+          </>:!isLoading && <>
+            <Link className={styles.signIn} href="/login">Sign in</Link>
+            <Link className={styles.join} href="/register">Get started</Link>
+          </>}
+        </div>
+        {panel==="search" && <form role="search" className={styles.search} onSubmit={e=>{
+          e.preventDefault();
+          const term=search.current?.value.trim();
+          if(!term)return;
+          router.push("/search?q="+encodeURIComponent(term));
+          setPanel(null);
+        }}>
+          <label htmlFor="site-search" className="font-medium">Search<FieldMark required={true}/></label>
+          <input ref={search} id="site-search" type="search" required placeholder="Search courses, tracks..."/>
+          <button type="submit" className={styles.icon} aria-label="Submit search" title="Submit search"><ArrowRight size={18}/></button>
+        </form>}
       </div>
     </nav>
   );
