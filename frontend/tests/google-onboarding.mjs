@@ -17,19 +17,21 @@ try {
     ["recruiter", "Organisation", "/recruiter/dashboard"],
   ]) {
     for (const register of [true, false]) {
-      const page = await browser.newPage();
+      const page = await browser.newPage({viewport: {width:1280, height:600}, locale:"fr-FR"});
       page.setDefaultTimeout(10000);
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
-        if (url.href === "https://accounts.google.com/gsi/client") {
+        if (url.href === "https://accounts.google.com/gsi/client?hl=en") {
           return route.fulfill({contentType:"text/javascript", body:`
             window.google = { accounts: { id: {
               initialize(options) {
                 if (this.callback) throw new Error("Google SDK initialized twice");
                 this.callback = options.callback;
               },
-              renderButton(target, {state}) {
+              renderButton(target, {state, locale}) {
+                if (locale !== "en") throw new Error("English interface needs an English Google button");
                 const button = document.createElement("button");
+                button.style.height = "40px";
                 button.textContent = "Test Google callback";
                 button.onclick = () => this.callback({state, credential: ${JSON.stringify(credentials[role])}});
                 if (!this.firstClick) this.firstClick = button.onclick;
@@ -46,11 +48,15 @@ try {
         return route.fulfill({response});
       });
       await page.goto(origin + "/login");
+      await page.getByText("Test Google callback").waitFor();
+      const fitsHeight = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
+      assert.ok(await fitsHeight(), "Full login including registration link must fit a short laptop viewport");
       if (register) {
-        await page.getByText("Test Google callback").waitFor();
+        await page.setViewportSize({width:1280, height:720});
         await page.getByRole("link", {name:"Create an account"}).click();
         await page.getByRole("radio", {name: label}).check();
         await page.getByText("Test Google callback").waitFor();
+        assert.ok(await fitsHeight(), "Registration should fit at 1280x720");
         // The login button's late response must not register the current form.
         await page.evaluate(() => window.google.accounts.id.firstClick());
       }

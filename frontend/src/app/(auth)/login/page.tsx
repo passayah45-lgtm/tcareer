@@ -69,7 +69,7 @@ function LoginForm() {
           </div>
           <h2>Learn today. Build tomorrow.</h2>
           <p>Develop your skills, learn languages and connect with career opportunities.</p>
-          <Link href="/" className={styles.back} aria-label="Back to home" title="Back to home"><ArrowLeft /></Link>
+          <Link href="/" className={styles.back}><ArrowLeft size={16} aria-hidden="true" />Back to home</Link>
         </div>
         <section className={styles.signIn} aria-labelledby="login-title">
           <h1 id="login-title">Welcome back</h1>

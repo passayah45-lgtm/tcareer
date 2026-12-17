@@ -11,12 +11,13 @@ import { useEffect, useRef, useState } from "react";
 import styles from "../auth.module.css";
 
 const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
+const locale = "en";
 const configured = clientId && /^\d+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.test(clientId);
 
 type Identity = {
   initialize(options: { client_id: string; ux_mode: "popup"; callback: (response: { credential?: string; state?: string }) => void }): void;
   renderButton(element: HTMLElement, options: {
-    type: "standard"; size: "large"; theme: "outline"; text: "continue_with"; width: number; state: string;
+    type: "standard"; size: "large"; theme: "outline"; text: "continue_with"; locale: string; width: number; state: string;
   }): void;
 };
 
@@ -89,7 +90,7 @@ export function GoogleLogin({ busy, setPending, getRole, remember }: {
       if (!width || previous === width) return;
       previous = width;
       element.replaceChildren();
-      sdk.renderButton(element, { type: "standard", size: "large", theme: "outline", text: "continue_with", width, state });
+      sdk.renderButton(element, { type: "standard", size: "large", theme: "outline", text: "continue_with", locale, width, state });
       setRendered(element.childElementCount > 0);
     });
     observer.observe(element);
@@ -99,7 +100,7 @@ export function GoogleLogin({ busy, setPending, getRole, remember }: {
   if (!configured || failed) return null;
   return (
     <>
-      <Script src="https://accounts.google.com/gsi/client" onReady={() => setReady(true)}
+      <Script src={`https://accounts.google.com/gsi/client?hl=${locale}`} onReady={() => setReady(true)}
         onError={() => setFailed(true)} />
       {getRole && rendered && <p className={styles.separator}>or</p>}
       <div className={styles.google} ref={mount} inert={busy} />
