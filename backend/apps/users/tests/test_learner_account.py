@@ -119,6 +119,80 @@ def test_photos_fail_closed_and_are_private(learner, settings, tmp_path, django_
     assert owner.get(PHOTO).status_code == 404 and not list(tmp_path.rglob("*.jpg"))
 
 
+def test_vps_requires_separate_mounts_and_preserves_other_storage(learner, settings, monkeypatch):
+    from apps.profiles import learner_photos as photos
+    settings.LEARNER_PHOTO_VPS = True
+    settings.OBJECT_STORAGE_PAUSED = True
+    monkeypatch.setattr(photos.vps, "mounted", lambda: False)
+    owner = client(learner)
+    assert not owner.get(PROFILE).data["photo_available"]
+    assert owner.put(PHOTO, {"photo": image()}).status_code == 503
+    monkeypatch.setattr(photos.vps, "ready", lambda: True)
+    assert photos.available()
+    settings.LEARNER_PHOTO_STORAGE_VERIFIED = True
+    assert not photos.available()
+    settings.LEARNER_PHOTO_STORAGE_VERIFIED = False
+    settings.OBJECT_STORAGE_PAUSED = False
+    assert not photos.available()
+    settings.LEARNER_PHOTO_VPS = False
+    settings.LEARNER_PHOTO_STORAGE_VERIFIED = True
+    settings.AWS_S3_BUCKET_NAME = "media"
+    settings.AWS_S3_VERIFICATION_BUCKET = "private"
+    assert photos.available()
+    with pytest.raises(photos.PermissionDenied):
+        photos.storage("read", learner.pk, f"vps-learner-photos/{learner.pk}/{'a'*32}.jpg")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux private mount permissions")
+def test_encrypted_vps_lifecycle(learner, settings, tmp_path, monkeypatch, django_capture_on_commit_callbacks):
+    from apps.profiles import learner_photos as photos
+    files = photos.vps
+    settings.LEARNER_PHOTO_VPS = True
+    settings.OBJECT_STORAGE_PAUSED = True
+    root, key = tmp_path/"objects", tmp_path/"key"
+    root.mkdir(mode=0o700)
+    key.write_bytes(secrets.token_bytes(32))
+    key.chmod(0o400)
+    monkeypatch.setattr(files, "ROOT", root)
+    monkeypatch.setattr(files, "KEY", key)
+    monkeypatch.setattr(files, "mounted", lambda: True)
+    monkeypatch.setattr(files, "RESERVE", 0)
+    owner = client(learner)
+    other = client(UserFactory(role="student"))
+    assert owner.get(PROFILE).data["photo_available"]
+    assert owner.put(PHOTO, {"photo": [image(),image()]}).status_code == 400
+    assert owner.put(PHOTO, {"photo": image()}).status_code == 200
+    first, = root.iterdir()
+    ciphertext = first.read_bytes()
+    response = owner.get(PHOTO)
+    assert response.status_code == 200 and response["X-Content-Type-Options"] == "nosniff"
+    assert {directive.strip() for directive in response["Cache-Control"].split(",")} == {
+        "private", "no-store", "max-age=0", "no-cache", "must-revalidate",
+    }
+    assert response.content.startswith(b"\xff\xd8") and response.content not in ciphertext
+    assert first.stat().st_mode & 0o777 == 0o600
+    assert other.get(PHOTO).status_code == 404
+    assert other.put(PHOTO, {"photo": image()}).status_code == 200
+    second, = [path for path in root.iterdir() if path != first]
+    first.write_bytes(second.read_bytes())
+    assert owner.get(PHOTO).status_code == 503
+    first.write_bytes(ciphertext)
+    root.chmod(0o755)
+    assert owner.get(PHOTO).status_code == 503
+    root.chmod(0o700)
+    with monkeypatch.context() as low:
+        low.setattr(files, "RESERVE", 2**60)
+        assert owner.put(PHOTO, {"photo": image()}).status_code == 503
+        assert owner.get(PHOTO).content == response.content
+    with django_capture_on_commit_callbacks(execute=True):
+        assert owner.put(PHOTO, {"photo": image()}).status_code == 200
+    assert not first.exists() and len(list(root.iterdir())) == 2
+    with django_capture_on_commit_callbacks(execute=True):
+        assert owner.delete(PHOTO).status_code == 200
+    assert list(root.iterdir()) == [second] and other.get(PHOTO).status_code == 200
+    assert owner.get(PHOTO).status_code == 404
+
+
 def test_email_requires_both_inboxes_and_preserves_google(learner):
     owner = client(learner)
     previous = learner.email
