@@ -80,9 +80,11 @@ def digest(salt, value):
 @sensitive_variables()
 def issue_codes(state):
     codes = [f"{i}-" + secrets.token_hex(16) for i in range(8)]
-    salt = secrets.token_bytes(16)
-    state["salt"] = salt.hex()
-    state["codes"] = {code[:1]: digest(salt, code) for code in codes}
+    state.pop("salt", None)
+    state["codes"] = {}
+    for code in codes:
+        salt = secrets.token_bytes(16)
+        state["codes"][code[0]] = {"salt": salt.hex(), "digest": digest(salt, code)}
     return codes
 
 
@@ -90,8 +92,14 @@ def issue_codes(state):
 def consume(state, code):
     require(isinstance(code, str) and code.isascii() and len(code) == 34 and code[1] == "-")
     marker = code[0]
-    require(marker in state["codes"] and hmac.compare_digest(
-        state["codes"][marker], digest(bytes.fromhex(state["salt"]), code)))
+    entry = state["codes"].get(marker)
+    if isinstance(entry, str):
+        # Existing sealed ceremonies must still be able to finish without reissuing codes.
+        salt, expected = state["salt"], entry
+    else:
+        require(isinstance(entry, dict))
+        salt, expected = entry["salt"], entry["digest"]
+    require(hmac.compare_digest(expected, digest(bytes.fromhex(salt), code)))
     del state["codes"][marker]
 
 

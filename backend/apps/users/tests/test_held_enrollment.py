@@ -41,6 +41,31 @@ pytestmark = pytest.mark.django_db
 ORIGIN = "https://tcareerjobs.com"
 
 
+def test_offline_codes_use_distinct_salts_and_are_spent_individually():
+    state = {}
+    codes = service.issue_codes(state)
+    assert len({row["salt"] for row in state["codes"].values()}) == 8
+    assert "salt" not in state
+    with pytest.raises(PermissionDenied):
+        service.consume(state, "0" + codes[1][1:])
+    assert len(state["codes"]) == 8
+    service.consume(state, codes[0])
+    with pytest.raises(PermissionDenied):
+        service.consume(state, codes[0])
+    service.consume(state, codes[1])
+    assert set(state["codes"]) == set("234567")
+
+
+def test_existing_sealed_code_is_usable_only_once():
+    salt = secrets.token_bytes(16)
+    code = "4-" + secrets.token_hex(16)
+    state = {"salt": salt.hex(), "codes": {"4": service.digest(salt, code)}}
+    service.consume(state, code)
+    with pytest.raises(PermissionDenied):
+        service.consume(state, code)
+    assert not state["codes"]
+
+
 class Device:
     def __init__(self):
         self.key = ec.generate_private_key(ec.SECP256R1())
