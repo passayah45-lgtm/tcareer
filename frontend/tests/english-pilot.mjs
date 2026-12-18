@@ -253,7 +253,7 @@ export async function englishPilot(browser,origin,mode="english-pilot") {
       await page.getByRole("link",{name:"Pilot Teacher",exact:true}).waitFor();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       await login(page,"/language-learning/placement",process.env.TCAREER_TEST_EMAIL,process.env.TCAREER_TEST_PASSWORD);
-      await page.getByRole("button",{name:"Start placement"}).click();
+      await page.getByRole("button",{name:"Start assessment"}).click();
       for(const skill of ["grammar","vocabulary","reading"]) await page.locator('input[name="'+skill+'"]').first().check();
       await page.getByRole("button",{name:"Submit answers"}).click();
       await page.getByRole("heading",{name:"Provisional level: A2"}).waitFor();
