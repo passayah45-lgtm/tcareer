@@ -47,6 +47,24 @@ def alerts():
     return EmailDelivery.objects.filter(operator_event__isnull=False)
 
 
+def test_schema_rollback_preserves_operator_event_history(founder, roster):
+    from importlib import import_module
+    from django.apps import apps
+    from django.db import connection
+    from django.db.migrations.exceptions import IrreversibleError
+
+    guard = import_module("apps.notifications.migrations.0016_operator_event").protect_event_history
+    editor = connection.schema_editor()
+    guard(apps, editor)
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    for state in ("pending", "retrying", "sent", "failed", "cancelled"):
+        alerts().filter(pk=item.pk).update(status=state)
+        with pytest.raises(IrreversibleError):
+            guard(apps, editor)
+        assert alerts().get().operator_event == item.operator_event
+
+
 def test_controlled_users_never_count_as_customer_registrations(founder, roster):
     for user in User.objects.all():
         registration(user, "email")
