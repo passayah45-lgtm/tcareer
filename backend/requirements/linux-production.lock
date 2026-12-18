@@ -592,6 +592,8 @@ djangorestframework-simplejwt==5.5.1 \
 drf-spectacular==0.30.0 \
     --hash=sha256:006cf5921ebe20a9bd24f7c846261ebbf78780be5961b0d6e87afaa82afd62ff \
     --hash=sha256:53e79e7ba00e240441b63c32273754a5368e4c2ab44a19f2595277cc1cd559c9
+fido2==2.3.0 \
+    --hash=sha256:5fccd1751dcee50a27c2d437c5469b92eaaabc85611a7b63eb51e605247014ad
 fonttools==4.69.1 \
     --hash=sha256:017ef6361db599dd1f16c6508cc929607d690abdb66824997582819a21457b9d \
     --hash=sha256:02f39e7bafb18cdf77aa918501d8176c7abb085cf5caa8c6700daf37f80405a3 \

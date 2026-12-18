@@ -202,6 +202,18 @@ class OAuthAccount(BaseModel):
         return f"{self.provider}:{self.provider_uid} -> {self.user.email}"
 
 
+class HeldEnrollment(models.Model):
+    """Encrypted staging only. Neither a role nor a login credential store."""
+
+    owner = models.OneToOneField(User, primary_key=True, on_delete=models.PROTECT, related_name="+")
+    sealed = models.BinaryField(editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "held_admin_enrollment"
+        default_permissions = ()
+
+
 class UserPrivacySettings(BaseModel):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="privacy_settings")
     public_profile = models.BooleanField(default=True, db_index=True)
