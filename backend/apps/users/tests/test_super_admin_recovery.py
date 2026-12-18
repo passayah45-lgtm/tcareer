@@ -1,4 +1,4 @@
-"""The public reset flow cannot stand in for supervised Super Admin recovery."""
+"""The public reset flow cannot stand in for privileged account recovery."""
 import secrets
 from unittest.mock import patch
 
@@ -11,10 +11,14 @@ from tasks.email import send_password_reset_email
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("privileges", [{"is_superuser": True}, {"role": "super_admin"}])
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("privileges", [
+    {"is_superuser": True}, {"role": "super_admin"}, {"role": "platform_admin"}, {"role": "admin"},
+])
 def test_no_email_reset_even_with_queued_or_previously_issued_token(
-    privileges, django_capture_on_commit_callbacks
+    privileges, django_capture_on_commit_callbacks, held, settings
 ):
+    settings.CORE_PRIVILEGE_HOLD = held
     user = UserFactory()
     original = user.password
     token = PasswordResetToken.create_for_user(user)
@@ -45,8 +49,9 @@ def test_no_email_reset_even_with_queued_or_previously_issued_token(
 
 
 @pytest.mark.django_db
-def test_learner_reset_message_still_goes_to_login_email(django_capture_on_commit_callbacks):
-    user = UserFactory()
+@pytest.mark.parametrize("role", ["student", "instructor", "recruiter"])
+def test_ordinary_reset_message_still_goes_to_login_email(django_capture_on_commit_callbacks, role):
+    user = UserFactory(role=role)
     with patch.object(send_password_reset_email, "delay") as dispatch:
         with django_capture_on_commit_callbacks(execute=True):
             response = APIClient().post("/api/v1/auth/forgot-password/", {"email": user.email}, format="json")

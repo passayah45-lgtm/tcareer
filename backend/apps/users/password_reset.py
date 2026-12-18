@@ -7,9 +7,11 @@ from common.models import BaseModel
 
 
 def allows_email_reset(user):
-    # Login email is not sufficient recovery proof for a Super Admin,
-    # even while privileges are suspended or awaiting verification.
-    return user.is_active and not user.is_superuser and user.role != "super_admin"
+    # Use the underlying classification: a temporary hold must not turn
+    # an administrator into an ordinary email-recovery account.
+    from common.permission_service import PRIVILEGED_PLATFORM_ROLES
+
+    return user.is_active and not user.is_superuser and user.role not in PRIVILEGED_PLATFORM_ROLES
 
 
 class PasswordResetToken(BaseModel):
