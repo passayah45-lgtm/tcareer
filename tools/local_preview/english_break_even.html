@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:; form-action 'none'; base-uri 'none'">
+<title>English break-even | T-Career</title>
+<style>
+:root{color-scheme:light dark;--ink:#0c2950;--muted:#49607a;--line:#cad4df;--page:#f5f8fb;--paper:white;--red:#b31e2d}
+@media(prefers-color-scheme:dark){:root{--ink:#edf4ff;--muted:#bccde1;--line:#52647a;--page:#101925;--paper:#182738;--red:#ff979f}}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1100px;padding:22px 28px 42px;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header,dt,dd{display:flex;align-items:center;gap:10px}
+header{border-bottom:2px solid #d99d20;padding-bottom:13px;font-size:20px;font-weight:700}
+header small{margin-left:auto;color:var(--muted);font-size:14px}
+main{display:grid;grid-template-columns:1.55fr 1fr;gap:30px;align-items:start}
+h1{margin:22px 0 6px;font-size:28px}
+p{margin:0 0 15px;color:var(--muted);font-size:14px}
+fieldset{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;border:none;min-width:0;margin:0 0 18px;padding:0}
+legend,h2{font-size:18px;font-weight:700;padding:0;margin:0 0 12px}
+label{display:flex;flex-direction:column;font-size:14px;font-weight:600}
+label span{margin-bottom:6px}
+b,em{color:var(--red)}
+em{font-style:normal;font-size:13px}
+input{width:100%;min-width:0;height:44px;margin-top:auto;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:inherit;padding:8px 12px;font:inherit;font-variant-numeric:tabular-nums}
+input:focus{outline:3px solid #518cea;outline-offset:2px}
+input[aria-invalid=true]{border:2px solid var(--red)}
+section{background:var(--paper);border:1px solid var(--line);border-top:4px solid #d99d20;border-radius:8px;padding:22px;min-width:0}
+dl{margin:0 0 16px}
+dt{color:var(--muted);font-size:14px}
+dd{margin:3px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:20px;font-weight:700;overflow-wrap:anywhere}
+#result{font-weight:700;color:var(--ink)}
+@media(max-width:840px){main{grid-template-columns:1fr;gap:6px}}
+@media(max-width:540px){body{padding:16px}fieldset{grid-template-columns:1fr}header small{font-size:12px}h1{font-size:24px}}
+</style>
+<header><img width="40" height="40" alt="" src="../../frontend/public/brand/tcareer.png">T-Career<small>English &middot; Planning only</small></header>
+<h1>Monthly break-even</h1>
+<p>One lesson or a fully delivered package. Whole GNF, platform share only. <b>*</b> Required fields</p>
+<main>
+<form autocomplete="off">
+<fieldset id="fixed"><legend>Operating expenses</legend></fieldset>
+<fieldset id="sales"><legend>Lesson or package</legend></fieldset>
+<fieldset id="work"><legend>Delivery &amp; availability</legend></fieldset>
+</form>
+<section aria-live="polite" aria-atomic="true">
+<h2>Monthly estimate</h2>
+<dl>
+<dt>Fixed expenses and free trial costs</dt><dd id="cost"></dd>
+<dt>Contribution per delivered hour</dt><dd id="margin"></dd>
+<dt>Whole sales to break even</dt><dd id="salesNeeded"></dd>
+<dt>Regular hours to deliver</dt><dd id="hours"></dd>
+<dt>Available regular hours</dt><dd id="capacity"></dd>
+</dl>
+<p id="result"></p>
+<p>16 hours/week averaged over 52 weeks. Trials are free and take 30 minutes. Regular lessons take one hour. Capacity excludes no-shows and breaks only if included in reserved hours.</p>
+<p>Processing fees apply to gross sales. Instructor earnings and undelivered balances are excluded. Estimates use unrounded amounts.</p>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const fields = [
+  ['fixed','vps','Monthly VPS share (GNF)'],
+  ['fixed','domain','Annual domain renewal (GNF)'],
+  ['fixed','other','Other fixed costs/month (GNF)'],
+  ['fixed','reserve','Monthly contingency (GNF)'],
+  ['sales','gross','Gross price per sale (GNF)',1],
+  ['sales','size','Lessons per sale',1,1000,1],
+  ['sales','share','Platform share (%)',0,100],
+  ['sales','rate','Processing rate (%)',0,100],
+  ['sales','fee','Fixed fee per sale (GNF)'],
+  ['sales','variable','Other cost per regular hour (GNF)'],
+  ['work','trials','Free trials/month',0,138],
+  ['work','trialCost','Cost per free trial (GNF)'],
+  ['work','reserved','Non-teaching hours/month',0,69]
+];
+for (const [group,id,title,min=0,max=10000000000,initial=''] of fields) {
+  const label = document.createElement('label');
+  label.htmlFor = id;
+  label.innerHTML = '<span>'+title+' <b aria-hidden="true">*</b></span>'+
+    '<input type="number" required id="'+id+'" min="'+min+'" max="'+max+'" step="'+
+    (max===100?'0.01':'1')+'" value="'+initial+'" aria-describedby="'+id+'Error">'+
+    '<em id="'+id+'Error"></em>';
+  el(group).append(label);
+  el(id).addEventListener('blur', () => {el(id).dataset.visited='yes'; update()});
+}
+const fmt = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+function update(){
+  const v={};
+  for (const [,id] of fields){
+    const input=el(id);
+    const error=!input.validity.valid && (input.dataset.visited || !input.validity.valueMissing);
+    el(id+'Error').textContent=error?input.validationMessage:'';
+    input.setAttribute('aria-invalid',String(Boolean(error)));
+    v[id]=input.validity.valid?input.valueAsNumber:NaN;
+  }
+  const display = (id,n,unit='') => el(id).textContent=Number.isFinite(n)?fmt.format(n)+unit:'Not calculated';
+  const annual=12*(v.vps+v.other+v.reserve+v.trials*v.trialCost)+v.domain;
+  const cost=annual/12;
+  // Keep the sale margin in ten-thousandths to avoid cancellation at fee boundaries.
+  const netUnits=v.gross*(Math.round(v.share*100)-Math.round(v.rate*100))-10000*(v.fee+v.variable*v.size);
+  const net=netUnits/10000;
+  const available=Math.floor(16*52/12-v.trials/2-v.reserved);
+  const sales=netUnits>0 && Number.isFinite(annual)?
+    Number((BigInt(annual)*10000n+12n*BigInt(netUnits)-1n)/(12n*BigInt(netUnits))):NaN;
+  display('cost',cost,' GNF');
+  display('margin',net/v.size,' GNF');
+  display('capacity',Math.max(0,available));
+  display('salesNeeded',sales);
+  display('hours',sales*v.size);
+  el('result').textContent=available<0?'Trials and reserved time exceed capacity.':
+    net<=0?'No positive contribution at these terms.':
+    !Number.isFinite(sales+available)?'Enter the missing amounts, including any confirmed zeros.':
+    sales*v.size>available?'Above available teaching time.':'Within the modelled hours, subject to scheduling.';
+}
+document.querySelector('form').addEventListener('submit',e=>e.preventDefault());
+document.querySelector('form').addEventListener('input',update);
+update();
+</script>
+</html>
