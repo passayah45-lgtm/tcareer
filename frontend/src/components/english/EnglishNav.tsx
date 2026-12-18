@@ -19,7 +19,7 @@ export function EnglishNav(){
  const programme=useProgramme();
  const teacher=active?.name==="Language teaching",base=teacher?T:L;
  const top:Item[]=teacher?[[T+"/dashboard","Teaching dashboard",LayoutDashboard],[T+"/lessons","Lessons",CalendarDays],[T+"/preparation","Preparation",NotebookPen],[T+"/availability","Availability",CalendarDays]]:
- [[L,"English learning",GraduationCap],[L+"/teachers","Find a teacher",Users],[L+"/placement",path===L?"English placement":"Placement",ClipboardCheck],[L+"/placement/history",path===L?"My placement results":"My results",ListChecks]];
+ [[L,"English learning",GraduationCap],[L+"/teachers","Find a teacher",Users],[L+"/placement","Assess yourself",ClipboardCheck],[L+"/placement/history","My results",ListChecks]];
  const more:Item[]=teacher?[[T,"Teaching offer",PanelTop],[T+"/reviews","Teacher reviews",Star],[T+"/progress","Teaching records",History]]:
  [[L+"/courses","English courses",BookOpen],[L+"/practice","Independent practice",NotebookPen],...(nav?.language_learner?[[L+"/dashboard","Lesson dashboard",LayoutDashboard],[L+"/lessons","My lessons",CalendarDays],[L+"/plan","Learning plan",Waypoints],[L+"/continue","Continue learning",Compass],[L+"/practice/history","Practice history",History],[L+"/progress","Learning records",History],[L+"/reviews","Teacher reviews",Star]] as Item[]:[])];
  if(process.env.NEXT_PUBLIC_L10_DEMO==="1"&&(teacher||nav?.language_learner))more.push([base+"/packages",teacher?"Regular lesson offers":"My lesson packages",BookOpen]);

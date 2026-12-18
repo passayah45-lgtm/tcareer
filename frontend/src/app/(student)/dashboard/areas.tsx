@@ -104,7 +104,7 @@ function EnglishEvidence({d}:Props) {
     {c&&!c.unavailable&&<Row icon={LibraryBig} href={lang+"/plan"} title={c.title}
       note={c.finished+" of "+c.total+" modules complete"+(c.newer?" · Updated edition available":"")}/>}
     <ProgrammeStep d={d}/>
-    <Row icon={ListChecks} href={placement} title={e.placement_id?"Provisional placement: "+e.suggested:"Take English placement"}
+    <Row icon={ListChecks} href={placement} title={e.placement_id?"Provisional level: "+e.suggested:"Assess yourself"}
       note={e.placement_id?"Assessed: "+e.measured.join(", ")+". Not assessed: "+e.unmeasured.join(", "):"Check grammar, vocabulary and reading"}/>
     <Row icon={Clock3} href={lang+"/progress"} title="Recorded classroom time"
       note={e.verified_seconds===null?"No verified connection intervals":Math.floor(e.verified_seconds/60)+" min "+e.verified_seconds%60+" sec · Verified learner connection"}/>

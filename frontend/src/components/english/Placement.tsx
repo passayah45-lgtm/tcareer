@@ -9,7 +9,7 @@ import * as api from "@/lib/api/english.api";
 import {Shell,Failure,Pager,button,textLink,queryPolicy,titleCase} from "./Shell";
 
 const base="/language-learning/placement";
-export function Placement(){return <Shell title="English placement" role="student"><Start/></Shell>;}
+export function Placement(){return <Shell title="Assess yourself" role="student"><Start/></Shell>;}
 function Start(){
   const user=useAuthStore(s=>s.user);
   const router=useRouter();
@@ -27,22 +27,22 @@ function Start(){
   }
   return <div className="max-w-2xl space-y-5"><p>Explore your starting point in English grammar, vocabulary and reading. Your result is private and provisional, not a certificate.</p>
     <p className="border-l-2 border-border pl-4 text-sm">Listening, speaking, writing and pronunciation are not assessed.</p>
-    <div className="flex flex-wrap items-center gap-4"><button disabled={busy} onClick={begin} className={button}>{busy?"Starting...":"Start placement"}</button>
+    <div className="flex flex-wrap items-center gap-4"><button disabled={busy} onClick={begin} className={button}>{busy?"Starting...":"Start assessment"}</button>
     <Link href={base+"/history"} className={textLink}>View my attempts</Link></div>{!!error&&<Failure error={error}/>}</div>;
 }
-export function History(){return <Shell title="My placement history" role="student"><HistoryList/></Shell>;}
+export function History(){return <Shell title="My assessment history" role="student"><HistoryList/></Shell>;}
 function HistoryList(){
   const user=useAuthStore(s=>s.user),[p,setPage]=useState(1);
   const q=useQuery({queryKey:["placement-history",user?.id,p],queryFn:()=>api.attempts(p),...queryPolicy});
   if(q.isPending)return <p role="status">Loading attempts...</p>;
   if(q.isError)return <Failure error={q.error} retry={q.refetch}/>;
-  return <><Link href={base} className={textLink}>New placement</Link>{!q.data.count?<p className="mt-5">You have no placement attempts yet.</p>:
+  return <><Link href={base} className={textLink}>Assess yourself</Link>{!q.data.count?<p className="mt-5">You have no assessment attempts yet.</p>:
     <ul className="mt-4 divide-y divide-border">{q.data.rows.map(a=><li key={a.id} className="py-4"><Link className={textLink} href={base+"/"+a.id}>
       {a.result?"Provisional level: "+a.result.provisional_level:a.available?"Resume assessment":"Closed assessment"}</Link>
       <p className="text-sm text-muted-foreground">{new Date(a.started_at).toLocaleString()} &middot; Version {a.version}</p></li>)}</ul>}
     <Pager page={p} set={setPage} count={q.data.count}/></>;
 }
-export function AttemptPage({id}:{id:string}){return <Shell title="Placement assessment" role="student"><AttemptView key={id} id={id}/></Shell>;}
+export function AttemptPage({id}:{id:string}){return <Shell title="Assess yourself" role="student"><AttemptView key={id} id={id}/></Shell>;}
 function AttemptView({id}:{id:string}){
   const user=useAuthStore(s=>s.user);
   const q=useQuery({queryKey:["placement-attempt",user?.id,id],queryFn:()=>api.attempt(id),...queryPolicy});
