@@ -1,17 +1,15 @@
 """Staff changes use existing account, appointment and department authority only."""
-from datetime import timedelta
 from uuid import uuid4
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
-from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from common.english import conflict
 from . import governance as g
-from .staff_access import highest, verified
+from .staff_access import highest, identity_decisions, verified
 from .staff_models import StaffAppointment as Post, StaffRequest as Request
 
 
@@ -394,13 +392,11 @@ def decide(actor,pk,action,reason):
 
 def current_leaders(posts):
     """Bulk equivalent of verified() for the leadership directory."""
-    proof = g.StaffIdentityDecision.objects.filter(
-        holder_id=OuterRef("holder_id"),local_qa=bool(getattr(settings,"CLASSROOM_LOCAL",False))
-    ).order_by("-created_at","-pk")
+    proof = identity_decisions(OuterRef("holder_id"))
     acting = Request.objects.filter(appointment_id=OuterRef("pk"),kind="acting",state="executed")
     return posts.filter(role__in=g.LEADS,source="appointment",holder__is_email_verified=True).exclude(
         holder__role="internal",accepted_at=None
-    ).annotate(latest=Subquery(proof.values("status")[:1]),acting=Exists(acting)).filter(latest="verified")
+    ).filter(Subquery(proof.values("unambiguous_approval")[:1])).annotate(acting=Exists(acting))
 
 
 def visible_requests(rows, actor, *, executive):
