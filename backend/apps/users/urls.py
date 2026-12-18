@@ -1,5 +1,7 @@
+from django.db import transaction
 from django.urls import path
 from . import learner_account, views
+from .held_api import EnrollmentView
 
 app_name = "users"
 
@@ -10,6 +12,8 @@ urlpatterns = [
     path("logout/", views.logout, name="logout"),
     path("google/", views.google_auth, name="google-auth"),
     path("me/", views.me, name="me"),
+    path("me/security-enrollment/", transaction.non_atomic_requests(EnrollmentView.as_view()),
+         name="held-enrollment"),
     path("me/update/", views.update_profile, name="update-profile"),
     path("me/learner/", learner_account.MyProfile.as_view(), name="learner-profile"),
     path("me/photo/", learner_account.MyPhoto.as_view(), name="learner-photo"),

@@ -1,4 +1,4 @@
-"""Restricted owner enrollment staging. No URL, access grant, reset or role mutation."""
+"""Restricted owner enrollment staging. No access grant, reset or role mutation."""
 import base64
 import hashlib
 import hmac
@@ -54,7 +54,7 @@ def server(origin):
     )
 
 
-def receipt(proof, policy, user, sid, action, version, now):
+def receipt(proof, policy, user, sid, action, version, now, nonce):
     # The reviewed issuer must verify the pinned installation and recovery contact.
     # No self-asserted request field, staff role or previous lab receipt substitutes.
     claims = jwt.decode(
@@ -64,7 +64,7 @@ def receipt(proof, policy, user, sid, action, version, now):
     auth, issued, expires = (claims[k] for k in ("auth_time", "iat", "exp"))
     require(all(type(v) is int for v in (auth, issued, expires))
             and now-300 <= auth <= issued <= now < expires <= issued+120)
-    require(claims.get("sub") == str(user.pk) and claims.get("sid") == sid
+    require(claims.get("nonce") == nonce and claims.get("sub") == str(user.pk) and claims.get("sid") == sid
             and claims.get("action") == action and type(claims.get("version")) is int
             and claims["version"] == version and claims.get("binding") == policy["binding"]
             and claims.get("origin") == policy["origin"]
@@ -116,7 +116,8 @@ def advance(state, rp, user, sid, now, action, password, response, code):
         state.update(handle=secrets.token_hex(32), sid=sid, keys=[], deadline=now+900)
         return challenge(state, rp, now, "register")
     if action == "recheck":
-        require(state["step"] == "waiting" and now >= state["ready"] and password
+        require(state["step"] == "waiting" and now >= state["ready"]
+                and sid != state["initial_session"] and password
                 and check_password(password, user.password))
         state.update(sid=sid, deadline=now+300)
         return challenge(state, rp, now, "verify_recovery")
@@ -163,13 +164,13 @@ def advance(state, rp, user, sid, now, action, password, response, code):
         return {"recovery_codes": issue_codes(state)}
     require(action == "confirm_codes")
     consume(state, code)
-    state.update(step="waiting", ready=now+WAIT)
+    state.update(step="waiting", ready=now+WAIT, initial_session=sid)
     del state["sid"]
     return "waiting"
 
 
 @sensitive_variables()
-def stage(access, proof, action, *, password="", response=None, code=""):
+def stage(access, action, *, issuer, password="", response=None, code=""):
     """Caller supplies authenticated session and a fresh signed operation receipt.
 
     No settings are installed by default. Versioned receipts must come from an
@@ -177,7 +178,7 @@ def stage(access, proof, action, *, password="", response=None, code=""):
     """
     policy = getattr(settings, "HELD_MFA_POLICY", None)
     require(held() and not getattr(settings, "FREE_PILOT", False) and isinstance(policy, dict)
-            and action in ACTIONS and all(policy.get(k) for k in (
+            and (action in ACTIONS or action == "status") and all(policy.get(k) for k in (
                 "owner", "created", "binding", "origin", "public_key", "issuer", "key")))
     require(isinstance(policy["key"], bytes) and len(policy["key"]) == 32)
     rp = server(policy["origin"])
@@ -203,10 +204,29 @@ def stage(access, proof, action, *, password="", response=None, code=""):
             state = dict(step="new", version=0, errors=0, locked=0)
         now = int(time.time())
         require(now >= state["locked"])
+        if action == "status":
+            # No credential, challenge or enrollment identifier is ever reissued.
+            step = state["step"]
+            if step == "verified_inactive":
+                return step
+            if step == "waiting" or (step == "verify_recovery" and now >= state["until"]):
+                if now < state["ready"]:
+                    return "waiting"
+                return "sign_in" if sid == state["initial_session"] else "recheck"
+            if step == "new" or now >= min(state["until"], state["deadline"]):
+                return "begin"
+            return "pending"
         if state["errors"] and now >= state["last_error"] + 300:
             state["errors"] = 0
+        nonce = secrets.token_urlsafe(32)
+        context = dict(sub=str(user.pk), sid=sid, origin=policy["origin"], binding=policy["binding"],
+                       action=action, version=state["version"], nonce=nonce)
         try:
-            receipt(proof, policy, user, sid, action, state["version"], now)
+            proof = issuer(context)
+            now = int(time.time())
+            receipt(proof, policy, user, sid, action, state["version"], now, nonce)
+            token.check_exp()
+            check_family(sid)
         except (jwt.PyJWTError, TypeError, ValueError):
             raise PermissionDenied("Enrollment unavailable.") from None
         previous = state["step"]

@@ -95,10 +95,13 @@ class Case:
                       binding=self.policy["binding"], origin=ORIGIN, auth_time=stamp, iat=stamp,
                       exp=stamp+120, amr=["dns", "github", "vps", "mfa", "contact"])
         values.update(changes)
-        return jwt.encode(values, self.signer, algorithm="RS256")
+        def issue(context):
+            values.setdefault("nonce", context["nonce"])
+            return jwt.encode(values, self.signer, algorithm="RS256")
+        return issue
 
     def call(self, action, proof=None, **kwargs):
-        return service.stage(str(self.refresh.access_token), proof or self.receipt(action), action, **kwargs)
+        return service.stage(str(self.refresh.access_token), action, issuer=proof or self.receipt(action), **kwargs)
 
     def begin(self):
         return self.call("begin", password=self.password)
@@ -131,6 +134,7 @@ def advanced_clock(case, seconds):
 @pytest.mark.parametrize("invalid", [
     {"amr": ["mfa"]}, {"sid": "another"}, {"sub": "another"}, {"origin": "https://localhost"},
     {"version": 1}, {"binding": "another"}, {"action": "register"}, {"exp": 1}, {"aud": "pilot"},
+    {"nonce": "previous-request"},
 ])
 def test_bound_receipt_is_mandatory(case, invalid):
     with pytest.raises(PermissionDenied):
@@ -207,7 +211,7 @@ def test_parallel_use_of_same_signed_receipt_commits_once(case):
     def attempt():
         try:
             barrier.wait(timeout=10)
-            service.stage(token, proof, "begin", password=case.password)
+            service.stage(token, "begin", issuer=proof, password=case.password)
             return True
         except PermissionDenied:
             return False
