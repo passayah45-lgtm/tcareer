@@ -311,6 +311,11 @@ CELERY_BEAT_SCHEDULE = {
     "recover-trial-lesson-emails": {"task": "tasks.email.recover_lesson_emails", "schedule": 60.0},
 }
 CELERY_TASK_ALWAYS_EAGER = False
+ENGLISH_TRIAL_REMINDERS_ENABLED = env.bool("ENGLISH_TRIAL_REMINDERS_ENABLED", default=False)
+if ENGLISH_TRIAL_REMINDERS_ENABLED:
+    CELERY_BEAT_SCHEDULE["english-trial-reminders"] = {
+        "task": "apps.profiles.english_trial_reminders", "schedule": 300.0,
+    }
 if env.bool("ENGLISH_STUDY_REMINDERS_ENABLED", default=False):
     CELERY_BEAT_SCHEDULE["english-study-reminders"] = {
         "task": "apps.profiles.english_study_reminders", "schedule": 3600.0,
