@@ -195,6 +195,9 @@ class AuthService:
                         user.username = user.generate_username()
                         user.save(update_fields=["username"])
                     OAuthAccount.objects.create(user=user, provider=provider, provider_uid=uid)
+                    if not matches:
+                        from apps.notifications.founder import registration
+                        registration(user, "Google")
             except IntegrityError as exc:
                 # A concurrent first sign-in may have completed. Never reassign its identity.
                 raise ServiceError("Unable to link this account. Please sign in again.") from exc
