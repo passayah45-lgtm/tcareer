@@ -172,6 +172,38 @@ def test_dashboard_and_guards(founder, settings):
     assert not alerts().exists()
 
 
+def test_held_super_admin_cannot_read_records_or_receive_queued_alert(founder, settings):
+    founder.role = "super_admin"
+    founder.last_login = timezone.now()
+    founder.save(update_fields=["role", "last_login"])
+    registration(UserFactory(role="instructor"), "Google")
+    pending = alerts().get(status="pending")
+
+    settings.CORE_PRIVILEGE_HOLD = True
+    assert panel(founder, view="overview").status_code == 403
+    for group in ("users", "english_learners", "trials", "alert_failures"):
+        assert panel(founder, view="records", group=group).status_code == 403
+    for role in ("student", "instructor", "recruiter"):
+        for method in ("Google", "email"):
+            registration(UserFactory(role=role), method)
+    with patch("django.core.mail.get_connection") as connect:
+        deliver(pending.pk)
+        deliver(pending.pk)
+        connect.assert_not_called()
+    assert alerts().get().status == "cancelled" and not mail.outbox
+
+
+def test_hold_during_connection_prevents_alert_handoff(founder, settings):
+    registration(UserFactory(role="student"), "email")
+    pending = alerts().get(status="pending")
+    with patch("django.core.mail.get_connection") as connect, patch("django.core.mail.EmailMessage.send") as send:
+        connect.return_value.__enter__.side_effect = lambda: setattr(settings, "CORE_PRIVILEGE_HOLD", True)
+        deliver(pending.pk)
+        connect.return_value.__enter__.assert_called_once()
+        send.assert_not_called()
+    assert alerts().get().status == "cancelled" and not mail.outbox
+
+
 def test_incident_dedup_and_heartbeat(founder, tmp_path, settings):
     settings.MEDIA_ROOT = tmp_path
     settings.PHOTO_BACKUP_HEARTBEAT = tmp_path / "status.json"
@@ -220,13 +252,13 @@ def test_failed_connection_can_retry_without_resending(founder):
 
 
 def test_disabled_or_changed_mailbox(founder, settings):
-    student = UserFactory(role="student")
-    settings.FOUNDER_ALERT_EMAIL = "other@example.test"
+    student = UserFactory(role="student", is_email_verified=True)
+    settings.FOUNDER_ALERT_EMAIL = student.email
     registration(student, "email")
     assert not alerts().exists()
     settings.FOUNDER_ALERT_EMAIL = founder.email
     registration(student, "email")
-    settings.FOUNDER_ALERT_EMAIL = "other@example.test"
+    settings.FOUNDER_ALERT_EMAIL = student.email
     deliver(alerts().get().pk)
     assert not mail.outbox and alerts().get().status == "cancelled"
 
