@@ -1,0 +1,355 @@
+import json
+from datetime import datetime, timedelta, timezone as tz
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.core import mail
+from django.db import transaction
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.audit.models import AuditLog
+from apps.notifications.founder import deliver, monitor, registration
+from apps.notifications.models import EmailDelivery, EmailDeliveryService
+from apps.organizations.models import Organization
+from apps.profiles.test_teaching_calendar import calendar_offer_fixture  # noqa: F401
+from apps.users.tests.factories import UserFactory
+from apps.users.models import User
+from common.founder_operations import readiness
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def founder(settings):
+    user = UserFactory(is_active=True, is_staff=True, is_superuser=True, is_verified=True,
+                       is_email_verified=True, role="admin")
+    settings.FOUNDER_ALERT_USER_ID = str(user.pk)
+    settings.FOUNDER_ALERT_EMAIL = user.email
+    return user
+
+
+@pytest.fixture
+def roster(founder, settings):
+    founder.role = "super_admin"
+    founder.save(update_fields=["role"])
+    accounts = {"super_admin": str(founder.pk)}
+    for role in ("platform_admin", "instructor", "student", "recruiter"):
+        accounts[role] = str(UserFactory(role=role).pk)
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(accounts)
+    return accounts
+
+
+def alerts():
+    return EmailDelivery.objects.filter(operator_event__isnull=False)
+
+
+def test_schema_rollback_preserves_operator_event_history(founder, roster):
+    from importlib import import_module
+    from django.apps import apps
+    from django.db import connection
+    from django.db.migrations.exceptions import IrreversibleError
+
+    guard = import_module("apps.notifications.migrations.0016_operator_event").protect_event_history
+    editor = connection.schema_editor()
+    guard(apps, editor)
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    for state in ("pending", "retrying", "sent", "failed", "cancelled"):
+        alerts().filter(pk=item.pk).update(status=state)
+        with pytest.raises(IrreversibleError):
+            guard(apps, editor)
+        assert alerts().get().operator_event == item.operator_event
+
+
+def test_controlled_users_never_count_as_customer_registrations(founder, roster):
+    for user in User.objects.all():
+        registration(user, "email")
+    assert not alerts().exists()
+    customer = UserFactory(role="recruiter")
+    UserFactory(role="recruiter")
+    UserFactory(role="student")
+    UserFactory(role="instructor")
+    for owner, slug in ((customer, "customer"), (User.objects.get(pk=roster["recruiter"]), "test")):
+        Organization.objects.create(name=slug, slug=slug, organization_type="company",
+                                    owner=owner, created_by=owner)
+    data = panel(founder, view="overview").data
+    assert data["registered"] == 9 and data["organizations"] == 2
+    assert data["founder"]["customers"] == dict(learners=1, instructors=1, recruiters=2, organizations=1,
+                                                today=4, week=4, month=4, english_learners=0, completed=0)
+
+
+@pytest.mark.parametrize("corrupt", ["", "null", "{}", "[]", "duplicate", "drift", "late_binding"])
+def test_registration_rechecks_exclusions_before_sending(founder, roster, settings, corrupt):
+    customer = UserFactory(role="student")
+    registration(customer, "Google")
+    pending = alerts().get()
+    if corrupt == "drift":
+        User.objects.filter(pk=roster["instructor"]).update(role="student")
+    elif corrupt == "duplicate":
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(dict(roster, student=roster["recruiter"]))
+    elif corrupt == "late_binding":
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(dict(roster, student=str(customer.pk)))
+    else:
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = corrupt
+    deliver(pending.pk)
+    assert alerts().get().status == "cancelled" and not mail.outbox
+    if corrupt != "late_binding":
+        assert panel(founder, view="overview").data["founder"]["customers"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("channel", ["email", "Google"])
+@pytest.mark.parametrize("role", ["student", "instructor", "recruiter"])
+def test_only_real_creations(role, channel, founder, google_token, roster):
+    client = APIClient()
+    if channel == "Google":
+        url = reverse("users:google-auth")
+        payload = {"id_token": google_token(), "role": role}
+    else:
+        url = "/api/v1/auth/register/"
+        payload = dict(email="fresh@example.test", full_name="Example Account", role=role,
+                       password="Private-test-Only708!", password_confirm="Private-test-Only708!")
+    assert client.post(url, payload, format="json").status_code == 201
+    assert client.post(url, payload, format="json").status_code == (200 if channel == "Google" else 400)
+    item = alerts().get()
+    assert item.recipient == founder and item.status == "sent"
+    deliver(item.pk)
+    notices = [m for m in mail.outbox if m.to == [founder.email]]
+    assert len(notices) == 1 and channel in notices[0].body
+    assert "http" not in notices[0].body and "account=" not in notices[0].body
+    assert payload.get("email", "google@example.com") not in notices[0].body
+    assert item.operator_event.split(":")[1] not in notices[0].body
+
+
+def test_link_not_registration(founder, google_token, roster):
+    UserFactory(email="google@example.com", is_email_verified=True, role="student")
+    assert APIClient().post(reverse("users:google-auth"), {"id_token": google_token()},
+                            format="json").status_code == 200
+    assert not alerts().exists()
+
+
+def test_outbox_rollback_revoke_and_reread(founder, roster):
+    actor = UserFactory(role="student")
+    with transaction.atomic():
+        registration(actor, "email")
+        transaction.set_rollback(True)
+    assert not alerts().exists()
+    registration(actor, "email")
+    registration(actor, "email")
+    item = alerts().get()
+    founder.is_superuser = False
+    founder.save()
+    deliver(item.pk)
+    assert alerts().get().status == "cancelled" and not mail.outbox
+
+
+def test_worker_interruption_requires_manual_review(founder, roster):
+    from tasks.email import check_founder_alerts
+
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    alerts().filter(pk=item.pk).update(status="retrying", updated_at=timezone.now() - timedelta(minutes=16))
+    with patch("tasks.email.deliver_founder_alert.delay") as retry:
+        check_founder_alerts.run()
+        check_founder_alerts.run()
+        retry.assert_not_called()
+    item.refresh_from_db()
+    assert item.status == "failed" and item.failed_at
+    assert panel(founder, view="overview").data["founder"]["alert_failures"] == 1
+    assert not mail.outbox
+
+
+def test_no_retry_after_uncertain_handoff(founder, roster):
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    with patch("django.core.mail.EmailMessage.send", side_effect=TimeoutError) as send:
+        deliver(item.pk)
+        deliver(item.pk)
+        EmailDeliveryService.retry_failed()
+        assert send.call_count == 1
+    assert alerts().get().status == "failed"
+
+
+def panel(user, **params):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client.get(reverse("platform-management-dashboard"), params, secure=True)
+
+
+def test_metrics_match_records_including_utc_boundaries(founder):
+    # Wednesday: midnight today, Monday and month start are all distinct.
+    now = datetime(2026, 12, 16, 12, tzinfo=tz.utc)
+    agency = UserFactory(role="recruiter", is_active=True)
+    Organization.objects.create(name="Example", slug="example", organization_type="company",
+                                owner=agency, created_by=agency)
+    dates = [
+        (founder, now - timedelta(days=16)),
+        (agency, now.replace(day=1, hour=0)),
+        (UserFactory(role="student", is_active=False), now.replace(day=14, hour=0)),
+        (UserFactory(role="student", is_active=True), now.replace(hour=0)),
+        (UserFactory(role="instructor", is_active=True), now),
+        (UserFactory(role="recruiter", is_active=True), now + timedelta(seconds=1)),
+    ]
+    for account, instant in dates:
+        User.objects.filter(pk=account.pk).update(created_at=instant)
+    with patch("common.control_center.timezone.now", return_value=now):
+        data = panel(founder, view="overview").data
+        totals = {**data, **data["founder"]}
+        assert totals["registered"] == 6
+        for key, count in dict(learners=1, students=2, instructors=1, recruiters=2,
+                               organizations=1, active=5, inactive=1, today=2, week=3, month=4).items():
+            assert totals[key] == count, key
+            assert panel(founder, view="records", group=key).data["total"] == count, key
+
+
+def test_failure_without_timestamp_and_low_capacity_alert_once(founder, settings, tmp_path):
+    source = settings.PHOTO_BACKUP_HEARTBEAT = tmp_path / "heartbeat"
+    source.write_text('{"status":"failed"}')
+    now = timezone.now()
+    assert readiness(now)["backup"] == "failed"
+    with patch("common.founder_operations.shutil.disk_usage", return_value=SimpleNamespace(
+            free=1024, total=30 * 1024**3)):
+        monitor()
+        monitor()
+    for kind in ("backup", "capacity"):
+        assert alerts().filter(operator_event__startswith=f"incident:{kind}:").count() == 1
+    source.write_text('{"status":"verified","snapshot":"' + now.isoformat() + '"}' + " " * 1100)
+    assert readiness(now)["backup"] == "unknown"
+
+
+def test_dashboard_and_guards(founder, settings):
+    pupil = UserFactory(role="student", is_email_verified=False)
+    user = UserFactory(role="platform_admin", is_staff=True)
+    assert panel(pupil, view="overview").status_code == 403
+    assert panel(user, view="overview").data["founder"] is None
+    assert panel(user, view="records", group="trials").status_code == 403
+    assert panel(user, view="records", account=str(pupil.pk)).status_code == 403
+    assert panel(founder, view="records", account=str(pupil.pk)).data["total"] == 1
+    d = panel(founder, view="overview").data["founder"]
+    assert d["students"] == 1 and d["today"] == 3 and d["unverified"] >= 1
+    for key in ("today", "week", "month", "students", "active", "english_teachers",
+                "english_learners", "unverified", "trials", "completed", "incidents"):
+        assert panel(founder, view="records", group=key).data["total"] == d[key]
+    settings.CORE_PRIVILEGE_HOLD = True
+    assert panel(founder, view="overview").status_code == 403
+    registration(pupil, "email")
+    assert not alerts().exists()
+
+
+def test_held_super_admin_cannot_read_records_or_receive_queued_alert(founder, settings, roster):
+    founder.role = "super_admin"
+    founder.last_login = timezone.now()
+    founder.save(update_fields=["role", "last_login"])
+    registration(UserFactory(role="instructor"), "Google")
+    pending = alerts().get(status="pending")
+
+    settings.CORE_PRIVILEGE_HOLD = True
+    assert panel(founder, view="overview").status_code == 403
+    for group in ("users", "english_learners", "trials", "alert_failures"):
+        assert panel(founder, view="records", group=group).status_code == 403
+    for role in ("student", "instructor", "recruiter"):
+        for method in ("Google", "email"):
+            registration(UserFactory(role=role), method)
+    with patch("django.core.mail.get_connection") as connect:
+        deliver(pending.pk)
+        deliver(pending.pk)
+        connect.assert_not_called()
+    assert alerts().get().status == "cancelled" and not mail.outbox
+
+
+def test_hold_during_connection_prevents_alert_handoff(founder, settings, roster):
+    registration(UserFactory(role="student"), "email")
+    pending = alerts().get(status="pending")
+    with patch("django.core.mail.get_connection") as connect, patch("django.core.mail.EmailMessage.send") as send:
+        connect.return_value.__enter__.side_effect = lambda: setattr(settings, "CORE_PRIVILEGE_HOLD", True)
+        deliver(pending.pk)
+        connect.return_value.__enter__.assert_called_once()
+        send.assert_not_called()
+    assert alerts().get().status == "cancelled" and not mail.outbox
+
+
+def test_incident_dedup_and_heartbeat(founder, tmp_path, settings):
+    settings.MEDIA_ROOT = tmp_path
+    settings.PHOTO_BACKUP_HEARTBEAT = tmp_path / "status.json"
+    now = timezone.now()
+    settings.PHOTO_BACKUP_HEARTBEAT.write_text('{"status":"verified","snapshot":"' + now.isoformat() + '"}')
+    assert readiness(now)["backup"] == "verified"
+    assert readiness(now + timedelta(hours=6))["backup"] == "stale"
+    assert readiness(now - timedelta(hours=1))["backup"] == "unknown"
+    settings.PHOTO_BACKUP_HEARTBEAT.write_text("error")
+    AuditLog.objects.create(action="test", target_type="test", metadata={"severity":"critical"})
+    monitor()
+    monitor()
+    assert alerts().filter(operator_event__startswith="incident:security:").count() == 1
+    assert alerts().filter(operator_event__startswith="incident:backup:").count() == 1
+
+
+def test_finished_trial_needs_evidence_and_correction_wins(founder, offer):
+    from apps.profiles.booking_models import TrialBooking
+    from apps.profiles.classroom_models import AttendanceConfirmation, LessonFinding
+    start = timezone.now() - timedelta(hours=3)
+    row = TrialBooking.objects.create(
+        instructor=offer.instructor, learner=UserFactory(role="student"), offer=offer, teacher_name="Test",
+        start=start, end=start+timedelta(minutes=30), minutes=30, price=0, currency="USD",
+        teacher_timezone="UTC", learner_timezone="UTC", offer_revision=offer.revision)
+    assert panel(founder, view="overview").data["founder"]["completed"] == 0
+    LessonFinding.objects.create(booking=row, scheduled_start=start, policy_percent=75, outcome="attended")
+    assert panel(founder, view="records", group="completed").data["total"] == 1
+    original = AttendanceConfirmation.objects.create(
+        booking=row, teacher=offer.instructor.user, client_id=uuid4(), outcome="attended", local_qa=False)
+    AttendanceConfirmation.objects.create(
+        booking=row, teacher=offer.instructor.user, client_id=uuid4(), previous=original,
+        is_correction=True, outcome="not_held", local_qa=False)
+    assert panel(founder, view="overview").data["founder"]["completed"] == 0
+    assert panel(founder, view="records", group="completed").data["total"] == 0
+
+
+def test_failed_connection_can_retry_without_resending(founder, roster):
+    registration(UserFactory(role="instructor"), "email")
+    item = alerts().get()
+    with patch("django.core.mail.get_connection", side_effect=ConnectionError):
+        deliver(item.pk)
+    assert alerts().get().status == "pending"
+    deliver(item.pk)
+    deliver(item.pk)
+    assert len(mail.outbox) == 1 and alerts().get().status == "sent"
+
+
+def test_disabled_or_changed_mailbox(founder, settings, roster):
+    student = UserFactory(role="student", is_email_verified=True)
+    settings.FOUNDER_ALERT_EMAIL = student.email
+    registration(student, "email")
+    assert not alerts().exists()
+    settings.FOUNDER_ALERT_EMAIL = founder.email
+    registration(student, "email")
+    settings.FOUNDER_ALERT_EMAIL = student.email
+    deliver(alerts().get().pk)
+    assert not mail.outbox and alerts().get().status == "cancelled"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_login_audit_and_throttle(settings, monkeypatch):
+    from common.throttles import AuthRateThrottle
+    from django.core.cache import cache
+    monkeypatch.setitem(AuthRateThrottle.THROTTLE_RATES, "auth", "2/minute")
+    cache.clear()
+    client = APIClient()
+    url = reverse("users:login")
+    email = "denied@example.test"
+    try:
+        def attempt():
+            return client.post(url, {"email":email, "password":"wrong"}, format="json",
+                               REMOTE_ADDR="192.0.2.71").status_code
+        assert attempt() == 401
+        assert attempt() == 401
+        assert attempt() == 429
+        events = AuditLog.objects.filter(action="failed_login")
+        assert events.count() == 2
+        assert AuditLog.objects.filter(action="rate_limit_exceeded").count() == 1
+        assert not events.filter(target_id=email).exists()
+    finally:
+        cache.clear()
