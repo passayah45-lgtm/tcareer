@@ -6,10 +6,16 @@ import {useEffect,useRef,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {useAuthStore} from "@/stores/auth.store";
 import * as api from "@/lib/api/english.api";
+import SelfPractice from "./SelfPractice";
 import {Shell,Failure,Pager,button,textLink,queryPolicy,titleCase} from "./Shell";
 
 const base="/language-learning/placement";
-export function Placement(){return <Shell title="Assess yourself" role="student"><Start/></Shell>;}
+export function Placement(){return <Shell title="Assess yourself" role="student"><SelfPractice>
+  <details className="mt-4 border-t border-border py-4" open>
+    <summary className="cursor-pointer font-semibold mb-3">Separate level assessment</summary>
+    <Start/>
+  </details>
+</SelfPractice></Shell>;}
 function Start(){
   const user=useAuthStore(s=>s.user);
   const router=useRouter();
