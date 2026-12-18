@@ -156,11 +156,13 @@ if "--check-api" in sys.argv:
     for route, verbs in {"learner": "GET PATCH", "photo": "GET PUT DELETE", "email-change": "POST"}.items():
         for verb in verbs.split():
             expected[f"api/v1/auth/me/{route}/", verb] = "IsAuthenticated, IsStudent"
+    for verb in ("GET", "POST"):
+        expected["api/v1/english/self-practice/", verb] = "IsAuthenticated"
     current = {key: row[1] for key, row in rows.items() if key[0].startswith("api/")}
     changes = [(*key, expected.get(key), current.get(key))
                for key in sorted(expected.keys() | current.keys()) if expected.get(key) != current.get(key)]
     gated = sum(row[0] == "DRF gated" for row in rows.values())
-    if changes or gated != 470 + 23 + 8 + 6 or duplicates != 2:
+    if changes or gated != 470 + 23 + 8 + 6 + 2 or duplicates != 2:
         raise SystemExit(f"Review API drift: gated={gated}, duplicates={duplicates}, changes={changes}")
     print(f"Matched {len(current)} API method/guard pairs; {gated} gated methods.")
     sys.exit(0)
