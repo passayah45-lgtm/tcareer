@@ -94,16 +94,11 @@ def send_certificate_email(self, certificate_id):
 
 @shared_task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 3, "countdown": 60}, name="tasks.email.send_password_reset_email")
 def send_password_reset_email(self, user_id, reset_token):
-    from apps.users.models import User
     from apps.users.password_reset import PasswordResetToken
     record = PasswordResetToken.validate(reset_token)
     if not record or str(record.user_id) != str(user_id):
         return
-    try:
-        user = User.objects.get(id=user_id, is_active=True)
-    except User.DoesNotExist:
-        logger.error("send_password_reset_email: user %s not found", user_id)
-        return
+    user = record.user
     reset_url = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
     context = {**get_base_context(), "user": user, "reset_url": reset_url,
                "expiry_hours": PasswordResetToken.TOKEN_LIFETIME_HOURS}
