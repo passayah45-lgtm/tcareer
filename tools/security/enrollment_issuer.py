@@ -6,6 +6,7 @@ web process, browser, application backups or the person requesting enrollment.
 """
 import hashlib
 import json
+import re
 import socket
 import sqlite3
 import struct
@@ -36,8 +37,28 @@ def require(ok):
         raise ValueError("Receipt denied")
 
 
+def check_release(evidence, *, running, fallback, enforced):
+    """Check an already authenticated release observation. This never authorizes a switch."""
+    require(isinstance(evidence, dict) and type(enforced) is bool
+            and evidence.get("enforced") is enforced and running != fallback)
+    for name, expected in (("running", running), ("fallback", fallback)):
+        image = evidence.get(name)
+        require(isinstance(image, dict) and isinstance(expected, str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", expected)
+                and image.get("digest") == expected)
+        # Require the same guarded behavior in the fallback, not just a healthy URL.
+        require(all(image.get(check) is True for check in (
+            "hold_preserved", "reset_denied", "stale_sessions_denied", "spent_codes_denied",
+            "recovery_verified", "audit_verified", "worker_guard_verified")))
+        if enforced:
+            require(all(image.get(check) is True for check in (
+                "second_factor_enforced", "password_only_denied", "backup_sign_in_verified")))
+    require(evidence.get("switch_rehearsed") is True)
+
+
 class Issuer:
-    def __init__(self, *, owner, binding, origin, issuer, signing_key, observers, ledger):
+    def __init__(self, *, owner, binding, origin, issuer, signing_key, observers, ledger,
+                 running, fallback):
         require(owner and binding and issuer and origin in ("https://tcareerjobs.com", "https://www.tcareerjobs.com"))
         require(isinstance(signing_key, RSAPrivateKey) and signing_key.key_size >= 3072)
         require(set(observers) == set(FACTORS)
@@ -45,17 +66,21 @@ class Issuer:
                 and len({k.public_bytes_raw() for k in observers.values()}) == len(FACTORS))
         require(ledger.is_absolute() and ledger.resolve() == ledger and ledger.is_file())
         self.scope = dict(sub=owner, binding=binding, origin=origin)
+        self.running, self.fallback = running, fallback
         self.name, self.signer = issuer, signing_key
         self.observers = dict(observers)
         self.db = ledger.as_uri() + "?mode=rw"
 
-    def issue(self, context, observations):
+    def validate_context(self, context):
         require(set(context) == {"sub", "sid", "binding", "origin", "nonce", "version", "action"})
         require(all(context[k] == v for k, v in self.scope.items()))
         require(type(context["version"]) is int and 0 <= context["version"] < 2**63-1
                 and context["action"] in ACTIONS and isinstance(context["sid"], str)
                 and 16 <= len(context["sid"]) <= 128 and isinstance(context["nonce"], str)
-                and len(context["nonce"]) == 43)
+                and re.fullmatch(r"[A-Za-z0-9_-]{43}", context["nonce"]))
+
+    def issue(self, context, observations):
+        self.validate_context(context)
         require(set(observations) == set(FACTORS))
         now = int(time.time())
         earliest = now
@@ -72,12 +97,26 @@ class Issuer:
                     and now-300 <= auth <= issued <= now < end <= issued+120)
             if name == "mfa":
                 require(claims.get("user_verified") is True and claims.get("phishing_resistant") is True)
+            if name == "contact":
+                require(claims.get("recovery_bound") is True and claims.get("disputed") is False)
+            if name == "vps":
+                # Only the pinned observer can attest the live deployment and off-host watermark.
+                # This service is staging-only. An active or unknown policy cannot re-enroll.
+                mark = claims.get("external_next_version")
+                require(type(mark) is int and mark == context["version"])
+                check_release(claims.get("release"), running=self.running,
+                              fallback=self.fallback, enforced=False)
             earliest, expires = min(earliest, auth), min(expires, end)
         owner, binding = self.scope["sub"], self.scope["binding"]
         fingerprint = hashlib.sha256(context["nonce"].encode()).hexdigest()
         with closing(sqlite3.connect(self.db, uri=True, timeout=1)) as db, db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
+            # A restored counter without its spent challenges is not a valid checkpoint.
+            count, first, last = db.execute(
+                "SELECT count(*),min(version),max(version) FROM issued WHERE owner=?", (owner,)
+            ).fetchone()
+            require(count == context["version"] and (not count or (first == 0 and last == count - 1)))
             require(db.execute(
                 "UPDATE custody SET next_version=next_version+1 "
                 "WHERE owner=? AND binding=? AND next_version=? AND suspended=0",
@@ -96,14 +135,16 @@ class Issuer:
             try:
                 require(connection.family == socket.AF_UNIX)
                 _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-                require(uid == web_uid and web_uid != 0)
+                require(uid == web_uid and web_uid > 0)
                 connection.settimeout(2)
                 with connection.makefile("rb") as stream:
                     data = stream.readline(4097)
                 require(len(data) <= 4096 and data.endswith(b"\n"))
                 context = json.loads(data)
+                self.validate_context(context)
                 ticket = self.issue(context, observe(context.copy()))
                 connection.sendall(ticket.encode("ascii") + b"\n")
+                return True
             except Exception:
                 # A closed socket is a denial. Never log claim material or raw exception data.
-                return
+                return False

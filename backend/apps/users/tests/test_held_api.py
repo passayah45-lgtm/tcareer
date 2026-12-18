@@ -19,6 +19,7 @@ from apps.users.models import HeldEnrollment
 from apps.users.session_security import SessionRefreshToken
 from apps.users.tests.factories import UserFactory
 from apps.users.tests.test_held_enrollment import Case, Device, ORIGIN
+from apps.users.tests.test_issuer_host import synthetic_release
 
 pytestmark = pytest.mark.django_db(transaction=True)
 source = Path(__file__).resolve().parents[4] / "tools/security/enrollment_issuer.py"
@@ -37,7 +38,9 @@ def flow(settings, tmp_path):
         db.executescript(authority.SCHEMA)
         db.execute("INSERT INTO custody VALUES (?,?,0,0)", (str(c.user.pk), c.policy["binding"]))
     c.keys = {k: ed25519.Ed25519PrivateKey.generate() for k in authority.FACTORS}
+    release = synthetic_release()
     c.issuer = authority.Issuer(
+        running=release["running"]["digest"], fallback=release["fallback"]["digest"],
         owner=str(c.user.pk), binding=c.policy["binding"], origin=ORIGIN,
         issuer=c.policy["issuer"], signing_key=c.signer, ledger=c.ledger,
         observers={k: v.public_key() for k, v in c.keys.items()})
@@ -57,7 +60,9 @@ def flow(settings, tmp_path):
 
 def observations(flow, context):
     stamp = int(time.time())
-    return {name: jwt.encode(dict(context, iss=name, aud=authority.AUDIENCE + ":evidence",
+    checks = {"vps": dict(release=synthetic_release(), external_next_version=context["version"]),
+              "contact": dict(recovery_bound=True, disputed=False)}
+    return {name: jwt.encode(dict(context, **checks.get(name, {}), iss=name, aud=authority.AUDIENCE + ":evidence",
                                   verified=True, user_verified=True, phishing_resistant=True,
                                   auth_time=stamp, iat=stamp, exp=stamp+60), key, algorithm="EdDSA")
             for name, key in flow.keys.items()}
