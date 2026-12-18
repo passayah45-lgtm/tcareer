@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ShieldCheck } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
+import { FieldMark, RequiredFieldsKey } from "@/components/shared/FieldMark";
 import { currentSession, getAccessToken, getAuthCsrfHeader, SESSION_EVENT, sessionGeneration } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
 
@@ -154,8 +155,9 @@ function Enrollment() {
       {screen.step === "codes" && <ul className="space-y-2 break-all font-mono text-sm" translate="no">
         {screen.codes.map((value, i) => <li key={i}>{value}</li>)}
       </ul>}
+      {(password || code) && <RequiredFieldsKey />}
       {(password || code) && <label key={step} className="block font-medium">
-        {password ? "Current password" : step === "totp" ? "Authenticator code" : "Recovery code"}
+        {password ? "Current password" : step === "totp" ? "Authenticator code" : "Recovery code"}<FieldMark required />
         <input required name="value" type="password" autoComplete={password ? "current-password" : "off"}
           inputMode={step === "totp" ? "numeric" : "text"} spellCheck={false}
           pattern={step === "totp" ? "[0-9]{6}" : code ? "[0-7]-[0-9a-f]{32}" : undefined}
