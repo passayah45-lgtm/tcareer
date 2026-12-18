@@ -17,7 +17,8 @@ const records=(group:string)=>view("records")+"&group="+group;
 const stamp=(at:string)=>new Date(at).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const founderGroups:Record<string,string>={alert_failures:"Founder alert failures",students:"All learners",active:"Active accounts",unverified:"Awaiting email verification",today:"Registered today",week:"Registered this week",month:"Registered this month",english_learners:"English learners",english_teachers:"Published English instructors",trials:"English trial bookings",completed:"Completed English lessons",incidents:"Security signals"};
 const groups:Record<string,string>={...founderGroups,users:"Registered users",learners:"Active learners",instructors:"Instructors",teachers:"Language teachers",recruiters:"Recruiters",organizations:"Organizations",courses:"Published courses",pending:"Pending organizations",enforced:"Platform suspensions",voluntary:"Voluntary pauses",unknown:"Unclassified suspensions",inactive:"Inactive accounts",protected:"Protected accounts"};
-type Founder={alert_failures:number;students:number;active:number;unverified:number;today:number;week:number;month:number;english_learners:number;english_teachers:number;trials:number;completed:number;incidents:number;pending_accounts?:number;pending_instructors?:number;backup:string;snapshot:string|null;free:number|null;total:number|null};
+type Customers={learners:number;instructors:number;recruiters:number;organizations:number;today:number;week:number;month:number;english_learners:number;completed:number};
+type Founder={customers?:Customers|null;alert_failures:number;students:number;active:number;unverified:number;today:number;week:number;month:number;english_learners:number;english_teachers:number;trials:number;completed:number;incidents:number;pending_accounts?:number;pending_instructors?:number;backup:string;snapshot:string|null;free:number|null;total:number|null};
 type Totals={founder?:Founder|null;registered:number;learners:number;instructors:number;teachers:number;recruiters:number;organizations:number;courses:number;joined:number;previous:number;submissions:number;prior:number;days:number;failed:number;exceptions:number;inactive:number;protected:number|null;pending:number;enforced:number;voluntary:number;unknown:number;events:{action:string;created_at:string;target_type:string}[];as_of:string};
 function Row({label,value,detail,href,warn}:{label:string;value?:ReactNode;detail?:string;href?:string;warn?:boolean}){
  const content=<><div>{label}{detail&&<small>{detail}</small>}</div><strong className={warn&&!!value?s.warn:""}>{value}</strong>{href&&<ChevronRight size={15}/>}</>;
@@ -42,6 +43,18 @@ function Staff({security}:{security:boolean}){
 function FounderSummary({data:f,inactive,activity}:{data:Founder;inactive:number;activity:ReactNode}){
  const gib=(bytes:number)=>(bytes/1024**3).toLocaleString(undefined,{maximumFractionDigits:1});
  return <div className={s.columns}>
+ {f.customers && <section className={s.block}><h2><Users size={17}/>Customer registrations</h2>
+ <div className={s.window}>
+ {(["today","week","month"] as const).map((k,i)=><div key={k}><span>{["Today","This week","This month"][i]}</span><strong>{f.customers?.[k]}</strong></div>)}
+ </div>
+ <small className={s.sub}>Excludes founder and test accounts · UTC</small>
+ <Row label="Active learners" value={f.customers.learners}/>
+ <Row label="Active instructors" value={f.customers.instructors}/>
+ <Row label="Active recruiters" value={f.customers.recruiters}/>
+ <Row label="Organisations" value={f.customers.organizations}/>
+ <Row label="English learners" value={f.customers.english_learners}/>
+ <Row label="Completed English trials" value={f.customers.completed}/>
+ </section>}
  <section className={s.block}><h2><Users size={17}/>Accounts &amp; registrations</h2>
  <div className={s.window}>
  {(["today","week","month"] as const).map((k,i)=><Link key={k} href={records(k)}><span>{["Today","This week","This month"][i]}</span><strong>{f[k]}</strong></Link>)}

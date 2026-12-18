@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.audit.models import AuditLog
 from apps.users.models import User
-from common.founder_operations import authorized, readiness
+from common.founder_operations import authorized, controlled_accounts, readiness
 from .models import EmailDelivery
 
 logger = logging.getLogger(__name__)
@@ -61,13 +61,13 @@ def binding(actor):
 
 
 def registration(account, method):
-    if account.role not in ROLES:
+    if account.role not in ROLES or method not in ("email", "Google"):
         return
     actor = recipient()
-    if actor:
+    internal = controlled_accounts() if actor else None
+    if internal and actor.pk in internal and account.pk not in internal:
         enqueue(actor, "registration:" + str(account.pk), "New " + ROLES[account.role] + " account",
-                f"Registration via {method} at {account.created_at.astimezone(utc.utc):%Y-%m-%d %H:%M UTC}.",
-                "/platform/dashboard?view=records&group=users&account=" + str(account.pk))
+                f"Registration via {method} at {account.created_at.astimezone(utc.utc):%Y-%m-%d %H:%M UTC}.", "")
 
 
 def monitor():
@@ -96,8 +96,17 @@ def monitor():
 
 def allowed(entry):
     actor = recipient()
-    return (actor and actor.pk == entry.recipient_id
-            and binding(actor) == entry.metadata.get("bound_email"))
+    if not actor or actor.pk != entry.recipient_id or binding(actor) != entry.metadata.get("bound_email"):
+        return False
+    if entry.operator_event.startswith("registration:"):
+        internal = controlled_accounts()
+        try:
+            subject = UUID(entry.operator_event.partition(":")[2])
+        except ValueError:
+            return False
+        return bool(internal and actor.pk in internal and subject not in internal
+                    and User.objects.filter(pk=subject, role__in=ROLES).exists())
+    return True
 
 
 def deliver(pk):
@@ -129,7 +138,9 @@ def deliver(pk):
                 entry.status = "cancelled"
                 entry.save(update_fields=["status", "updated_at"])
                 return
-            message = mail.EmailMessage(entry.subject, entry.body + "\n\n" + origin + entry.metadata["route"],
+            route = "" if entry.operator_event.startswith("registration:") else entry.metadata["route"]
+            body = entry.body + ("\n\n" + origin + route if route else "")
+            message = mail.EmailMessage(entry.subject, body,
                                         settings.DEFAULT_FROM_EMAIL, [settings.FOUNDER_ALERT_EMAIL.strip()],
                                         connection=connection)
             attempted = True

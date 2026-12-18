@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone as tz
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -31,14 +32,61 @@ def founder(settings):
     return user
 
 
+@pytest.fixture
+def roster(founder, settings):
+    founder.role = "super_admin"
+    founder.save(update_fields=["role"])
+    accounts = {"super_admin": str(founder.pk)}
+    for role in ("platform_admin", "instructor", "student", "recruiter"):
+        accounts[role] = str(UserFactory(role=role).pk)
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(accounts)
+    return accounts
+
+
 def alerts():
     return EmailDelivery.objects.filter(operator_event__isnull=False)
+
+
+def test_controlled_users_never_count_as_customer_registrations(founder, roster):
+    for user in User.objects.all():
+        registration(user, "email")
+    assert not alerts().exists()
+    customer = UserFactory(role="recruiter")
+    UserFactory(role="recruiter")
+    UserFactory(role="student")
+    UserFactory(role="instructor")
+    for owner, slug in ((customer, "customer"), (User.objects.get(pk=roster["recruiter"]), "test")):
+        Organization.objects.create(name=slug, slug=slug, organization_type="company",
+                                    owner=owner, created_by=owner)
+    data = panel(founder, view="overview").data
+    assert data["registered"] == 9 and data["organizations"] == 2
+    assert data["founder"]["customers"] == dict(learners=1, instructors=1, recruiters=2, organizations=1,
+                                                today=4, week=4, month=4, english_learners=0, completed=0)
+
+
+@pytest.mark.parametrize("corrupt", ["", "null", "{}", "[]", "duplicate", "drift", "late_binding"])
+def test_registration_rechecks_exclusions_before_sending(founder, roster, settings, corrupt):
+    customer = UserFactory(role="student")
+    registration(customer, "Google")
+    pending = alerts().get()
+    if corrupt == "drift":
+        User.objects.filter(pk=roster["instructor"]).update(role="student")
+    elif corrupt == "duplicate":
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(dict(roster, student=roster["recruiter"]))
+    elif corrupt == "late_binding":
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(dict(roster, student=str(customer.pk)))
+    else:
+        settings.FOUNDER_CONTROLLED_ACCOUNTS = corrupt
+    deliver(pending.pk)
+    assert alerts().get().status == "cancelled" and not mail.outbox
+    if corrupt != "late_binding":
+        assert panel(founder, view="overview").data["founder"]["customers"] is None
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("channel", ["email", "Google"])
 @pytest.mark.parametrize("role", ["student", "instructor", "recruiter"])
-def test_only_real_creations(role, channel, founder, google_token):
+def test_only_real_creations(role, channel, founder, google_token, roster):
     client = APIClient()
     if channel == "Google":
         url = reverse("users:google-auth")
@@ -54,17 +102,19 @@ def test_only_real_creations(role, channel, founder, google_token):
     deliver(item.pk)
     notices = [m for m in mail.outbox if m.to == [founder.email]]
     assert len(notices) == 1 and channel in notices[0].body
-    assert "account=" in notices[0].body and payload.get("email", "google@example.com") not in notices[0].body
+    assert "http" not in notices[0].body and "account=" not in notices[0].body
+    assert payload.get("email", "google@example.com") not in notices[0].body
+    assert item.operator_event.split(":")[1] not in notices[0].body
 
 
-def test_link_not_registration(founder, google_token):
+def test_link_not_registration(founder, google_token, roster):
     UserFactory(email="google@example.com", is_email_verified=True, role="student")
     assert APIClient().post(reverse("users:google-auth"), {"id_token": google_token()},
                             format="json").status_code == 200
     assert not alerts().exists()
 
 
-def test_outbox_rollback_revoke_and_reread(founder):
+def test_outbox_rollback_revoke_and_reread(founder, roster):
     actor = UserFactory(role="student")
     with transaction.atomic():
         registration(actor, "email")
@@ -79,7 +129,7 @@ def test_outbox_rollback_revoke_and_reread(founder):
     assert alerts().get().status == "cancelled" and not mail.outbox
 
 
-def test_worker_interruption_requires_manual_review(founder):
+def test_worker_interruption_requires_manual_review(founder, roster):
     from tasks.email import check_founder_alerts
 
     registration(UserFactory(role="student"), "email")
@@ -95,7 +145,7 @@ def test_worker_interruption_requires_manual_review(founder):
     assert not mail.outbox
 
 
-def test_no_retry_after_uncertain_handoff(founder):
+def test_no_retry_after_uncertain_handoff(founder, roster):
     registration(UserFactory(role="student"), "email")
     item = alerts().get()
     with patch("django.core.mail.EmailMessage.send", side_effect=TimeoutError) as send:
@@ -172,7 +222,7 @@ def test_dashboard_and_guards(founder, settings):
     assert not alerts().exists()
 
 
-def test_held_super_admin_cannot_read_records_or_receive_queued_alert(founder, settings):
+def test_held_super_admin_cannot_read_records_or_receive_queued_alert(founder, settings, roster):
     founder.role = "super_admin"
     founder.last_login = timezone.now()
     founder.save(update_fields=["role", "last_login"])
@@ -193,7 +243,7 @@ def test_held_super_admin_cannot_read_records_or_receive_queued_alert(founder, s
     assert alerts().get().status == "cancelled" and not mail.outbox
 
 
-def test_hold_during_connection_prevents_alert_handoff(founder, settings):
+def test_hold_during_connection_prevents_alert_handoff(founder, settings, roster):
     registration(UserFactory(role="student"), "email")
     pending = alerts().get(status="pending")
     with patch("django.core.mail.get_connection") as connect, patch("django.core.mail.EmailMessage.send") as send:
@@ -240,7 +290,7 @@ def test_finished_trial_needs_evidence_and_correction_wins(founder, offer):
     assert panel(founder, view="records", group="completed").data["total"] == 0
 
 
-def test_failed_connection_can_retry_without_resending(founder):
+def test_failed_connection_can_retry_without_resending(founder, roster):
     registration(UserFactory(role="instructor"), "email")
     item = alerts().get()
     with patch("django.core.mail.get_connection", side_effect=ConnectionError):
@@ -251,7 +301,7 @@ def test_failed_connection_can_retry_without_resending(founder):
     assert len(mail.outbox) == 1 and alerts().get().status == "sent"
 
 
-def test_disabled_or_changed_mailbox(founder, settings):
+def test_disabled_or_changed_mailbox(founder, settings, roster):
     student = UserFactory(role="student", is_email_verified=True)
     settings.FOUNDER_ALERT_EMAIL = student.email
     registration(student, "email")

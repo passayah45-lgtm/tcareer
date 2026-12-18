@@ -3,6 +3,7 @@ import json
 import shutil
 from datetime import timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 from django.conf import settings
 from django.db.models import OuterRef, Q, Subquery
@@ -13,6 +14,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.audit.models import AuditLog
 from apps.notifications.models import EmailDelivery
+from apps.organizations.models import Organization
 from apps.profiles.booking_models import scheduled
 from apps.profiles.classroom_models import AttendanceConfirmation, LessonFinding
 from apps.profiles.english_offers import published
@@ -26,6 +28,44 @@ from common.permission_service import PermissionService
 def authorized(user):
     return (highest(user) and user.role != "internal" and user.is_email_verified
             and PermissionService.is_platform_admin(user))
+
+
+def controlled_accounts():
+    """Exclusions only, never a source of grants. Test identities may live on another installation."""
+    raw = settings.FOUNDER_CONTROLLED_ACCOUNTS
+    if not isinstance(raw, str) or not raw.lstrip().startswith("{") or len(raw) > 512:
+        return None
+    try:
+        pairs = json.loads(raw, object_pairs_hook=list)
+        roles = dict(pairs)
+        required = {"super_admin", "platform_admin", "instructor"}
+        if set(roles) not in (required, required | {"student", "recruiter"}) or len(pairs) != len(roles):
+            return None
+        ids = {UUID(value): role for role, value in roles.items() if isinstance(value, str)}
+    except (TypeError, ValueError):
+        return None
+    if len(ids) != len(roles) or dict(User.objects.filter(pk__in=ids).values_list("pk", "role")) != ids:
+        return None
+    return frozenset(ids)
+
+
+def customer_counts(now):
+    """Fixed aggregates only. Keep the unfiltered administrative ledger and its drill-downs intact."""
+    from django.db.models import Count
+    internal = controlled_accounts()
+    if not internal:
+        return None
+    filters = people(now)
+    customers = User.objects.exclude(pk__in=internal).filter(role__in=("student", "instructor", "recruiter"))
+    values = customers.aggregate(
+        learners=Count("pk", filter=Q(role="student", is_active=True)),
+        instructors=Count("pk", filter=Q(role="instructor", is_active=True)),
+        recruiters=Count("pk", filter=Q(role="recruiter", is_active=True)),
+        **{key: Count("pk", filter=filters[key]) for key in ("today", "week", "month", "english_learners")},
+    )
+    values["organizations"] = Organization.objects.exclude(owner_id__in=internal).count()
+    values["completed"] = lessons(now, True).exclude(learner_id__in=internal).count()
+    return values
 
 
 def people(now):
@@ -107,7 +147,8 @@ def overview(user, now):
     if PermissionService.can_manage_verification(user):
         numbers["pending_accounts"] = pending.count()
         numbers["pending_instructors"] = pending.filter(subject_type="instructor").count()
-    return dict(**numbers, trials=lessons(now).count(), completed=lessons(now, True).count(),
+    return dict(**numbers, customers=customer_counts(now),
+                trials=lessons(now).count(), completed=lessons(now, True).count(),
                 alert_failures=EmailDelivery.objects.filter(operator_event__isnull=False, recipient=user,
                                                            status="failed").count(),
                 incidents=signals(now).count(), **readiness(now))
