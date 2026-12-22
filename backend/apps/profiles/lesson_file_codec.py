@@ -23,12 +23,14 @@ def require(condition):
 
 
 def image(data, ext):
-    with Image.open(io.BytesIO(data)) as pic:
-        require(pic.format == ("PNG" if ext=="png" else "JPEG") and pic.width*pic.height<=12000000 and getattr(pic,"n_frames",1)==1)
+    require(ext in ("png", "jpg", "jpeg"))
+    expected = "PNG" if ext == "png" else "JPEG"
+    with Image.open(io.BytesIO(data), formats=(expected,)) as pic:
+        require(pic.format == expected and pic.width*pic.height<=12000000 and getattr(pic,"n_frames",1)==1)
         pic.verify()
-    with Image.open(io.BytesIO(data)) as pic:
+    with Image.open(io.BytesIO(data), formats=(expected,)) as pic:
         result=io.BytesIO()
-        pic.convert("RGBA" if ext=="png" else "RGB").save(result,"PNG" if ext=="png" else "JPEG")
+        pic.convert("RGBA" if ext=="png" else "RGB").save(result, expected)
         return result.getvalue()
 
 

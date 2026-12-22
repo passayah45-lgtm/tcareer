@@ -1015,15 +1015,26 @@ class EnterpriseOrganizationService:
         file_name = getattr(file_obj, "name", "")
         file_size = getattr(file_obj, "size", 0)
         extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
-        if content_type not in {"image/png", "image/jpeg", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"}:
-            raise serializers.ValidationError({"file": "Branding assets must be images."})
-        if extension not in {"png", "jpg", "jpeg", "webp", "ico"}:
+        formats = {
+            "png": ("PNG", {"image/png"}),
+            "jpg": ("JPEG", {"image/jpeg"}),
+            "jpeg": ("JPEG", {"image/jpeg"}),
+            "webp": ("WEBP", {"image/webp"}),
+            "ico": ("ICO", {"image/x-icon", "image/vnd.microsoft.icon"}),
+        }
+        if extension not in formats:
             raise serializers.ValidationError({"file": "Unsupported branding image extension."})
+        expected, media_types = formats[extension]
+        if content_type not in media_types:
+            raise serializers.ValidationError({"file": "Branding image type does not match its extension."})
         if file_size <= 0 or file_size > 5 * 1024 * 1024:
             raise serializers.ValidationError({"file": "Branding image must be 5MB or smaller."})
         try:
             file_obj.seek(0)
-            Image.open(file_obj).verify()
+            with Image.open(file_obj, formats=(expected,)) as image:
+                if image.format != expected:
+                    raise ValueError("Unexpected branding image format")
+                image.verify()
             file_obj.seek(0)
         except Exception as exc:
             raise serializers.ValidationError({"file": "Uploaded file is not a valid image."}) from exc
