@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self'; img-src 'self' file:; form-action 'none'; base-uri 'none'">
+<title>English break-even | T-Career</title>
+<style>
+:root{color-scheme:light dark;--ink:#0c2950;--muted:#49607a;--line:#cad4df;--page:#f5f8fb;--paper:white;--red:#b31e2d}
+@media(prefers-color-scheme:dark){:root{--ink:#edf4ff;--muted:#bccde1;--line:#52647a;--page:#101925;--paper:#182738;--red:#ff979f}}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1100px;padding:22px 28px 42px;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header,dt,dd{display:flex;align-items:center;gap:10px}
+header{border-bottom:2px solid #d99d20;padding-bottom:13px;font-size:20px;font-weight:700}
+header small{margin-left:auto;color:var(--muted);font-size:14px}
+main{display:grid;grid-template-columns:1.55fr 1fr;gap:30px;align-items:start}
+h1{margin:22px 0 6px;font-size:28px}
+p{margin:0 0 15px;color:var(--muted);font-size:14px}
+fieldset{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;border:none;min-width:0;margin:0 0 18px;padding:0}
+legend,h2{font-size:18px;font-weight:700;padding:0;margin:0 0 12px}
+label{display:flex;flex-direction:column;font-size:14px;font-weight:600}
+label span{margin-bottom:6px}
+b,em{color:var(--red)}
+em{font-style:normal;font-size:13px}
+input{width:100%;min-width:0;height:44px;margin-top:auto;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:inherit;padding:8px 12px;font:inherit;font-variant-numeric:tabular-nums}
+input:focus{outline:3px solid #518cea;outline-offset:2px}
+input[aria-invalid=true]{border:2px solid var(--red)}
+section{background:var(--paper);border:1px solid var(--line);border-top:4px solid #d99d20;border-radius:8px;padding:22px;min-width:0}
+dl{margin:0 0 16px}
+dt{color:var(--muted);font-size:14px}
+dd{margin:3px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:20px;font-weight:700;overflow-wrap:anywhere}
+#result{font-weight:700;color:var(--ink)}
+@media(max-width:840px){main{grid-template-columns:1fr;gap:6px}}
+@media(max-width:540px){body{padding:16px}fieldset{grid-template-columns:1fr}header small{font-size:12px}h1{font-size:24px}}
+main{grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:26px}
+form,fieldset,label{min-width:0}
+fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}
+select{width:100%;height:44px;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:inherit;padding:0 8px;font:inherit;margin-top:auto}
+a{color:inherit}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 16px}
+dd{justify-content:end;margin:0;border:0}
+section{padding:18px}
+.scroll{overflow:auto;margin-bottom:14px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;background:var(--paper);font-size:14px}
+th,td{padding:8px 6px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th:first-child{text-align:left;white-space:normal}
+thead th{background:#103965;color:white}
+#figures tr:last-child{font-weight:700;border-top:2px solid #d99d20}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:540px){section{padding:12px}table{font-size:13px}th,td{padding:7px 4px}fieldset{column-gap:12px}label{font-size:13px}dd{font-size:16px}input,select{padding:6px;font-size:14px}}
+@media(max-width:365px){fieldset{grid-template-columns:1fr}}
+</style>
+<header><img width="40" height="40" alt="" src="../../frontend/public/brand/tcareer.png">T-Career<small>English &middot; Planning only</small></header>
+<h1>English marketplace planner</h1>
+<p>First-year model &middot; Illustrative prices and fees, not live transactions or required offers.</p>
+<main>
+<form autocomplete="off">
+<fieldset id="fixed"><legend>Infrastructure &amp; currency</legend>
+<label><span>VPS allocation</span><select id="scenario"><option value="1">B &middot; Full VPS</option><option value="0.5">A &middot; Shared VPS</option></select></label>
+<label><span>Lesson currency</span><select id="currency"><option>GNF</option><option>USD</option></select></label>
+</fieldset>
+<p id="identified"></p>
+<p><a href="https://www.bcrg-guinee.org/wp-content/uploads/2026/12/COURS-DE-REFERENCE-BCRG-DU-18-12-2026.pdf" rel="noreferrer" target="_blank">BCRG, 18 December 2026</a> &middot; 1 USD = 8,915.2232 GNF. A different rate is a scenario.</p>
+<fieldset id="sales"><legend>Monthly activity per instructor</legend>
+<label><span>Regular tier &middot; platform share</span><select id="tier">
+<option value="25">25% &middot; 0 to 20 hours</option>
+<option value="22">22% &middot; over 20 to 50</option>
+<option value="20">20% &middot; over 50 to 200</option>
+<option value="18">18% &middot; over 200 to 400</option>
+<option value="15">15% &middot; over 400</option>
+</select></label>
+</fieldset>
+<p>Only delivered, commercially confirmed paid lessons. Paid trial split: 90% platform, 10% instructor. Free trials have no commission.</p>
+<fieldset id="work"><legend>Cost assumptions</legend></fieldset>
+<p>Fees on gross sales, paid by the platform in this scenario. Refund reserve deducted in full from platform contribution. No automatic adjustment to instructor earnings.</p>
+</form>
+<section aria-live="polite">
+<h2>Infrastructure target</h2>
+<p id="basis"></p>
+<dl><dt>Regular lessons to break even</dt><dd id="needed"></dd>
+<dt>Paying regular learners</dt><dd id="learners"></dd>
+<dt>Contribution per regular lesson</dt><dd id="unit"></dd></dl>
+<h2>Projected operating result</h2>
+<div class="scroll"><table><thead><tr><th id="units">GNF</th><th>Month</th><th>Year 1</th></tr></thead><tbody id="figures"></tbody></table></div>
+<p id="result"></p>
+<p>Annual figures repeat the selected monthly mix and tier. Unknown AWS, classroom, payment and other costs are excluded unless modelled. Domain renewal after year one is unknown.</p>
+</section>
+</main>
+<h2>Break-even sensitivity &middot; regular lessons per month</h2>
+<p>Hypothetical GNF prices and percentage fees. Includes the selected trial mix, tier and other cost assumptions. A dash means no positive regular margin when funding is still needed.</p>
+<div class="scroll"><table><thead><tr><th>Price (GNF)</th><th>0%</th><th>1%</th><th>2%</th><th>3%</th><th>5%</th></tr></thead><tbody id="matrix"></tbody></table></div>
+<script src=".env.costs.js"></script>
+<script>
+const el=id=>document.getElementById(id);
+const preset=window.localPlanningCosts||{};
+const fields=[
+  ['fixed','vps','Full monthly VPS (USD)',preset.vps??'',0,0.01],
+  ['fixed','domain','First-year domain (USD)',preset.domain??'',0,0.01],
+  ['fixed','fx','GNF per USD',8915.2232,0.0001,0.0001,1000000],
+  ['fixed','other','Other monthly costs (USD)',null,0,0.01],
+  ['sales','teachers','Active instructors',1,1,1,10000],
+  ['sales','price','Average regular price',50000,0.01,0.01],
+  ['sales','regular','Completed regular lessons',10,0,1,100000],
+  ['sales','average','Regular lessons per learner',2,0.01,0.01,10000],
+  ['sales','free','Free trials',0,0,1,100000],
+  ['sales','paid','Paid trials',0,0,1,100000],
+  ['sales','trial','Average paid trial price',null,0.01,0.01],
+  ['work','rate','Example processing fee (%)',2,0,0.01,100],
+  ['work','flat','Fixed fee per paid lesson',null,0,0.01],
+  ['work','refund','Monthly refund reserve, all instructors',null,0,0.01],
+  ['work','variable','Delivery per regular lesson',null,0,0.01],
+  ['work','trialCost','Delivery per trial',null,0,0.01],
+];
+const money=['price','trial','flat','refund','variable','trialCost'];
+for(const [group,id,name,value,min,step=1,max=1000000000] of fields){
+  const label=document.createElement('label'),span=document.createElement('span'),input=document.createElement('input');
+  Object.assign(input,{id,type:'number',min,max,step,required:value!==null,placeholder:value===''?'Required':'Unknown / excluded'});
+  if(value!==null) input.value=value;
+  span.id=id+'Label';span.textContent=name;
+  label.append(span,input);el(group).append(label);
+}
+const fmt=(x,places=0)=>x.toLocaleString('en-US',{maximumFractionDigits:places,minimumFractionDigits:places});
+function update(){
+  const currency=el('currency').value,gnf=currency==='GNF',places=gnf?0:2;
+  el('trial').required=el('paid').valueAsNumber>0;
+  el('trial').placeholder=el('trial').required?'Required for paid trials':'No paid trials';
+  for(const [,id,name] of fields) if(money.includes(id)) el(id+'Label').textContent=name+' ('+currency+')';
+  const v={};
+  let valid=true;
+  for(const [,id] of fields){
+    const input=el(id);
+    input.setAttribute('aria-invalid',String(!input.validity.valid));
+    if(!input.validity.valid) valid=false;
+    v[id]=input.value===''?0:input.valueAsNumber;
+  }
+  el('figures').replaceChildren();el('matrix').replaceChildren();
+  el('units').textContent=currency;
+  if(!valid){
+    for(const id of ['needed','learners','unit','basis','identified'])el(id).textContent='-';
+    el('result').textContent='Check the highlighted amounts and counts.';return;
+  }
+  const r=gnf?v.fx:1,tier=Number(el('tier').value)/100;
+  const annual=Number(el('scenario').value)*v.vps*12+v.domain;
+  const fixed=(annual/12+v.other)*r;
+  const n=v.teachers*v.regular,trials=v.teachers*v.paid,trialSales=trials*v.trial;
+  const regularSales=n*v.price,gross=regularSales+trialSales;
+  const commission=regularSales*tier+trialSales*0.9;
+  const fee=gross*v.rate/100+(n+trials)*v.flat;
+  const trialCost=v.teachers*(v.paid+v.free)*v.trialCost;
+  const delivery=trialCost+n*v.variable;
+  const contribution=commission-fee-v.refund-delivery;
+  const unit=(price,pct)=>price*(Number(el('tier').value)-pct)/100-v.flat-v.variable;
+  function needed(price,pct){
+    const gap=fixed+v.refund+trialCost-trialSales*(90-pct)/100+trials*v.flat;
+    const net=unit(price,pct);
+    if(gap<=0)return 0;
+    return net<=0?null:Math.ceil(gap/net-1e-10);
+  }
+  const count=needed(v.price,v.rate);
+  el('identified').textContent='VPS + first-year domain: $'+fmt(annual,2)+'/year or $'+fmt(annual/12,2)+'/month.';
+  el('basis').textContent=fmt(fixed,places)+' '+currency+' monthly including entered overhead. Trial volume held constant.';
+  el('needed').textContent=count===null?'Not reachable':fmt(count);
+  el('learners').textContent=count===null?'-':fmt(Math.ceil(count/v.average));
+  el('unit').textContent=fmt(unit(v.price,v.rate),places)+' '+currency;
+  function row(id,name,values){
+    const tr=document.createElement('tr'),th=document.createElement('th');
+    th.scope='row';th.textContent=name;tr.append(th);
+    for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td)}
+    el(id).append(tr);
+  }
+  const unknownDelivery=(n>0&&!el('variable').value)||((trials+v.teachers*v.free)>0&&!el('trialCost').value);
+  for(const [name,x,excluded] of [
+    ['Regular sales',regularSales],['Paid trial sales',trialSales],['Gross sales',gross],
+    ['Commission',commission],['Instructor gross',gross-commission],['Processing',fee],
+    ['Refund reserve',v.refund,!el('refund').value],
+    [unknownDelivery&&delivery?'Delivery (partial)':'Delivery',delivery,unknownDelivery&&!delivery],
+    ['Contribution',contribution],
+    ['Operating costs',fixed],['Profit / loss',contribution-fixed],
+  ])row('figures',name,excluded?['Excluded','Excluded']:[fmt(x,places),fmt(x*12,places)]);
+  el('result').textContent='Scenario only. Unknown amounts are not confirmed zero costs.';
+  for(const price of [25000,50000,75000,100000]){
+    row('matrix',fmt(price),[0,1,2,3,5].map(pct=>{
+      const num=needed(gnf?price:price/v.fx,pct);
+      return num===null?'-':fmt(num);
+    }));
+  }
+}
+let previous='GNF';
+el('currency').addEventListener('change',()=>{
+  const target=el('currency').value;
+  if(previous===target)return;
+  if(!el('fx').validity.valid){el('currency').value=previous;update();return}
+  const ratio=target==='GNF'?el('fx').valueAsNumber:1/el('fx').valueAsNumber;
+  for(const id of money)if(el(id).value!=='')el(id).value=(el(id).valueAsNumber*ratio).toFixed(target==='GNF'?0:2);
+  previous=target; update();
+});
+document.querySelector('form').addEventListener('submit',e=>e.preventDefault());
+document.querySelector('form').addEventListener('input',update);
+update();
+</script>
+</html>

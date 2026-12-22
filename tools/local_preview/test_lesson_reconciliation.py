@@ -6,6 +6,9 @@ All identifiers and whole-GNF amounts are invented. No pricing or refund policy.
 """
 
 from dataclasses import dataclass, replace
+import hmac
+import json
+import secrets
 import unittest
 
 
@@ -46,6 +49,28 @@ class Settlement:
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def check_example_notice(body, signature, secret):
+    """Synthetic Djomy V2 envelope only. Not an endpoint or proof of settlement."""
+    require(isinstance(secret, bytes) and bool(secret) and isinstance(body, bytes)
+            and isinstance(signature, str) and signature.isascii(), "missing signature input")
+    expected = "v1:" + hmac.digest(secret, body, "sha256").hex()
+    require(hmac.compare_digest(signature, expected), "invalid signature")
+
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), "duplicate JSON field")
+        return obj
+
+    envelope = json.loads(body, object_pairs_hook=unique)
+    require(isinstance(envelope, dict) and envelope.get("eventType") == "payment.success"
+            and isinstance(envelope.get("eventId"), str) and envelope["eventId"].strip(),
+            "not a payment success")
+    data = envelope.get("data")
+    require(isinstance(data, dict) and "payout" not in data and
+            isinstance(data.get("payment"), dict) and data["payment"], "invalid V2 payment")
+    return envelope["eventId"]
 
 
 def reconcile(quotes, notices, status_reads, statements):
@@ -95,6 +120,29 @@ class LessonReconciliation(unittest.TestCase):
             {"tx-a": (self.single, "SUCCESS"), "tx-b": status or (self.pack, "SUCCESS")},
             {"tx-a": self.delivered, "tx-b": statement or self.partial},
         )
+
+    def test_signed_body_is_only_a_signal_not_settlement(self):
+        key = secrets.token_bytes(32)
+        raw = json.dumps({"eventType": "payment.success", "eventId": "two",
+                          "data": {"payment": {"transactionId": "tx-b"}}}).encode()
+        signature = "v1:" + hmac.digest(key, raw, "sha256").hex()
+        event = check_example_notice(raw, signature, key)
+        with self.assertRaisesRegex(ValueError, "confirmation incomplete"):
+            self.batch([Notice(event, self.pack)], status=(self.pack, "PENDING"))
+        for body, header, secret in ((raw+b" ", signature, key), (raw, "", key),
+                                     (raw, signature, secrets.token_bytes(32))):
+            with self.assertRaises(ValueError):
+                check_example_notice(body, header, secret)
+
+    def test_reject_wrong_signed_event_or_ambiguous_json(self):
+        key = secrets.token_bytes(32)
+        for body in (b'{"eventType":"payout.success","eventId":"1","data":{"payout":{}}}',
+                     b'{"eventType":"payment.refunded","eventId":"2","data":{"payment":{"id":1}}}',
+                     b'{"eventType":"payment.success","eventId":"3","data":{"payment":{"id":1},"payout":{}}}',
+                     b'{"eventType":"payment.success","eventId":"4","eventId":"5","data":{"payment":{"id":1}}}'):
+            signature = "v1:" + hmac.digest(key, body, "sha256").hex()
+            with self.assertRaises(ValueError):
+                check_example_notice(body, signature, key)
 
     def test_one_time_and_partially_refunded_pack(self):
         self.assertEqual(self.batch(), 2)
