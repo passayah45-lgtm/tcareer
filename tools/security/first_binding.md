@@ -22,7 +22,8 @@ No application server should import the verifier or have its signing key.
   one operator's laptop or VPS do not meet this requirement. The SQLite
   schemas are for distinct, durable, pre-provisioned stores. No bootstrap
   or automatic recreation is provided. Production needs independent
-  anti-rollback custody even for the witness itself.
+  anti-rollback custody even for the witness itself. Both sides must now
+  check an external release seal; there is no database-only fallback.
 - Only a mutually authenticated, rate-limited broker may supply the action,
   keyed session and source handles. Require shared account/source/operation
   limits before invoking this library, including on transport errors.
@@ -43,6 +44,63 @@ No application server should import the verifier or have its signing key.
   reconciliation. Never rewind the witness, retry a lost decision or restore
   both stores from one snapshot. Never use a local row without a current
   independent check of the authoritative head and suspension state.
+
+## Independent checkpoint experiment (not activated)
+
+**Synthetic verification completed.** The private repository has separate
+source and uploader test tags at the same commit. The operator confirmed
+`UPLOAD_RECOVERY_OK` for the automated upload and separate reader download,
+then confirmed revocation of the temporary tokens. Do not republish these
+tags or use either as the production root. This did not test provider
+deletion and tag reuse, establish signer custody or bind a recovery contact.
+
+Goal: restoring both databases must not permit a second decision for an
+already consumed sequence. The witness confirms the prior slot, signs its
+response only after publishing the next immutable release and checking its
+identity and asset digest. The decision service independently reads back
+that release with a different, read-only client. It refuses to commit
+without the exact match. The tag depends only on the non-reusable sequence,
+not the case ID, challenge, key set, clock, or current local database.
+
+1. A separate, owner-approved private repository named
+   `tcareer-recovery-checkpoints` is required. No fork, public application
+   repository, Actions, paid runner, webhook or general integration.
+   Check private-repository feature availability without upgrading. Require
+   immutable releases enabled. Use `check_private_setup` for the read-only
+   settings check with separately confirmed numeric owner and repository IDs.
+   Stop if any required check is unsupported or returns an error.
+2. Before a real ceremony, independently pin an immutable `custody-root-v1`
+   software release: exact commit, numeric release ID and reviewed manifest
+   asset SHA-256. Include the verifier build, policy and approved trust
+   configuration commitments in the manifest. Do not put private material
+   in that repository. Never use "latest", a release title or release notes.
+   This is a new scope and schema. No migration of active or spent cases,
+   resetting sequence numbers or choosing an alternative namespace.
+3. Require separate credentials scoped to that repository only. The witness
+   needs Contents write and Administration read for the settings checks.
+   Verification uses Contents read only. No administration write or token
+   in application settings, logs, CLI flags or chat. Credential provisioning,
+   independent custody and release authorization are not supplied here.
+4. The sole checkpoint file is a 64-byte hexadecimal digest over a signed,
+   randomized decision. No identifiers, evidence, address, keys, full
+   receipts or recovery codes. Release timestamps and sequence counts
+   are visible to repository administrators. The witness has no delete,
+   retry, overwrite or settings-management path. The private service must
+   restrict outbound calls and monitor API quotas and delivery delays.
+5. A timeout, duplicate tag, unpublished draft, failed read-back or a
+   missing previous slot requires investigation. Freeze rather than infer
+   that a missing release makes a sequence safe to reuse. Before activation
+   verify real private publication, delete/reuse behavior on disposable
+   non-production data, joint rollback and service interruption. Never
+   delete a real checkpoint to test this. The fake transport tests alone
+   do not establish provider behavior.
+
+The security assumption is [GitHub's immutable tag and asset
+protection](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases).
+An owner can still deny availability. Immutability does not establish
+who approved the initial root, attest the operator, prevent arbitrary
+program changes on a compromised host, or run independent signers.
+Do not promote this experiment to a trust root on its own.
 
 ## Order and failure handling
 

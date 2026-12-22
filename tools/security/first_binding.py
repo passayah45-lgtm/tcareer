@@ -124,26 +124,35 @@ CREATE TABLE watermark (
 CREATE TABLE reservations (
     scope TEXT NOT NULL, seq INTEGER NOT NULL, request TEXT NOT NULL,
     signature BLOB NOT NULL, receipt_hash TEXT UNIQUE NOT NULL,
+    seal_id INTEGER UNIQUE NOT NULL CHECK(seal_id > 0),
     PRIMARY KEY(scope,seq)
 );
 """
 
 
+def fingerprint(request, signature):
+    # The nonce and signature prevent contact or account guessing from the seal.
+    return digest([AUD + ":checkpoint", request, signature.hex()])
+
+
 class Witness:
     """Independent compare-and-reserve service. No recovery authority or access to mail."""
 
-    def __init__(self, ledger, scope, verifier_key, signer):
+    def __init__(self, ledger, scope, verifier_key, signer, seals):
         require(ledger.is_absolute() and ledger.resolve() == ledger and ledger.is_file())
         require(opaque(scope) and isinstance(verifier_key, Ed25519PublicKey))
         require(isinstance(signer, Ed25519PrivateKey)
                 and signer.public_key().public_bytes_raw() != verifier_key.public_bytes_raw())
         self.db = ledger.as_uri() + "?mode=rw"
+        require(opaque(seals.identity))
+        self.seals = seals
         self.scope, self.verifier_key, self.signer = scope, verifier_key, signer
 
     def reserve(self, request, signature):
         try:
             request = dict(request)
-            require(set(request) == {"scope", "seq", "old", "new", "event", "nonce", "expires"})
+            require(set(request) == {"scope", "seq", "old", "new", "event", "nonce", "expires", "anchor"})
+            require(request["anchor"] == self.seals.identity)
             require(request["scope"] == self.scope and type(request["seq"]) is int
                     and 1 <= request["seq"] < 2**63 and type(request["expires"]) is int)
             require(all(opaque(request[k]) for k in ("old", "new", "event", "nonce")))
@@ -160,31 +169,40 @@ class Witness:
                 require(history == ((0, None, None) if seq == 1 else (seq-1, 1, seq-1)))
                 if seq == 1:
                     require(request["old"] == digest(initial_state()))
+                    previous = None
                 else:
-                    prior, prior_signature = db.execute(
-                        "SELECT request,signature FROM reservations WHERE scope=? AND seq=?",
+                    prior, prior_signature, number = db.execute(
+                        "SELECT request,signature,seal_id FROM reservations WHERE scope=? AND seq=?",
                         (self.scope, seq-1)).fetchone()
                     last = json.loads(prior)
                     self.verifier_key.verify(prior_signature, canonical([AUD+":decision", last]).encode())
                     require(last["scope"] == self.scope and last["seq"] == seq-1
                             and last["new"] == request["old"])
+                    previous = number, fingerprint(last, prior_signature)
                 updated = db.execute(
                     "UPDATE watermark SET seq=?,head=? WHERE scope=? AND seq=? AND head=? AND suspended=0",
                     (seq, request["new"], self.scope, seq-1, request["old"]))
                 require(updated.rowcount == 1)
+                # A crash after publication must leave the slot spent even if
+                # both local databases roll back to their previous snapshots.
+                seal_id = self.seals.reserve(seq, fingerprint(request, signature),
+                                             previous, request["expires"])
+                now = int(time.time())
+                require(type(seal_id) is int and seal_id > 0 and now < request["expires"])
                 ticket = jwt.encode(dict(iss="witness", aud=AUD+":reserve", context=request,
+                                         seal_id=seal_id,
                                          verified=True, reserved=True, not_suspended=True, auth_time=now,
                                          iat=now, exp=min(request["expires"], now+60)),
                                     self.signer, algorithm="EdDSA")
-                db.execute("INSERT INTO reservations VALUES (?,?,?,?,?)",
-                           (self.scope, seq, canonical(request), signature, digest(ticket)))
+                db.execute("INSERT INTO reservations VALUES (?,?,?,?,?,?)",
+                           (self.scope, seq, canonical(request), signature, digest(ticket), seal_id))
             return ticket
         except Exception:
             raise Frozen("Witness unavailable or out of sequence.") from None
 
 
 class FirstBinding:
-    def __init__(self, pins, ledger, signer, keys, collect, reserve):
+    def __init__(self, pins, ledger, signer, keys, collect, reserve, seals):
         pins.validate()
         require(ledger.is_absolute() and ledger.resolve() == ledger and ledger.is_file())
         require(isinstance(signer, Ed25519PrivateKey) and set(keys) == OBSERVERS | {"witness"})
@@ -192,7 +210,9 @@ class FirstBinding:
         public = {k: v.public_bytes_raw().hex() for k, v in keys.items()}
         public["decision"] = signer.public_key().public_bytes_raw().hex()
         require(len(set(public.values())) == len(public))
-        self.scope = digest([asdict(pins), public])
+        require(opaque(seals.identity))
+        self.seals = seals
+        self.scope = digest([asdict(pins), public, seals.identity])
         self.pins, self.keys, self.signer = pins, dict(keys), signer
         self.collect, self.reserve = collect, reserve
         self.db = ledger.as_uri() + "?mode=rw"
@@ -289,7 +309,7 @@ class FirstBinding:
         new["previous"] = event
         if outcome == "accepted" and action in ("start", "commit"):
             new.update(notice=event, notice_seq=seq)
-        request = dict(scope=self.scope, seq=seq, old=digest(old), new=digest(new),
+        request = dict(scope=self.scope, anchor=self.seals.identity, seq=seq, old=digest(old), new=digest(new),
                        event=event, nonce=secrets.token_hex(32), expires=deadline)
         signature = self.signer.sign(canonical([AUD+":decision", request]).encode())
         proof = self.reserve(request.copy(), signature)
@@ -297,6 +317,7 @@ class FirstBinding:
                                request, int(time.time()))
         flags(receipt, "reserved", "not_suspended")
         require(receipt["iat"] >= now and receipt["exp"] <= deadline)
+        require(self.seals.confirm(seq, receipt["seal_id"], fingerprint(request, signature)) is True)
         db.execute("INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",
                    (seq, now, action, outcome, event, signature, digest(proof)))
         db.execute("UPDATE ceremony SET state=? WHERE singleton=1", (canonical(new),))

@@ -20,6 +20,74 @@ def ref():
     return secrets.token_hex(32)
 
 
+class ReleaseFixture:
+    """In-memory transport only. Simulate immutable tags that stay spent after deletion."""
+
+    def __init__(self):
+        self.api = importlib.import_module("release_seal")
+        self.root = self.api.ReleasePin("synthetic/tcareer-recovery-checkpoints", 9001, 1001, True, "custody-root-v1",
+                                       1, "a"*40, "manifest.json", ref())
+        self.repo = dict(full_name=self.root.repository, id=9001, owner={"id": 1001},
+                         private=True, visibility="private", fork=False, disabled=False, archived=False)
+        asset = dict(name=self.root.asset_name, state="uploaded", digest="sha256:"+self.root.asset_digest)
+        self.rows = {1: dict(id=1, tag_name=self.root.tag, draft=False, immutable=True,
+                             published_at="2026-01-01T12:00:00Z", assets=[asset])}
+        self.spent = {self.root.tag}
+        self.ref_sha = self.root.commit
+        self.enabled = True
+        self.actions_enabled = False
+        self.payloads = []
+        self.writes = 0
+        self.fail_after_publish = False
+        self.number = 1
+
+    def request(self, method, path, payload=None, *, upload=False):
+        assert path.startswith(self.root.path)
+        suffix = path[len(self.root.path):]
+        if method == "GET":
+            if not suffix:
+                return self.repo
+            if suffix == "/immutable-releases":
+                return {"enabled": self.enabled}
+            if suffix == "/actions/permissions":
+                return {"enabled": self.actions_enabled}
+            tag = suffix.split("/")[-1]
+            if suffix == "/releases/" + tag and tag.isdigit():
+                return self.rows[int(tag)]
+            if suffix.startswith("/git/ref/tags/"):
+                return {"ref": "refs/tags/"+tag, "object": {"type": "commit", "sha": self.ref_sha}}
+            assert suffix.startswith("/releases/tags/")
+            return next(r for r in self.rows.values() if r["tag_name"] == tag and not r["draft"])
+        self.writes += 1
+        if method == "POST" and suffix == "/releases":
+            row = json.loads(payload)
+            assert row["draft"] and row["target_commitish"] == self.root.commit
+            self.number += 1
+            row.update(id=self.number, assets=[])
+            self.rows[self.number] = row
+            return row
+        row = self.rows[int(suffix.split("/")[2])]
+        assert row["draft"]
+        if upload:
+            assert method == "POST" and suffix.endswith("/assets?name=checkpoint.sha256")
+            self.payloads.append(payload)
+            asset = dict(id=self.number, size=len(payload), name="checkpoint.sha256", state="uploaded",
+                         digest="sha256:"+self.api.sha(payload))
+            row["assets"].append(asset)
+            return asset
+        assert method == "PATCH" and json.loads(payload)["draft"] is False
+        if row["tag_name"] in self.spent:
+            raise RuntimeError("tag spent")
+        self.spent.add(row["tag_name"])
+        row.update(draft=False, immutable=self.enabled, published_at="2026-02-01T12:00:00Z")
+        if self.fail_after_publish:
+            raise TimeoutError()
+        return row
+
+    def store(self):
+        return self.api.PrivateSeals(self, self.root)
+
+
 class Lab:
     def __init__(self, path, module):
         self.g = module
@@ -37,6 +105,7 @@ class Lab:
         self.roots = {"primary": ref(), "alternate": ref()}
         self.override, self.missing = {}, set()
         self.receipts = {}
+        self.releases = ReleaseFixture()
         self.service = self.build()
         self.remote = path.with_name("witness.db")
         with closing(sqlite3.connect(self.remote)) as db, db:
@@ -44,7 +113,7 @@ class Lab:
             db.execute("INSERT INTO watermark VALUES (?,0,?,0)",
                        (self.service.scope, module.digest(module.initial_state())))
         self.witness = module.Witness(self.remote, self.service.scope,
-                                      self.signer.public_key(), self.keys["witness"])
+                                      self.signer.public_key(), self.keys["witness"], self.releases.store())
         with closing(sqlite3.connect(path)) as db, db:
             db.executescript(module.SCHEMA)
             db.execute("INSERT INTO ceremony VALUES (1,?,?)",
@@ -53,7 +122,7 @@ class Lab:
     def build(self):
         return self.g.FirstBinding(self.pins, self.path, self.signer,
                                    {name: k.public_key() for name, k in self.keys.items()},
-                                   self.collect, self.reserve)
+                                   self.collect, self.reserve, self.releases.store())
 
     def query(self, sql):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -396,3 +465,146 @@ def test_expired_proof_cannot_start_case(lab):
     lab.override["history"] = {"iat": lab.now - 130, "exp": lab.now - 10}
     assert lab.run("start") == "frozen"
     assert not lab.query("SELECT * FROM outbox")
+
+
+@pytest.mark.parametrize("fault", ["public", "renamed", "recreated", "transferred", "mutable",
+                                   "tag", "asset", "extra_asset", "disabled", "draft", "wrong_release"])
+def test_external_root_must_match_before_publication(lab, fault):
+    api = lab.releases
+    if fault == "public":
+        api.repo["private"] = False
+    if fault == "renamed":
+        api.repo["full_name"] = "synthetic/replaced"
+    if fault == "recreated":
+        api.repo["id"] += 1
+    if fault == "transferred":
+        api.repo["owner"]["id"] += 1
+    if fault == "mutable":
+        api.rows[1]["immutable"] = False
+    if fault == "tag":
+        api.ref_sha = "b"*40
+    if fault == "asset":
+        api.rows[1]["assets"][0]["digest"] = "sha256:"+ref()
+    if fault == "extra_asset":
+        api.rows[1]["assets"].append({"name": "unexpected"})
+    if fault == "disabled":
+        api.enabled = False
+    if fault == "draft":
+        api.rows[1]["draft"] = True
+    if fault == "wrong_release":
+        api.rows[1]["id"] = 42
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert not api.writes and not lab.seq and not lab.query("SELECT * FROM outbox")
+
+
+@pytest.mark.parametrize("fault", ["extra", "size"])
+def test_invalid_published_checkpoint_stops_next_decision(lab, fault):
+    lab.run("start")
+    assets = lab.releases.rows[2]["assets"]
+    if fault == "extra":
+        assets.append({"name": "unexpected"})
+    else:
+        assets[0]["size"] = 65
+    writes = lab.releases.writes
+    with pytest.raises(lab.g.Frozen):
+        lab.run("cancel")
+    assert lab.releases.writes == writes and lab.seq == 1
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_joint_restore_cannot_reuse_spent_slot(lab, deleted):
+    lab.wait()
+    before = [p.read_bytes() for p in (lab.path, lab.remote)]
+    assert lab.run("commit") == "pending"
+    if deleted:
+        del lab.releases.rows[4]
+    for path, snapshot in zip((lab.path, lab.remote), before):
+        path.write_bytes(snapshot)
+    with pytest.raises(lab.g.Frozen):
+        lab.run("commit")
+    assert lab.seq == 2
+    assert not lab.query("SELECT * FROM first_contact")
+
+
+def test_denied_even_if_both_ledgers_fail_after_publish(lab):
+    lab.releases.fail_after_publish = True
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    lab.releases.fail_after_publish = False
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert lab.seq == 0 and not lab.query("SELECT * FROM decisions")
+
+
+def test_no_advance_past_lost_checkpoint(lab):
+    lab.wait()
+    del lab.releases.rows[3]
+    with pytest.raises(lab.g.Frozen):
+        lab.run("commit")
+    assert lab.seq == 2
+
+
+def test_verifier_independently_reads_back_seal(lab, monkeypatch):
+    monkeypatch.setattr(lab.service.seals, "confirm", lambda *args: False)
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert lab.seq == 1 and not lab.query("SELECT * FROM decisions")
+
+
+def test_only_randomized_digests_leave_the_witness(lab):
+    lab.wait()
+    assert lab.run("commit") == "pending"
+    assert lab.run("reconcile") == "bound"
+    assert len(set(lab.releases.payloads)) == 4
+    for payload in lab.releases.payloads:
+        assert lab.g.opaque(payload.decode("ascii"))
+        assert payload.decode("ascii") not in vars(lab.pins).values()
+
+
+def test_no_use_of_public_application_repository(lab):
+    api = lab.releases.api
+    for changed in (dict(private=False), dict(repository_id=1298468496), dict(repository="other/other")):
+        with pytest.raises(api.SealUnavailable):
+            api.PrivateSeals(lab.releases, replace(lab.releases.root, **changed))
+
+
+def test_no_release_automation_on_private_ledger(lab):
+    lab.releases.actions_enabled = True
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert not lab.releases.writes
+
+
+def test_setup_check_never_writes(lab):
+    api = lab.releases
+    api.api.check_private_setup(api, api.root.repository, api.root.repository_id, api.root.owner_id)
+    assert not api.writes
+
+
+@pytest.mark.parametrize("fault", ["target", "extra", "wrong_bytes", "timeout", "changed_tag", "body"])
+def test_draft_must_still_match_before_sealing(lab, monkeypatch, fault):
+    api = lab.releases
+    real = api.request
+
+    def changed(method, path, *args, **kwargs):
+        row = real(method, path, *args, **kwargs)
+        if method == "GET" and path.endswith("/releases/2"):
+            if fault == "timeout":
+                raise TimeoutError()
+            if fault == "target":
+                return dict(row, target_commitish="b"*40)
+            if fault == "changed_tag":
+                return dict(row, tag_name="other")
+            if fault == "body":
+                return dict(row, body="unexpected")
+            if fault == "extra":
+                return dict(row, assets=row["assets"] + [{}])
+            return dict(row, assets=[dict(row["assets"][0], digest="sha256:" + ref())])
+        return row
+
+    monkeypatch.setattr(api, "request", changed)
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert api.writes == 2 and api.rows[2]["draft"]
+    assert not lab.query("SELECT * FROM decisions")
