@@ -147,16 +147,28 @@ def test_outbox_rollback_revoke_and_reread(founder, roster):
     assert alerts().get().status == "cancelled" and not mail.outbox
 
 
-def test_worker_interruption_requires_manual_review(founder, roster):
+@pytest.mark.parametrize("missing_storage", [False, True])
+def test_worker_interruption_requires_manual_review(founder, roster, settings, missing_storage):
     from tasks.email import check_founder_alerts
 
+    settings.PHOTO_BACKUP_HEARTBEAT = ""
     registration(UserFactory(role="student"), "email")
     item = alerts().get()
     alerts().filter(pk=item.pk).update(status="retrying", updated_at=timezone.now() - timedelta(minutes=16))
-    with patch("tasks.email.deliver_founder_alert.delay") as retry:
+    # A fresh checkout may have no media directory. Its separate capacity
+    # notice must not be mistaken for a retry of an ambiguous registration.
+    storage = {"free": None if missing_storage else 32 * 1024**3, "backup": "unknown"}
+    with patch("apps.notifications.founder.readiness", return_value=storage), \
+            patch("tasks.email.deliver_founder_alert.delay") as retry:
         check_founder_alerts.run()
         check_founder_alerts.run()
-        retry.assert_not_called()
+        if missing_storage:
+            warning = alerts().get(operator_event__startswith="incident:capacity:")
+            assert warning.pk != item.pk
+            retry.assert_called_once_with(str(warning.pk))
+        else:
+            retry.assert_not_called()
+    assert alerts().filter(operator_event__startswith="registration:").count() == 1
     item.refresh_from_db()
     assert item.status == "failed" and item.failed_at
     assert panel(founder, view="overview").data["founder"]["alert_failures"] == 1
@@ -286,6 +298,30 @@ def test_incident_dedup_and_heartbeat(founder, tmp_path, settings):
     monitor()
     assert alerts().filter(operator_event__startswith="incident:security:").count() == 1
     assert alerts().filter(operator_event__startswith="incident:backup:").count() == 1
+
+
+def test_marketplace_counts_follow_current_verification_and_schedule(founder, offer):
+    from apps.profiles.booking_models import TrialBooking
+    start = timezone.now() + timedelta(days=1)
+    before = panel(founder, view="overview").data["founder"]
+    assert before["verified_instructors"] >= 1
+    assert before["published_offers"] >= 1
+    row = TrialBooking.objects.create(
+        instructor=offer.instructor, learner=UserFactory(role="student"), offer=offer, teacher_name="Test",
+        start=start, end=start+timedelta(minutes=30), minutes=30, price=0, currency="USD",
+        teacher_timezone="UTC", learner_timezone="UTC", offer_revision=offer.revision)
+    after = panel(founder, view="overview").data["founder"]
+    assert after["free_trials"] == before["free_trials"] + 1
+    assert after["paid_trials"] == before["paid_trials"] == 0
+    assert after["upcoming"] == before["upcoming"] + 1
+    TrialBooking.objects.filter(pk=row.pk).update(status="cancelled")
+    offer.instructor.verified_until = timezone.localdate() - timedelta(days=1)
+    offer.instructor.save(update_fields=["verified_until"])
+    final = panel(founder, view="overview").data["founder"]
+    assert final["free_trials"] == after["free_trials"]
+    assert final["upcoming"] == before["upcoming"]
+    assert final["verified_instructors"] == before["verified_instructors"] - 1
+    assert final["published_offers"] == before["published_offers"] - 1
 
 
 def test_finished_trial_needs_evidence_and_correction_wins(founder, offer):

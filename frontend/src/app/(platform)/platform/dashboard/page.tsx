@@ -18,7 +18,8 @@ const stamp=(at:string)=>new Date(at).toLocaleString(undefined,{dateStyle:"mediu
 const founderGroups:Record<string,string>={alert_failures:"Founder alert failures",students:"All learners",active:"Active accounts",unverified:"Awaiting email verification",today:"Registered today",week:"Registered this week",month:"Registered this month",english_learners:"English learners",english_teachers:"Published English instructors",trials:"English trial bookings",completed:"Completed English lessons",incidents:"Security signals"};
 const groups:Record<string,string>={...founderGroups,users:"Registered users",learners:"Active learners",instructors:"Instructors",teachers:"Language teachers",recruiters:"Recruiters",organizations:"Organizations",courses:"Published courses",pending:"Pending organizations",enforced:"Platform suspensions",voluntary:"Voluntary pauses",unknown:"Unclassified suspensions",inactive:"Inactive accounts",protected:"Protected accounts"};
 type Customers={learners:number;instructors:number;recruiters:number;organizations:number;today:number;week:number;month:number;english_learners:number;completed:number};
-type Founder={customers?:Customers|null;alert_failures:number;students:number;active:number;unverified:number;today:number;week:number;month:number;english_learners:number;english_teachers:number;trials:number;completed:number;incidents:number;pending_accounts?:number;pending_instructors?:number;backup:string;snapshot:string|null;free:number|null;total:number|null};
+type Founder={customers?:Customers|null;alert_failures:number;students:number;active:number;unverified:number;today:number;week:number;month:number;english_learners:number;english_teachers:number;trials:number;completed:number;incidents:number;pending_accounts?:number;pending_instructors?:number;backup:string;snapshot:string|null;free:number|null;total:number|null;
+ verified_instructors?:number;published_offers?:number|null;free_trials?:number;paid_trials?:number;upcoming?:number};
 type Totals={founder?:Founder|null;registered:number;learners:number;instructors:number;teachers:number;recruiters:number;organizations:number;courses:number;joined:number;previous:number;submissions:number;prior:number;days:number;failed:number;exceptions:number;inactive:number;protected:number|null;pending:number;enforced:number;voluntary:number;unknown:number;events:{action:string;created_at:string;target_type:string}[];as_of:string};
 function Row({label,value,detail,href,warn}:{label:string;value?:ReactNode;detail?:string;href?:string;warn?:boolean}){
  const content=<><div>{label}{detail&&<small>{detail}</small>}</div><strong className={warn&&!!value?s.warn:""}>{value}</strong>{href&&<ChevronRight size={15}/>}</>;
@@ -61,6 +62,7 @@ function FounderSummary({data:f,inactive,activity}:{data:Founder;inactive:number
  </div>
  <small className={s.sub}>Calendar periods in UTC · Week starts Monday</small>
  <Row label="Active accounts" value={f.active} href={records("active")}/>
+ <Row label="Verified instructors" detail="Active, current verification" value={f.verified_instructors??"Unavailable"}/>
  <Row label="Inactive accounts" value={inactive} href={records("inactive")}/>
  <Row label={groups.unverified} value={f.unverified} href={records("unverified")}/>
  {f.pending_accounts!==undefined?<Row label="Pending account reviews" detail={f.pending_instructors+" instructor requests"} value={f.pending_accounts} href="/platform/verification"/>:<Row label="Verification requests" value="Restricted"/>}
@@ -68,9 +70,19 @@ function FounderSummary({data:f,inactive,activity}:{data:Founder;inactive:number
  <section className={s.block}><h2><GraduationCap size={18}/>English teaching</h2>
  <Row label={groups.english_learners} detail="Active students with an English plan" value={f.english_learners} href={records("english_learners")}/>
  <Row label={groups.english_teachers} value={f.english_teachers} href={records("english_teachers")}/>
- <Row label="Trial bookings" detail="All statuses · All time" value={f.trials} href={records("trials")}/>
+ <Row label="Published English offers" value={f.published_offers??"Unavailable"}/>
+ <Row label="Trial bookings" detail={f.free_trials!=null&&f.paid_trials!=null?`All statuses · ${f.free_trials} free · ${f.paid_trials} paid`:"All statuses · All time"} value={f.trials} href={records("trials")}/>
+ <Row label="Upcoming trials" detail="Confirmed, future start" value={f.upcoming??"Unavailable"}/>
  <Row label="Completed lessons" detail="Ended trials with confirmed attendance" value={f.completed} href={records("completed")}/>
- <Row label="Lesson packages &amp; subscriptions" value="On hold"/>
+ <Row label="Trial-to-paid conversion" value="Unavailable"/>
+ <Row label="Active packages &amp; subscriptions" value="On hold"/>
+ </section>
+ <section className={s.block}><h2>Marketplace accounts</h2>
+ <small className={s.sub}>No reconciled lesson ledger connected</small>
+ <Row label="Gross sales &amp; commission" value="Unavailable"/>
+ <Row label="Instructor earnings &amp; obligations" value="Unavailable"/>
+ <Row label="Refunds" value="Unavailable"/>
+ <Row label="Operating expenses &amp; net result" value="Unavailable"/>
  </section>
  <section className={s.block}><h2><ShieldCheck size={17}/>Recovery &amp; security</h2>
  <Row label={preview?"Photo backup · D: at preview setup":"Encrypted photo backup"} detail={f.snapshot?stamp(f.snapshot):"No verified timestamp"} value={titleCase(f.backup)} warn={f.backup!=="verified"}/>

@@ -10,6 +10,7 @@ from django.db.models import OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.utils.dateparse import parse_datetime
+from django.utils.timezone import localdate
 from rest_framework.exceptions import PermissionDenied
 
 from apps.audit.models import AuditLog
@@ -18,7 +19,7 @@ from apps.organizations.models import Organization
 from apps.profiles.booking_models import scheduled
 from apps.profiles.classroom_models import AttendanceConfirmation, LessonFinding
 from apps.profiles.english_offers import published
-from apps.profiles.models import LearnerLanguageProfile
+from apps.profiles.models import InstructorProfile, LearnerLanguageProfile
 from apps.users.models import User
 from apps.users.staff_access import highest
 from apps.verification.models import VerificationRequest
@@ -147,8 +148,21 @@ def overview(user, now):
     if PermissionService.can_manage_verification(user):
         numbers["pending_accounts"] = pending.count()
         numbers["pending_instructors"] = pending.filter(subject_type="instructor").count()
-    return dict(**numbers, customers=customer_counts(now),
-                trials=lessons(now).count(), completed=lessons(now, True).count(),
+    verified = InstructorProfile.objects.filter(
+        user__is_active=True, user__role="instructor", verification_status="verified",
+    ).filter(Q(verified_until=None) | Q(verified_until__gte=localdate(now)))
+    try:
+        offers = published("en").count()
+    except Http404:
+        offers = None
+    bookings = lessons(now).aggregate(
+        trials=Count("pk"), free_trials=Count("pk", filter=Q(price=0)),
+        paid_trials=Count("pk", filter=Q(price__gt=0)),
+        upcoming=Count("pk", filter=Q(status="confirmed", begins__gt=now)),
+    )
+    return dict(**numbers, **bookings, customers=customer_counts(now),
+                verified_instructors=verified.count(), published_offers=offers,
+                completed=lessons(now, True).count(),
                 alert_failures=EmailDelivery.objects.filter(operator_event__isnull=False, recipient=user,
                                                            status="failed").count(),
                 incidents=signals(now).count(), **readiness(now))
