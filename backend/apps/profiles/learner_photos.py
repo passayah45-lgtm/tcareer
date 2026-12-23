@@ -1,5 +1,4 @@
 """Owner-only learner photos. Keys are internal, never portfolio or recruiter URLs."""
-import io
 import logging
 import os
 import re
@@ -11,11 +10,11 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.db import transaction
 from django.http import HttpResponse
-from PIL import Image, ImageOps
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
 from common.storage import get_s3_client, object_storage_paused
 from . import private_photo_files as vps
+from .still_image import MIME, still
 
 logger = logging.getLogger(__name__)
 MAX_SIZE = 5 * 1024 * 1024
@@ -55,17 +54,9 @@ def normalized(file):
     if not file or not 0 < file.size <= MAX_SIZE:
         raise ValidationError("Choose a JPEG, PNG or WebP photo up to 5 MB.")
     try:
-        with Image.open(file, formats=("JPEG", "PNG", "WEBP")) as source:
-            if (source.width * source.height > 16_000_000 or getattr(source, "is_animated", False)
-                    or Image.MIME[source.format] != file.content_type):
-                raise ValueError
-            source.load()
-            source.thumbnail((768, 768))
-            image = ImageOps.exif_transpose(source).convert("RGB")
-            out = io.BytesIO()
-            image.save(out, "JPEG", quality=88)
-            return out.getvalue()
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        file.seek(0)
+        return still(file.read(MAX_SIZE + 1), MIME.get(file.content_type), photo=True)
+    except (OSError, ValueError) as exc:
         raise ValidationError("Use a valid, still JPEG, PNG or WebP photo up to 16 megapixels.") from exc
 
 

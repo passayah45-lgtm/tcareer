@@ -8,7 +8,10 @@ import sys
 import zipfile
 
 from defusedxml import ElementTree
-from PIL import Image
+if __package__:
+    from .still_image import EXT, still
+else:
+    from still_image import EXT, still
 
 OFFICE = {
     "docx": ("word/document.xml", "wordprocessingml.document", "document"),
@@ -23,13 +26,8 @@ def require(condition):
 
 
 def image(data, ext):
-    with Image.open(io.BytesIO(data)) as pic:
-        require(pic.format == ("PNG" if ext=="png" else "JPEG") and pic.width*pic.height<=12000000 and getattr(pic,"n_frames",1)==1)
-        pic.verify()
-    with Image.open(io.BytesIO(data)) as pic:
-        result=io.BytesIO()
-        pic.convert("RGBA" if ext=="png" else "RGB").save(result,"PNG" if ext=="png" else "JPEG")
-        return result.getvalue()
+    require(ext in ("png", "jpg", "jpeg"))
+    return still(data, EXT[ext])
 
 
 def office(data, ext):
@@ -93,15 +91,21 @@ def pdf(data):
 
 
 def pdf_preview(data,number):
+    import png
     import pypdfium2 as pdfium
     with pdfium.PdfDocument(data) as doc:
         page=doc[number-1]
         try:
             width,height=page.get_size()
             require(0<min(width,height) and math.isfinite(max(width,height)))
-            bitmap=page.render(scale=min(2,1400/max(width,height)))
+            bitmap=page.render(scale=min(2,1400/max(width,height)), rev_byteorder=True,
+                               force_bitmap_format=pdfium.raw.FPDFBitmap_BGR)
             try:
-                buf=io.BytesIO();bitmap.to_pil().save(buf,"PNG");return buf.getvalue()
+                buf=io.BytesIO()
+                rows = (bytes(bitmap.buffer[i:i+bitmap.width*3])
+                        for i in range(0, bitmap.height*bitmap.stride, bitmap.stride))
+                png.Writer(bitmap.width, bitmap.height, greyscale=False).write(buf, rows)
+                return buf.getvalue()
             finally: bitmap.close()
         finally: page.close()
 
