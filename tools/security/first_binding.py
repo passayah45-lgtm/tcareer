@@ -69,6 +69,27 @@ def opaque(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
 
+CHANNELS = ("primary", "alternate")
+
+
+@dataclass(frozen=True, repr=False)
+class Notice:
+    """Short-lived relay input, never a web response, login token or log record."""
+    destination: str
+    purpose: str
+    decision: str
+    delivery_ref: str
+
+    @property
+    def deduplication_key(self):
+        return digest([AUD + ":notice", self.decision, self.destination])
+
+
+def delivery_commitment(scope, destination, purpose, reference):
+    require(opaque(reference))
+    return digest([AUD + ":delivery", scope, destination, purpose, reference])
+
+
 @dataclass(frozen=True)
 class Pins:
     # Keyed references from independent custody; never raw addresses or session tokens.
@@ -202,8 +223,10 @@ class Witness:
 
 
 class FirstBinding:
-    def __init__(self, pins, ledger, signer, keys, collect, reserve, seals):
+    def __init__(self, pins, ledger, signer, keys, collect, reserve, seals, *, handoff):
         pins.validate()
+        require(callable(handoff))
+        self.handoff = handoff
         require(ledger.is_absolute() and ledger.resolve() == ledger and ledger.is_file())
         require(isinstance(signer, Ed25519PrivateKey) and set(keys) == OBSERVERS | {"witness"})
         require(all(isinstance(k, Ed25519PublicKey) for k in keys.values()))
@@ -253,7 +276,7 @@ class FirstBinding:
                 require(device["credential"] == state["device"])
                 require(ctx["session"] != state["session"])
                 require(min(account["auth_time"], device["auth_time"]) >= state["confirmed"] + WAIT)
-        for name in ("primary", "alternate"):
+        for name in CHANNELS:
             row = reports[name]
             flags(row, "contact_verified", "independent_recovery")
             require(row.get("destination") == getattr(self.pins, name))
@@ -281,10 +304,12 @@ class FirstBinding:
             before = action == "delivered"
             threshold = state["requested" if before else "committed"]
             dates = []
-            for name in ("primary", "alternate"):
+            for name in CHANNELS:
                 row = reports[name]
                 flags(row, "delivered")
                 require(row.get("notice") == state["notice"])
+                require(state["delivery"][name] == delivery_commitment(
+                    self.scope, row["destination"], "start" if before else "commit", row.get("delivery_ref")))
                 when = row.get("delivered_at")
                 require(type(when) is int and threshold <= when <= row["iat"] <= now)
                 dates.append(when)
@@ -370,6 +395,25 @@ class FirstBinding:
         rows = db.execute("SELECT seq,purpose,destination FROM outbox ORDER BY seq,destination LIMIT 5").fetchall()
         require(rows == [(number, purpose, target) for number, purpose, _, _ in expected for target in destinations])
 
+    def _handoff(self, db, state, ctx, references, deadline):
+        # The decision is already durable. Never reconstruct or resend a lost batch.
+        db.execute("BEGIN IMMEDIATE")
+        saved = db.execute("SELECT pins,state FROM ceremony WHERE singleton=1").fetchone()
+        require(saved == (self.scope, canonical(state)))
+        self._check_projection(db, state)
+        now = int(time.time())
+        require(state["at"] <= now < deadline)
+        check = dict(ctx, operation="dispatch", purpose=ctx["operation"], notice=state["notice"],
+                     head=digest(state), issued=now, nonce=secrets.token_hex(32))
+        reports, checked = self._observe(check, state)
+        flags(reports["account"], "dispatch_authorized", "current_unsuspended_head")
+        expires = min(deadline, *(min(row["exp"], row["auth_time"] + 300) for row in reports.values()))
+        require(checked <= int(time.time()) < expires)
+        batch = tuple(Notice(getattr(self.pins, name), ctx["operation"], state["notice"],
+                             references[name]) for name in CHANNELS)
+        require(self.handoff(batch, expires) is True)
+        require(checked <= int(time.time()) < expires)
+
     def process(self, action, session, source):
         """Trusted broker only. Results are states, never authorization receipts."""
         require(action in {*STEPS.values(), "cancel"} and opaque(session) and opaque(source))
@@ -408,7 +452,16 @@ class FirstBinding:
                 except (Frozen, jwt.PyJWTError, TypeError, KeyError, ValueError):
                     new, outcome = dict(old, phase="frozen"), "rejected"
                     deadline = now + 120
+                references = None
+                if outcome == "accepted" and action in ("start", "commit"):
+                    references = {name: secrets.token_hex(32) for name in CHANNELS}
+                    require(len(set(references.values())) == len(CHANNELS))
+                    new["delivery"] = {name: delivery_commitment(
+                        self.scope, getattr(self.pins, name), action, references[name]) for name in CHANNELS}
                 self._record(db, old, new, ctx, outcome, deadline, evidence)
+                if references:
+                    db.commit()
+                    self._handoff(db, new, ctx, references, deadline)
                 result = new["phase"] if outcome != "deferred" or new["phase"] == "locked" else "deferred"
             return result
         except Exception:

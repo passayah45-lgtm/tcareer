@@ -105,16 +105,37 @@ Do not promote this experiment to a trust root on its own.
 ## Order and failure handling
 
 1. Start with fresh proof. A successful start queues two notice intents;
-   it does not start the delay. A separate trusted delivery worker must
-   check current intent, authorization and revocations, use the decision
-   digest plus destination for deduplication, and resolve the destination
-   from protected custody. Do not send mail to the old login address.
+   it does not start the delay. Start and commit seal separate random
+   delivery-reference commitments for each destination. The verifier
+   commits the decision before handing off either notice. It then locks
+   and checks the saved projection and requests fresh signed observations
+   for dispatch. The account observer must independently verify the exact
+   unsuspended witness head and current authorization before attesting
+   current_unsuspended_head and dispatch_authorized. Never infer these
+   flags from the broker request or a local database.
+
+   Provision handoff(batch, expires) only via trusted configuration. It
+   must use a bounded, authenticated channel to a separate durable relay,
+   check the deadline and return True only for acceptance of both intents.
+   The relay must recheck current authorization and revocations before
+   sending, deduplicate by Notice.deduplication_key and resolve the pinned
+   opaque destinations inside custody. No raw addresses, delivery references
+   or receipts in logs. Do not send mail to the old login address.
+   The relay must allow each independent observer to correlate actual
+   delivery with its own delivery_ref and exact notice decision. Queue
+   acceptance and bare SMTP acceptance are not delivery evidence.
+
+   This handoff is one-shot, not an outbox poller. A crash or uncertain
+   reply requires custody reconciliation, never a restart of the same
+   decision or a manual resend. Do not supply a no-op adapter. No live
+   transport or external credentials are configured by this library.
 2. Confirm both actual deliveries for that exact decision. Each receipt
    must fall between the recorded decision and its observer's signature.
    The pending state retains the original notice sequence and digest.
    Both original and post-commit pairs must match the full outbox, even
    after deferred attempts. Older pending states without this evidence
-   stop for reconciliation; never synthesize a missing record. Wait at least
+   or without the sealed delivery commitments stop for reconciliation;
+   never synthesize a missing record. Wait at least
    48 hours from the later receipt. The window ends at 72 hours. No timer
    grants approval. Do not submit an early commit to poll status.
 3. Commit with fresh proof in a different session. Only a pending contact

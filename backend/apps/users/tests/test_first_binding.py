@@ -106,6 +106,7 @@ class Lab:
         self.override, self.missing = {}, set()
         self.receipts = {}
         self.releases = ReleaseFixture()
+        self.batches = []
         self.service = self.build()
         self.remote = path.with_name("witness.db")
         with closing(sqlite3.connect(self.remote)) as db, db:
@@ -122,7 +123,12 @@ class Lab:
     def build(self):
         return self.g.FirstBinding(self.pins, self.path, self.signer,
                                    {name: k.public_key() for name, k in self.keys.items()},
-                                   self.collect, self.reserve, self.releases.store())
+                                   self.collect, self.reserve, self.releases.store(), handoff=self.relay)
+
+    def relay(self, notices, expires):
+        assert self.now < expires and len(notices) == 2
+        self.batches.append(notices)
+        return True
 
     def query(self, sql):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -156,13 +162,17 @@ class Lab:
             "account": dict(original_active=True, single_operator=True, held=True, admin_denied=True,
                             no_conflicting_history=True, reset_blocked=True, unbound=True,
                             custody_independent=True, policy_approved=True, rate_allowed=True,
+                            dispatch_authorized=True, current_unsuspended_head=True,
                             fresh_password=True, challenges_revoked=True, reset_links_revoked=True,
                             restricted_session_ended=True, permissions_unchanged=True, cancel_authorized=True),
             "passkey": dict(user_verified=True, origin_verified=True, challenge_matched=True,
                             proof_only=True, credential=self.device),
         }
         for name in self.roots:
-            reports[name] = dict(destination=getattr(self.pins, name), contact_verified=True,
+            destination = getattr(self.pins, name)
+            reference = next((n.delivery_ref for n in self.batches[-1] if n.destination == destination),
+                             None) if self.batches else None
+            reports[name] = dict(destination=destination, contact_verified=True, delivery_ref=reference,
                                  independent_recovery=True, recovery_root=self.roots[name],
                                  pre_established=True, delivered=True, notice=self.receipts.get("notice"),
                                  delivered_at=self.now)
@@ -201,6 +211,83 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(jwt.api_jwt, "datetime", Clock)
     monkeypatch.setattr(time, "time", lambda: fixture.now)
     return fixture
+
+
+def test_handoff_committed_pairs_only_and_no_plaintext_references(lab):
+    def relay(notices, expires):
+        seq = lab.seq
+        assert lab.query("SELECT max(seq) FROM decisions") == [(seq,)]
+        assert lab.query("SELECT count(*) FROM outbox") == [(2 if seq == 1 else 4,)]
+        return lab.relay(notices, expires)
+
+    lab.service.handoff = relay
+    lab.wait()
+    assert lab.run("commit") == "pending"
+    assert len(lab.batches) == 2
+    notices = [n for batch in lab.batches for n in batch]
+    assert [n.purpose for n in notices] == ["start", "start", "commit", "commit"]
+    assert len({n.deduplication_key for n in notices}) == 4
+    assert len({n.delivery_ref for n in notices}) == 4
+    for notice in notices:
+        assert notice.delivery_ref not in repr(notice)
+        assert all(notice.delivery_ref.encode() not in db.read_bytes() for db in (lab.path, lab.remote))
+    assert lab.query("SELECT reconciled FROM first_contact") == [(0,)]
+    assert lab.run("reconcile") == "bound"
+
+
+@pytest.mark.parametrize("fault", ["missing", "suspended", "revoked", "changed_route", "expired"])
+def test_recheck_before_relay(lab, fault):
+    def collect(ctx):
+        if ctx["operation"] == "dispatch":
+            if fault == "missing":
+                lab.missing.add("primary")
+            if fault == "suspended":
+                lab.override["account"] = {"current_unsuspended_head": False}
+            if fault == "revoked":
+                lab.override["account"] = {"revoked": True}
+            if fault == "changed_route":
+                lab.roots["alternate"] = ref()
+            if fault == "expired":
+                lab.now += 91
+        return lab.collect(ctx)
+
+    lab.service.collect = collect
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert not lab.batches
+    assert lab.seq == 1
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+
+
+@pytest.mark.parametrize("fault", ["lost_reply", "not_accepted"])
+def test_relay_uncertainty_never_resends(lab, fault):
+    def uncertain(notices, expires):
+        lab.relay(notices, expires)
+        if fault == "lost_reply":
+            raise TimeoutError("private transport details")
+        return False
+
+    lab.service.handoff = uncertain
+    with pytest.raises(lab.g.Frozen) as blocked:
+        lab.run("start")
+    assert "private transport" not in str(blocked.value)
+    lab.service = lab.build()
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert len(lab.batches) == lab.seq == 1
+    assert not lab.query("SELECT * FROM first_contact")
+
+
+@pytest.mark.parametrize("fault", ["swapped", "missing", "prior", "unrelated"])
+def test_signed_delivery_needs_exact_relay_reference(lab, fault):
+    lab.wait()
+    assert lab.run("commit") == "pending"
+    wrong = {"swapped": lab.batches[1][1].delivery_ref, "missing": None,
+             "prior": lab.batches[0][0].delivery_ref, "unrelated": ref()}
+    lab.override["primary"] = {"delivery_ref": wrong[fault]}
+    assert lab.run("reconcile") == "frozen"
+    assert lab.query("SELECT reconciled FROM first_contact") == [(0,)]
 
 
 def test_binding_needs_both_post_commit_notices_and_external_receipt(lab):
@@ -354,6 +441,7 @@ def test_concurrent_commits(lab):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(lambda _: submit(), range(2))) == ["pending", "refused"]
     assert lab.query("SELECT count(*) FROM first_contact") == [(1,)]
+    assert len(lab.batches) == 2
     assert lab.seq == 3
 
 
@@ -597,6 +685,7 @@ def test_verifier_independently_reads_back_seal(lab, monkeypatch):
     with pytest.raises(lab.g.Frozen):
         lab.run("start")
     assert lab.seq == 1 and not lab.query("SELECT * FROM decisions")
+    assert not lab.batches
 
 
 def test_only_randomized_digests_leave_the_witness(lab):
