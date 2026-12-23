@@ -15,7 +15,7 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
-from PIL import Image
+from apps.profiles.still_image import EXT, MIME, still
 from rest_framework import serializers
 
 from apps.audit.models import AuditLog
@@ -1017,13 +1017,13 @@ class EnterpriseOrganizationService:
         extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
         if content_type not in {"image/png", "image/jpeg", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"}:
             raise serializers.ValidationError({"file": "Branding assets must be images."})
-        if extension not in {"png", "jpg", "jpeg", "webp", "ico"}:
+        if EXT.get(extension) != MIME[content_type]:
             raise serializers.ValidationError({"file": "Unsupported branding image extension."})
         if file_size <= 0 or file_size > 5 * 1024 * 1024:
             raise serializers.ValidationError({"file": "Branding image must be 5MB or smaller."})
         try:
             file_obj.seek(0)
-            Image.open(file_obj).verify()
+            still(file_obj.read(5 * 1024 * 1024 + 1), MIME[content_type], check_only=True)
             file_obj.seek(0)
         except Exception as exc:
             raise serializers.ValidationError({"file": "Uploaded file is not a valid image."}) from exc
