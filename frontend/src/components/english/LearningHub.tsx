@@ -86,7 +86,7 @@ function DashboardView({teacher:t}:{teacher:boolean}){
     [href(t,"overview",demo),"Learning progress",LayoutDashboard],[href(t,"skills",demo),"Skill assessments",ChartNoAxesColumn],
     [href(t,"words",demo),t?"Review vocabulary":"Vocabulary revision",BookOpen],[href(t,"corrections",demo),"Grammar corrections",NotebookPen],
     ...(!t?[[href(false,"people",demo),"My teachers",Users],[r+"/practice/history","Practice history",HistoryIcon],
-      [r+"/placement/history","Placement results",ListChecks]] as WorkAction[]:[])
+      [r+"/placement/history","Assessment results",ListChecks]] as WorkAction[]:[])
   ];
   return <div className={s.shell}>
     {demo&&<p className={s.demo}>Local QA workspace · simulated lesson records</p>}

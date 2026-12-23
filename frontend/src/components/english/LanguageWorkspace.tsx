@@ -130,7 +130,7 @@ function Plan({language}:{language:Language}){
     <section className="border-t border-border pt-4"><h2 className="text-lg font-semibold">My progress</h2>
       <p>{data.weekly} practice sessions this week{data.profile?.weekly_sessions?" · Target: "+data.profile.weekly_sessions:""}</p>
       <p>{data.completed} completed activities · {data.course_completions} completed courses</p>
-      {data.placement&&<p>Provisional placement: {data.placement}</p>}
+      {data.placement&&<p>Provisional level: {data.placement}</p>}
       {!!data.recent.length&&<h3 className="mt-4 font-medium">Continue learning</h3>}
       {data.recent.map(a=><Link key={a.id} className="flex justify-between gap-2 border-b border-border py-3" href={root+"/practice/attempt/"+a.id}>
         <bdi>{a.title}</bdi><span className="text-primary">{a.submitted?"Review":"Continue"}</span></Link>)}
