@@ -289,6 +289,39 @@ class StaffApprovalTests(TestCase):
             submitted_by=self.instructor_user,
         )
 
+    def test_instructor_cannot_assign_or_decide_own_case_even_as_verification_staff(self):
+        from apps.verification.services import assign_reviewer
+
+        self.instructor_user.groups.add(Group.objects.get(name="verification_staff"))
+        for operation, fields in ((assign_reviewer, {}), (approve_verification, {}),
+                                  (reject_verification, {"reason": "Test"}),
+                                  (request_more_information, {"reviewer_notes": "Test"})):
+            with self.subTest(operation=operation.__name__), self.assertRaises(PermissionError):
+                operation(request_id=self.req.id, staff_user=self.instructor_user, **fields)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, VerificationRequestStatus.SUBMITTED)
+        self.assertIsNone(self.req.assigned_to_id)
+        self.profile.refresh_from_db()
+        self.assertNotEqual(self.profile.verification_status, VerificationStatus.VERIFIED)
+
+    def test_owner_and_separate_submitter_cannot_approve(self):
+        self.instructor_user.groups.add(Group.objects.get(name="verification_staff"))
+        self.req.submitted_by = self.staff
+        self.req.save(update_fields=["submitted_by"])
+        for user in (self.staff, self.instructor_user):
+            with self.assertRaises(PermissionError):
+                approve_verification(request_id=self.req.id, staff_user=user)
+
+    def test_suspended_instructor_cannot_reinstate_self(self):
+        self.instructor_user.groups.add(Group.objects.get(name="verification_staff"))
+        self.profile.verification_status = VerificationStatus.SUSPENDED
+        self.profile.save(update_fields=["verification_status"])
+        with self.assertRaises(PermissionError):
+            reinstate_subject(subject_type=SubjectType.INSTRUCTOR,subject_id=self.profile.pk,
+                              staff_user=self.instructor_user,reason="Self-review")
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.verification_status, VerificationStatus.SUSPENDED)
+
     def test_approve_sets_verified_status(self):
         approve_verification(
             request_id=self.req.id,

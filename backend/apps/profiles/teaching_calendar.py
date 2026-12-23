@@ -127,6 +127,12 @@ def _instant(wall, zone):
     return valid[0] if len(valid) == 1 else None
 
 
+def covered_by_verification(end, verified_until):
+    # Match the offer and classroom's local date. A slot ending at midnight
+    # occupies only the preceding day; its end is exclusive.
+    return verified_until is None or timezone.localdate(end - timedelta(microseconds=1)) <= verified_until
+
+
 @transaction.atomic
 def free_trial_slots(offer_id, *, now=None, first_date=None, days=7, include_occupied=False):
     """Return UTC pairs. Start bounds are inclusive; horizon is elapsed UTC days."""
@@ -137,12 +143,14 @@ def free_trial_slots(offer_id, *, now=None, first_date=None, days=7, include_occ
         raise ValueError("An aware instant is required")
     now = now.astimezone(UTC)
     offer = (
-        published().filter(pk=offer_id, price=0).values("instructor_id", "trial_minutes").first()
+        published().filter(pk=offer_id, price=0)
+        .values("instructor_id", "trial_minutes", "instructor__verified_until").first()
     )
     if not offer:
         return []
-    return teaching_slots(offer["instructor_id"],offer["trial_minutes"],now=now,first_date=first_date,
-                          days=days,include_occupied=include_occupied)
+    slots = teaching_slots(offer["instructor_id"], offer["trial_minutes"], now=now,
+                           first_date=first_date, days=days, include_occupied=include_occupied)
+    return [(a, b) for a, b in slots if covered_by_verification(b, offer["instructor__verified_until"])]
 
 
 @transaction.atomic
@@ -235,17 +243,22 @@ def available_this_week(offers, now):
     """Read-only discovery snapshot. Booking still locks and revalidates the chosen slot."""
     from django.db.models import Prefetch
     stop = now + timedelta(days=7)
-    lengths = dict(offers.filter(price=0, language_id="en", trial_minutes__range=(5,120))
-                   .values_list("instructor_id", "trial_minutes"))
+    terms = {
+        teacher: (minutes, until)
+        for teacher, minutes, until in offers.filter(price=0, language_id="en", trial_minutes__range=(5, 120))
+        .values_list("instructor_id", "trial_minutes", "instructor__verified_until")
+    }
     days = CalendarDay.objects.filter(Q(date=None) | Q(date__range=(
         now.date()-timedelta(days=1), stop.date()+timedelta(days=2)))).prefetch_related("windows")
-    calendars = TeachingCalendar.objects.filter(active=True, instructor_id__in=lengths).prefetch_related(
+    calendars = TeachingCalendar.objects.filter(active=True, instructor_id__in=terms).prefetch_related(
         Prefetch("days", queryset=days, to_attr="search_days"))
-    occupied = _busy(lengths.keys(), now, stop + timedelta(hours=2))
+    occupied = _busy(terms.keys(), now, stop + timedelta(hours=2))
     matches = []
     for calendar in calendars.iterator(chunk_size=100):
         teacher = calendar.instructor_id
-        slots = _grid(calendar, lengths[teacher], now, None, 9, calendar.search_days)
-        if any(now <= start < stop for start, _ in _without_busy(slots, occupied[teacher])):
+        minutes, until = terms[teacher]
+        slots = _grid(calendar, minutes, now, None, 9, calendar.search_days)
+        if any(now <= start < stop and covered_by_verification(end, until)
+               for start, end in _without_busy(slots, occupied[teacher])):
             matches.append(teacher)
     return matches
