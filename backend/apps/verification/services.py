@@ -351,11 +351,23 @@ def submit_for_review(
     return req
 
 
+def _independent_instructor_review(user, subject_type, subject_id, submitted_by=None):
+    if subject_type != SubjectType.INSTRUCTOR:
+        return
+    from apps.profiles.models import InstructorProfile
+
+    owner = InstructorProfile.objects.select_for_update().values_list("user_id", flat=True).get(pk=subject_id)
+    if user.pk in (owner, submitted_by):
+        raise PermissionError("An independent instructor reviewer is required.")
+
+
 def _decision_case(user, request_id, permission):
     from .permissions import assigned_grant, case_rows
     if not (PermissionService.can_manage_verification(user) or assigned_grant(user, permission)):
         raise PermissionError("Verification decision access is required.")
-    return case_rows(user).select_for_update().get(id=request_id)
+    case = case_rows(user).select_for_update().get(id=request_id)
+    _independent_instructor_review(user, case.subject_type, case.subject_id, case.submitted_by_id)
+    return case
 
 
 @transaction.atomic
@@ -363,6 +375,7 @@ def assign_reviewer(*, request_id, staff_user, request=None) -> VerificationRequ
     if not PermissionService.can_manage_verification(staff_user):
         raise PermissionError("Verification management access is required.")
     req = VerificationRequest.objects.select_for_update().get(id=request_id)
+    _independent_instructor_review(staff_user, req.subject_type, req.subject_id, req.submitted_by_id)
     req.assigned_to = staff_user
     req.status = VerificationRequestStatus.UNDER_REVIEW
     req.save(update_fields=["assigned_to", "status"])
@@ -566,6 +579,7 @@ def suspend_subject(
     if not reason.strip():
         raise ValueError("A suspension reason is required.")
 
+    _independent_instructor_review(staff_user, subject_type, subject_id)
     subject = _get_subject(subject_type, subject_id)
     previous = _update_subject_status(
         subject,
@@ -623,6 +637,7 @@ def reinstate_subject(
 ) -> None:
     if not PermissionService.can_manage_verification(staff_user):
         raise PermissionError("Verification management access is required.")
+    _independent_instructor_review(staff_user, subject_type, subject_id)
     subject = _get_subject(subject_type, subject_id)
 
     if subject.verification_status != VerificationStatus.SUSPENDED:
