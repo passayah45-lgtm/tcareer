@@ -127,7 +127,7 @@ def _instant(wall, zone):
     return valid[0] if len(valid) == 1 else None
 
 
-def _covered_by_verification(end, verified_until):
+def covered_by_verification(end, verified_until):
     # Match the offer and classroom's local date. A slot ending at midnight
     # occupies only the preceding day; its end is exclusive.
     return verified_until is None or timezone.localdate(end - timedelta(microseconds=1)) <= verified_until
@@ -150,7 +150,7 @@ def free_trial_slots(offer_id, *, now=None, first_date=None, days=7, include_occ
         return []
     slots = teaching_slots(offer["instructor_id"], offer["trial_minutes"], now=now,
                            first_date=first_date, days=days, include_occupied=include_occupied)
-    return [(a, b) for a, b in slots if _covered_by_verification(b, offer["instructor__verified_until"])]
+    return [(a, b) for a, b in slots if covered_by_verification(b, offer["instructor__verified_until"])]
 
 
 @transaction.atomic
@@ -258,7 +258,7 @@ def available_this_week(offers, now):
         teacher = calendar.instructor_id
         minutes, until = terms[teacher]
         slots = _grid(calendar, minutes, now, None, 9, calendar.search_days)
-        if any(now <= start < stop and _covered_by_verification(end, until)
+        if any(now <= start < stop and covered_by_verification(end, until)
                for start, end in _without_busy(slots, occupied[teacher])):
             matches.append(teacher)
     return matches

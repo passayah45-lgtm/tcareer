@@ -26,6 +26,7 @@ from common.english import EnglishView
 from .booking_models import scheduled
 from .classroom_models import Classroom, ClassroomEvent, ClassroomLease, LessonExtension
 from .lesson_management import scope
+from .teaching_calendar import covered_by_verification
 from . import qa_timing
 
 
@@ -48,9 +49,10 @@ def permitted(b, teacher, continuation=False):
             or not instructor.user.is_active or instructor.user.role != "instructor"
             or instructor.verification_status != "verified" or not b.learner.is_active
             or b.learner.role != "student" or (instructor.verified_until and
-                                              instructor.verified_until < timezone.localdate())):
+                                              instructor.verified_until < timezone.localdate())
+            or not covered_by_verification(b.extra_until or end, instructor.verified_until)):
         return False
-    limit = b.extra_until or (wrap_limit(end) if continuation else end)
+    limit = b.extra_until or (verified_wrap_limit(b, end) if continuation else end)
     qa = qa_timing.designation(b)
     if not (qa_timing.usable(b,qa,now) if qa else start - early <= now < limit):
         return False
@@ -74,6 +76,17 @@ def observe_continuation(lease, now):
 
 def wrap_limit(end):
     return end + timedelta(minutes=getattr(settings, "CLASSROOM_GRACE", 5))
+
+
+def verified_wrap_limit(b, end):
+    # A covered lesson can end just before expiry. Keep only the verified part of grace.
+    limit = wrap_limit(end)
+    until = b.instructor.verified_until
+    if covered_by_verification(limit, until):
+        return limit
+    cutoff = datetime.combine(until + timedelta(days=1), datetime.min.time(),
+                              tzinfo=timezone.get_current_timezone())
+    return min(limit, cutoff.astimezone(UTC))
 
 
 def following_start(pk, end, learner, instructor):
@@ -116,9 +129,9 @@ def timing(b, now, auth_until):
     if b.extra_until:
         return {"now":now,"end":b.extra_until,"access_end":b.extra_until,
                 "refresh_after":max(0,int((auth_until-now).total_seconds())-60)}
-    limit = wrap_limit(b.finishes)
+    limit = verified_wrap_limit(b, b.finishes)
     following = following_start(b.pk,b.finishes,b.learner_id,b.instructor_id).first()
-    return {"now": now, "end": b.finishes, "access_end": following or limit,
+    return {"now": now, "end": b.finishes, "access_end": min(following, limit) if following else limit,
             "refresh_after": max(0, int((auth_until - now).total_seconds()) - 60)}
 
 
@@ -215,8 +228,8 @@ class Admission(EnglishView):
             proof_digest=digest(proof), auth_until=auth_until, joined_before=continuing)
         now = timezone.now()
         qa = qa_timing.designation(b)
-        grant_limit = b.extra_until or (qa_timing.deadline(qa) if qa else b.finishes + timedelta(
-            minutes=getattr(settings,"CLASSROOM_GRACE",5) if continuing else 0))
+        grant_limit = b.extra_until or (qa_timing.deadline(qa) if qa else
+                                       verified_wrap_limit(b, b.finishes) if continuing else b.finishes)
         grant = {"iss": getattr(settings, "CLASSROOM_ISSUER", "tcareer-local"), "sub": str(lease.pk), "nbf": now,
                  "exp": min(now + timedelta(seconds=90), grant_limit, auth_until),
                  "metadata": media_tag(lease),

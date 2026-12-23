@@ -16,6 +16,8 @@ from . import qa_timing
 from .classroom import allowed, record
 from .classroom_models import ClassroomLease, LessonExtension
 from .lesson_management import scope
+from .models import InstructorProfile
+from .teaching_calendar import covered_by_verification
 from .trial_booking import overlaps
 
 DURATIONS = (15,30,35,40,45)
@@ -55,6 +57,8 @@ def extension_state(b, lease, now):
         state.update(status=status,id=str(row.pk),mine=row.requester_id==lease.user_id,
                      minutes=row.minutes,reason=row.reason,explanation=row.explanation,
                      proposed_end=row.proposed_end)
+    elif end and not covered_by_verification(end + timedelta(minutes=min(DURATIONS)), b.instructor.verified_until):
+        state["status"] = "unavailable"
     elif end and end-WINDOW <= now < end and LessonExtension.objects.filter(
             room__booking=b,status__in=("declined","accepted")).exists():
         state["status"]="used"
@@ -62,6 +66,8 @@ def extension_state(b, lease, now):
 
 
 def conflict(b, start, end, now):
+    if not covered_by_verification(end, b.instructor.verified_until):
+        return True
     people = Q(learner_id=b.learner_id)|Q(instructor_id=b.instructor_id)
     if overlaps(start,end).exclude(pk=b.pk).filter(people).exists():
         return True
@@ -87,13 +93,14 @@ class ExtensionAction(EnglishView):
     def post(self, request, pk, lease_id, proposal_id=None):
         data = validated(Decision if proposal_id else Proposal,request.data)
         seed = get_object_or_404(scope(request.user),pk=pk)
-        # Same order as confirm/apply: learner, teacher, booking. Exclusion constraints
+        # Same order as confirm/apply: learner, teacher, profile, booking. Exclusion constraints
         # additionally protect both schedules from a writer outside those services.
         # These operations never change participant keys. KEY SHARE for a concurrent
         # booking's FK must be able to commit while our exclusion check waits on it.
         users = get_user_model().objects.select_for_update(no_key=True)
         users.get(pk=seed.learner_id)
         users.get(pk=seed.instructor.user_id)
+        InstructorProfile.objects.select_for_update(no_key=True).only("pk").get(pk=seed.instructor_id)
         b = get_object_or_404(scope(request.user).select_for_update(of=("self",)),pk=pk)
         lease = get_object_or_404(ClassroomLease.objects.select_related("room").select_for_update(of=("self",)),
                                   pk=lease_id,room__booking=b,user=request.user)
