@@ -112,6 +112,10 @@ def test_certificate_qr_and_classroom_page():
     document = certificate_pdf("Demo Student", "English", "July 1, 2026", "TC-123", code)
     reader = PdfReader(BytesIO(document))
     assert len(reader.pages) == 1 and "TC-123" in reader.pages[0].extract_text()
+    qr = reader.pages[0]["/Resources"]["/XObject"]["/QR"]
+    width, height, rows, _ = png.Reader(bytes=code).asRGB8()
+    assert (qr["/Width"], qr["/Height"]) == (width, height)
+    assert qr.get_data() == b"".join(bytes(row) for row in rows)
     preview = pdf_preview(document, 1)
     w, h, _, _ = png.Reader(bytes=preview).read()
     assert 0 < h < w <= 1401
@@ -119,7 +123,7 @@ def test_certificate_qr_and_classroom_page():
 
 def test_resume_fields_are_data_not_commands():
     user = SimpleNamespace(get_full_name=lambda: "Demo Student", email="demo@example.test")
-    resume = SimpleNamespace(user=user, target_role="Teacher", summary='#panic("untrusted")',
+    resume = SimpleNamespace(user=user, target_role="Teacher", summary='untrusted) Tj /Action (',
                              education=[dict(institution="School")],
                              experience=[dict(title="Instructor", start_date="2025", is_current=True)])
     cert = SimpleNamespace(course=SimpleNamespace(title="English"), cert_number="TC-123", issued_at=date.today())
@@ -127,3 +131,14 @@ def test_resume_fields_are_data_not_commands():
     text = " ".join(p.extract_text() for p in doc.pages)
     for field in ("Demo", "untrusted", "Instructor", "School", "French", "TC-123"):
         assert field in text
+    assert b"untrusted" not in doc.pages[0].get_contents().get_data()
+
+
+def test_multi_page_resume_keeps_accents_and_last_entry():
+    user = SimpleNamespace(get_full_name=lambda: "Ad\u00e8le Tour\u00e9", email="demo@example.test")
+    resume = SimpleNamespace(user=user, target_role="Teacher", summary="Practice lesson.\n" * 100,
+                             education=[], experience=[])
+    doc = PdfReader(BytesIO(resume_pdf(resume, ["Fran\u00e7ais"], [])))
+    assert len(doc.pages) >= 2
+    assert user.get_full_name() in doc.pages[0].extract_text()
+    assert "Fran\u00e7ais" in doc.pages[-1].extract_text()
