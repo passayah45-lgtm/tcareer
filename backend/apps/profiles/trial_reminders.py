@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 
@@ -30,7 +31,12 @@ def _remind(pk):
     if not learner.is_active or learner.role != "student" or learner.pk == teacher.pk:
         return 0
     try:
-        if not published("en").filter(pk=booking.offer_id, instructor=booking.instructor, price=0).exists():
+        # Use the agreed (possibly rescheduled) half-open interval, as at admission.
+        last_day = timezone.localdate(booking.finishes - timedelta(microseconds=1))
+        if not published("en").filter(
+            Q(instructor__verified_until=None) | Q(instructor__verified_until__gte=last_day),
+            pk=booking.offer_id, instructor=booking.instructor, price=0,
+        ).exists():
             return 0
     except Http404:
         return 0

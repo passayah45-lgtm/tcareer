@@ -58,6 +58,21 @@ def test_uses_only_agreed_time_and_honours_mute(setup, monkeypatch):
     assert notices().get().recipient == teacher
 
 
+@pytest.mark.parametrize("overrun,expected", [(timedelta(), 2), (timedelta(microseconds=1), 0)])
+def test_reminder_requires_verification_through_rescheduled_end(setup, monkeypatch, overrun, expected):
+    booking, _, _, offer = setup
+    with timezone.override("UTC"):
+        midnight = LATER.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        offer.instructor.verified_until = LATER.date()
+        offer.instructor.save(update_fields=["verified_until"])
+        booking.scheduled_end = midnight + overrun
+        booking.scheduled_start = booking.scheduled_end - (booking.end - booking.start)
+        booking.save(update_fields=["scheduled_start", "scheduled_end"])
+        due(monkeypatch, booking.scheduled_start)
+        assert _remind(booking.pk) == expected
+        assert notices().count() == expected
+
+
 @pytest.mark.parametrize("change", ["cancelled", "revoked", "inactive", "started", "paid"])
 def test_recheck_before_delivery(setup, monkeypatch, change):
     booking, learner, teacher, offer = setup
