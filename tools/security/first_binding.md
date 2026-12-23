@@ -109,7 +109,12 @@ Do not promote this experiment to a trust root on its own.
    check current intent, authorization and revocations, use the decision
    digest plus destination for deduplication, and resolve the destination
    from protected custody. Do not send mail to the old login address.
-2. Confirm both actual deliveries for that exact decision. Wait at least
+2. Confirm both actual deliveries for that exact decision. Each receipt
+   must fall between the recorded decision and its observer's signature.
+   The pending state retains the original notice sequence and digest.
+   Both original and post-commit pairs must match the full outbox, even
+   after deferred attempts. Older pending states without this evidence
+   stop for reconciliation; never synthesize a missing record. Wait at least
    48 hours from the later receipt. The window ends at 72 hours. No timer
    grants approval. Do not submit an early commit to poll status.
 3. Commit with fresh proof in a different session. Only a pending contact

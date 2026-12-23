@@ -286,7 +286,7 @@ class FirstBinding:
                 flags(row, "delivered")
                 require(row.get("notice") == state["notice"])
                 when = row.get("delivered_at")
-                require(type(when) is int and threshold <= when <= now)
+                require(type(when) is int and threshold <= when <= row["iat"] <= now)
                 dates.append(when)
             if before:
                 require(now < max(dates) + EXPIRY)
@@ -305,6 +305,11 @@ class FirstBinding:
         require(old["at"] <= now < deadline)
         action = ctx["operation"]
         new.update(seq=seq, at=now)
+        if outcome == "accepted" and action in ("start", "commit"):
+            # Delivery evidence cannot predate the decision that queued the notice.
+            new["requested" if action == "start" else "committed"] = now
+            if action == "commit":
+                new["initial_notice"] = [old["notice_seq"], old["notice"]]
         event = digest([AUD+":decision", ctx, evidence, outcome, new])
         new["previous"] = event
         if outcome == "accepted" and action in ("start", "commit"):
@@ -347,13 +352,23 @@ class FirstBinding:
             require(refs == [(self.pins.primary, state["notice_seq"], 0)])
         else:
             require(not refs)
-        if "notice" in state:
-            stage = "commit" if state["phase"] == "pending" else "start"
-            notices = db.execute(
-                "SELECT n.destination FROM outbox n JOIN decisions d ON n.seq=d.seq "
-                "WHERE n.seq=? AND n.purpose=? AND d.digest=? AND d.outcome='accepted'",
-                (state["notice_seq"], stage, state["notice"])).fetchall()
-            require(set(notices) == {(self.pins.primary,), (self.pins.alternate,)})
+        # Pending contacts still need the first pair. Reject extra rows too,
+        # including notices erroneously attached to deferred decisions.
+        expected = []
+        if state["phase"] == "pending":
+            first_seq, first_digest = state["initial_notice"]
+            require(first_seq < state["notice_seq"])
+            expected.append((first_seq, "start", state["requested"], first_digest))
+            expected.append((state["notice_seq"], "commit", state["committed"], state["notice"]))
+        elif state["phase"] != "new":
+            expected.append((state["notice_seq"], "start", state["requested"], state["notice"]))
+        decisions = db.execute(
+            "SELECT seq,operation,at,digest FROM decisions WHERE outcome='accepted' "
+            "AND operation IN ('start','commit') ORDER BY seq LIMIT 3").fetchall()
+        require(decisions == expected)
+        destinations = sorted((self.pins.primary, self.pins.alternate))
+        rows = db.execute("SELECT seq,purpose,destination FROM outbox ORDER BY seq,destination LIMIT 5").fetchall()
+        require(rows == [(number, purpose, target) for number, purpose, _, _ in expected for target in destinations])
 
     def process(self, action, session, source):
         """Trusted broker only. Results are states, never authorization receipts."""

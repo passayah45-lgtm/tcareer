@@ -461,6 +461,53 @@ def test_incomplete_local_restore_denied_before_reconciliation(lab, fault):
     assert lab.query("SELECT reconciled FROM first_contact") == [(0,)]
 
 
+@pytest.mark.parametrize("fault", [
+    "DELETE FROM outbox WHERE seq=1",
+    "UPDATE outbox SET purpose='commit' WHERE seq=1",
+    "INSERT INTO outbox VALUES (2,'other','start')",
+    "INSERT INTO outbox VALUES (3,'other','unused')",
+    "UPDATE decisions SET digest='different' WHERE seq=1",
+    "UPDATE decisions SET at=at-1 WHERE seq=1",
+    "UPDATE decisions SET operation='delivered' WHERE seq=3",
+])
+def test_reconcile_requires_exact_notice_history(lab, fault):
+    lab.wait()
+    assert lab.run("commit") == "pending"
+    lab.query(fault)
+    with pytest.raises(lab.g.Frozen):
+        lab.run("reconcile")
+    assert lab.seq == 3
+    assert lab.query("SELECT reconciled FROM first_contact") == [(0,)]
+
+
+def test_deferred_start_and_commit_keep_the_actual_notice_sequences(lab):
+    lab.missing.add("github")
+    assert lab.run("start") == "deferred"
+    lab.missing.clear()
+    lab.wait()
+    lab.missing.add("dns")
+    assert lab.run("commit") == "deferred"
+    lab.missing.clear()
+    assert lab.run("commit") == "pending"
+    assert lab.query("SELECT DISTINCT seq FROM outbox ORDER BY seq") == [(2,), (5,)]
+    assert lab.run("reconcile") == "bound"
+
+
+def test_receipt_cannot_postdate_its_own_signature(lab):
+    assert lab.run("start") == "notifying"
+    collect = lab.service.collect
+
+    def delayed(ctx):
+        reports = collect(ctx)
+        lab.now += 10
+        return reports
+
+    lab.service.collect = delayed
+    lab.override["alternate"] = {"delivered_at": lab.now + 5}
+    assert lab.run("delivered") == "frozen"
+    assert not lab.query("SELECT * FROM first_contact")
+
+
 def test_expired_proof_cannot_start_case(lab):
     lab.override["history"] = {"iat": lab.now - 130, "exp": lab.now - 10}
     assert lab.run("start") == "frozen"
