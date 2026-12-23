@@ -194,20 +194,12 @@ class ResumeService:
         Generate a PDF from the resume and upload it to S3.
         Returns the S3 URL of the generated PDF.
 
-        Falls back gracefully if WeasyPrint or S3 is not available.
+        Returns an empty URL if rendering or upload fails.
         """
         from common.storage import require_object_storage
         require_object_storage()
-        import base64
-        from django.template.loader import render_to_string
+        from common.print_documents import resume_pdf
         from apps.certificates.models import Certificate
-        from apps.courses.models import Enrollment, EnrollmentStatus
-
-        try:
-            from weasyprint import HTML
-        except ImportError:
-            logger.warning("WeasyPrint not available. Resume PDF not generated.")
-            return ""
 
         certificates = Certificate.objects.filter(
             user=resume.user, is_revoked=False
@@ -219,19 +211,8 @@ class ResumeService:
         except Exception:
             skills = []
 
-        context = {
-            "resume": resume,
-            "user": resume.user,
-            "certificates": certificates,
-            "skills": skills,
-        }
-
-        html_content = render_to_string("resume/resume.html", context)
-
         try:
-            buf = BytesIO()
-            HTML(string=html_content).write_pdf(buf)
-            buf.seek(0)
+            buf = BytesIO(resume_pdf(resume, skills, certificates))
 
             from common.storage import upload_to_s3
             s3_key = f"resumes/{resume.user.id}/resume.pdf"
@@ -241,11 +222,11 @@ class ResumeService:
             resume.last_generated_at = timezone.now()
             resume.save(update_fields=["pdf_url", "last_generated_at"])
 
-            logger.info("Resume PDF generated for user %s: %s", resume.user.email, pdf_url)
+            logger.info("Resume PDF generated")
             return pdf_url
 
-        except Exception as exc:
-            logger.error("Resume PDF generation failed for %s: %s", resume.user.email, exc)
+        except Exception:
+            logger.error("Resume PDF generation failed")
             return ""
 
 
