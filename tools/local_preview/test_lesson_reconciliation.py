@@ -10,6 +10,7 @@ import hmac
 import json
 import secrets
 import unittest
+from uuid import UUID, uuid4
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def check_example_notice(body, signature, secret):
+def check_example_notice(body, signature, secret, quote, statement):
     """Synthetic Djomy V2 envelope only. Not an endpoint or proof of settlement."""
     require(isinstance(secret, bytes) and bool(secret) and isinstance(body, bytes)
             and isinstance(signature, str) and signature.isascii(), "missing signature input")
@@ -64,13 +65,25 @@ def check_example_notice(body, signature, secret):
         return obj
 
     envelope = json.loads(body, object_pairs_hook=unique)
-    require(isinstance(envelope, dict) and envelope.get("eventType") == "payment.success"
-            and isinstance(envelope.get("eventId"), str) and envelope["eventId"].strip(),
+    require(isinstance(envelope, dict) and envelope.get("eventType") == "payment.success",
             "not a payment success")
     data = envelope.get("data")
     require(isinstance(data, dict) and "payout" not in data and
             isinstance(data.get("payment"), dict) and data["payment"], "invalid V2 payment")
-    return envelope["eventId"]
+    payment = data["payment"]
+    event = envelope.get("eventId")
+    transaction = payment.get("transactionId")
+    for value in (event, transaction):
+        require(isinstance(value, str) and str(UUID(value)) == value, "invalid provider identifier")
+    require(transaction == quote.transaction and payment.get("merchantPaymentReference") == quote.purchase
+            and payment.get("status") == "SUCCESS" and payment.get("currency") == quote.currency == "GNF",
+            "wrong payment identity or state")
+    gross, net, fees = (payment.get(k) for k in ("paidAmount", "receivedAmount", "fees"))
+    require(all(type(v) is int and v >= 0 for v in (gross, net, fees))
+            and gross > 0 and gross == quote.total == statement.received
+            and fees == statement.provider_fees and net + fees == gross, "payment amount mismatch")
+    # The quote is frozen server-side. Neither lesson units nor pricing come from the webhook.
+    return Notice(event, quote)
 
 
 def reconcile(quotes, notices, status_reads, statements):
@@ -121,18 +134,40 @@ class LessonReconciliation(unittest.TestCase):
             {"tx-a": self.delivered, "tx-b": statement or self.partial},
         )
 
-    def test_signed_body_is_only_a_signal_not_settlement(self):
+    def signed_payment(self, **changes):
+        quote = replace(self.pack, transaction=str(uuid4()))
+        payment = dict(transactionId=quote.transaction, merchantPaymentReference=quote.purchase,
+                       status="SUCCESS", currency="GNF", paidAmount=360, receivedAmount=354, fees=6)
+        payment.update(changes)
         key = secrets.token_bytes(32)
-        raw = json.dumps({"eventType": "payment.success", "eventId": "two",
-                          "data": {"payment": {"transactionId": "tx-b"}}}).encode()
+        raw = json.dumps({"eventType": "payment.success", "eventId": str(uuid4()),
+                          "data": {"payment": payment}}).encode()
         signature = "v1:" + hmac.digest(key, raw, "sha256").hex()
-        event = check_example_notice(raw, signature, key)
+        return quote, raw, signature, key
+
+    def test_signed_body_is_only_a_signal_not_settlement(self):
+        quote, raw, signature, key = self.signed_payment()
+        notice = check_example_notice(raw, signature, key, quote, self.partial)
+        statement = {quote.transaction: self.partial}
         with self.assertRaisesRegex(ValueError, "confirmation incomplete"):
-            self.batch([Notice(event, self.pack)], status=(self.pack, "PENDING"))
+            reconcile([quote], [notice], {quote.transaction: (quote, "PENDING")}, statement)
+        retry = check_example_notice(raw, signature, key, quote, self.partial)
+        self.assertEqual(reconcile([quote], [notice, retry], {quote.transaction: (quote, "SUCCESS")},
+                                   statement), 1)
         for body, header, secret in ((raw+b" ", signature, key), (raw, "", key),
                                      (raw, signature, secrets.token_bytes(32))):
             with self.assertRaises(ValueError):
-                check_example_notice(body, header, secret)
+                check_example_notice(body, header, secret, quote, self.partial)
+
+    def test_even_valid_signatures_cannot_substitute_another_purchase_or_net_amount(self):
+        for change in (dict(transactionId=str(uuid4())), dict(transactionId="order-b"),
+                       dict(merchantPaymentReference="order-a"), dict(status="PENDING"),
+                       dict(currency="USD"), dict(paidAmount=359, receivedAmount=353),
+                       dict(receivedAmount=360), dict(fees=7, receivedAmount=353),
+                       dict(paidAmount=360.0), dict(fees=False), dict(receivedAmount=None)):
+            quote, raw, signature, key = self.signed_payment(**change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_example_notice(raw, signature, key, quote, self.partial)
 
     def test_reject_wrong_signed_event_or_ambiguous_json(self):
         key = secrets.token_bytes(32)
@@ -142,7 +177,7 @@ class LessonReconciliation(unittest.TestCase):
                      b'{"eventType":"payment.success","eventId":"4","eventId":"5","data":{"payment":{"id":1}}}'):
             signature = "v1:" + hmac.digest(key, body, "sha256").hex()
             with self.assertRaises(ValueError):
-                check_example_notice(body, signature, key)
+                check_example_notice(body, signature, key, self.pack, self.partial)
 
     def test_one_time_and_partially_refunded_pack(self):
         self.assertEqual(self.batch(), 2)
