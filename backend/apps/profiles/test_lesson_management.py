@@ -331,7 +331,8 @@ def test_independent_cutoffs_and_tx_rollback(setup, settings, monkeypatch):
     assert post(b, learner, cmd).status_code == 200
 
 
-@pytest.mark.parametrize("change", ["paid", "unpublished", "learner_occupied", "calendar_disabled"])
+@pytest.mark.parametrize("change", ["paid", "unpublished", "learner_occupied", "calendar_disabled",
+                                    "verification_window"])
 def test_accept_rechecks_current_conditions(setup, change):
     from copy import copy
 
@@ -350,6 +351,8 @@ def test_accept_rechecks_current_conditions(setup, change):
         assert send(learner, inputs(second, LATER)).status_code == 201
     elif change == "calendar_disabled":
         TeachingCalendar.objects.filter(instructor=offer.instructor).update(active=False)
+    elif change == "verification_window":
+        InstructorProfile.objects.filter(pk=b.instructor_id).update(verified_until=timezone.localdate(START))
     else:
         if change == "paid":
             offer.price = 12
