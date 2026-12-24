@@ -125,6 +125,7 @@ def test_only_real_creations(role, channel, founder, google_token, roster):
     assert item.operator_event.split(":")[1] not in notices[0].body
 
 
+@pytest.mark.django_db(transaction=True)
 def test_google_role_choice_only_counts_completed_registration(founder, google_token, roster):
     client = APIClient()
     url = reverse("users:google-auth")
@@ -145,7 +146,8 @@ def test_google_role_choice_only_counts_completed_registration(founder, google_t
     assert client.post(url, {**identity, "role": "student"}, format="json").status_code == 200
     assert totals() == (0, 1, 0)
     teacher = User.objects.get(email="google@example.com")
-    assert alerts().get().operator_event == f"registration:{teacher.pk}"
+    event = alerts().get()
+    assert event.operator_event == f"registration:{teacher.pk}" and event.status == "sent"
     notices = [message for message in mail.outbox if founder.email in message.to]
     assert len(notices) == 1 and "instructor" in notices[0].subject
 
