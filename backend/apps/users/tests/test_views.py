@@ -436,7 +436,7 @@ class TestGoogleAuthEndpoint:
     def test_google_auth_success_new_user(self, google_token, client):
         response = client.post(
             reverse("users:google-auth"),
-            {"id_token": google_token(sub="google-uid-123")},
+            {"id_token": google_token(sub="google-uid-123"), "role": "student"},
             format="json",
         )
         assert response.status_code == status.HTTP_201_CREATED

@@ -1,5 +1,5 @@
 "use client";
-import Image from "next/image";
+import { AnimatedTCareerLogo } from "./AnimatedTCareerLogo";
 import { Brand } from "@/components/shared/Brand";
 import { AuthField } from "../AuthFields";
 import { GoogleLogin } from "./GoogleLogin";
@@ -64,8 +64,7 @@ function LoginForm() {
         <Link href="/" className={styles.brand}><Brand /></Link>
         <div className={styles.intro}>
           <div className={styles.photo}>
-            <Image src="/brand/learning.png" alt="Two students learning together at a laptop"
-              width={1672} height={941} unoptimized loading="eager" />
+            <AnimatedTCareerLogo />
           </div>
           <h2>Learn today. Build tomorrow.</h2>
           <p>Develop your skills, learn languages and connect with career opportunities.</p>
