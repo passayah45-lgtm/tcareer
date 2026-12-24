@@ -1,0 +1,51 @@
+name: Release safety
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy.yml'
+      - '.github/workflows/release-checks.yml'
+      - '.github/release/**'
+      - 'backend/Dockerfile'
+      - 'frontend/Dockerfile'
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 -B .github/release/test_release.py
+  build:
+    name: Build ${{ matrix.app }} without publishing
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backend, frontend]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build production target without deployment credentials
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$APP" = frontend ]]; then
+            flags+=(--build-arg NEXT_PUBLIC_GOOGLE_CLIENT_ID=123456789-preview.apps.googleusercontent.com)
+          fi
+          docker build --pull --target production "${flags[@]}" -t "candidate:$APP" "$APP"
+          user=$(docker image inspect --format '{{.Config.User}}' "candidate:$APP")
+          [[ "$user" = django || "$user" = nextjs ]]
+          if [[ "$APP" = frontend ]]; then
+            docker run --rm --network none candidate:frontend node --check server.js
+          else
+            docker run --rm --network none candidate:backend python -B -c 'import django, pillow_rs, jwt'
+          fi
