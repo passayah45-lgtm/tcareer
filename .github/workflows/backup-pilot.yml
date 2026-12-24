@@ -1,0 +1,32 @@
+name: Backup pilot
+on:
+  push:
+    branches: [codex/s3-backup-pilot]
+  pull_request:
+    paths:
+      - 'deploy/backup/**'
+      - 'backend/requirements/linux-production.lock'
+      - '.github/workflows/backup-pilot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      TC_SYNTHETIC_PG: 'yes'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Reuse the production SDK and hashes only
+        run: |
+          awk '/^[a-zA-Z0-9]/ { keep = /^(boto3|botocore|jmespath|python-dateutil|s3transfer|six|urllib3)==/ } keep' backend/requirements/linux-production.lock > "$RUNNER_TEMP/sdk.lock"
+          python3 -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/sdk.lock"
+      - name: Synthetic PostgreSQL restore and mocked S3 transport (no AWS credentials)
+        working-directory: deploy/backup
+        run: pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault

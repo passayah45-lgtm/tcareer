@@ -1,0 +1,190 @@
+"""Synthetic only. No AWS account, production connection or private receipts."""
+import hashlib
+import io
+import json
+import os
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import boto3
+from botocore.validate import validate_parameters
+
+import vault
+
+OWNER = "1" * 12
+STAMP = "20260101T010203Z"
+NOW = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
+PACKET = vault.PHOTO + os.urandom(500)
+DIGEST = hashlib.sha256(PACKET).hexdigest()
+
+
+class VaultTest(unittest.TestCase):
+    def setUp(self):
+        self.s3 = s = Mock()
+        self.pages = [{"Versions": [{"Size": 700, "Key": "previous", "IsLatest": False}],
+                       "IsTruncated": True}, {"IsTruncated": False}]
+        s.get_paginator.return_value.paginate.return_value = self.pages
+        s.get_bucket_versioning.return_value = {"Status": "Enabled"}
+        self.block = {k: True for k in (
+            "BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")}
+        s.get_public_access_block.return_value = {"PublicAccessBlockConfiguration": self.block}
+        s.get_bucket_encryption.return_value = {"ServerSideEncryptionConfiguration": {
+            "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]}}
+        s.get_bucket_ownership_controls.return_value = {
+            "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]}}
+        s.list_multipart_uploads.return_value = {"IsTruncated": False}
+        s.meta = boto3.client("s3", region_name=vault.REGION, aws_access_key_id="test",
+                              aws_secret_access_key="test").meta
+        s.put_object.side_effect = self.put
+        self.reader = Mock(meta=s.meta)
+        self.reader.get_object.side_effect = self.get
+
+    def put(self, **kwargs):
+        self.assertEqual(kwargs["IfNoneMatch"], "*")
+        self.assertEqual(kwargs["StorageClass"], "STANDARD")
+        self.assertEqual(kwargs["ServerSideEncryption"], "AES256")
+        self.data = kwargs["Body"]
+        return {"VersionId": "first", "ServerSideEncryption": "AES256",
+                "ChecksumSHA256": vault.checksum(self.data)}
+
+    def get(self, **kwargs):
+        self.assertEqual(kwargs["VersionId"], "first")
+        self.assertEqual(kwargs["ChecksumMode"], "ENABLED")
+        self.stream = io.BytesIO(self.data)
+        return {"VersionId": "first", "ServerSideEncryption": "AES256",
+                "ChecksumSHA256": vault.checksum(self.data), "Body": self.stream,
+                "ContentLength": len(self.data)}
+
+    def photo(self, packet=PACKET, digest=DIGEST, now=NOW):
+        return vault.store_photo(self.s3, OWNER, STAMP, packet, digest, now)
+
+    def read(self, receipt, kind="photos"):
+        return vault.fetch(self.reader, OWNER, kind, STAMP, receipt, NOW)
+
+    def test_photo_and_sdk_contract(self):
+        receipt = self.photo()
+        self.assertEqual(self.read(receipt), PACKET)
+        self.assertTrue(self.stream.closed)
+        for client in (self.s3, self.reader):
+            for method, _, kwargs in client.method_calls:
+                if method == "get_paginator":
+                    continue
+                operation = client.meta.method_to_api_mapping[method]
+                model = client.meta.service_model.operation_model(operation)
+                validate_parameters(kwargs, model.input_shape)
+                self.assertEqual(kwargs["ExpectedBucketOwner"], OWNER)
+                self.assertEqual(kwargs["Bucket"], vault.BUCKET)
+        self.s3.get_paginator.return_value.paginate.assert_called_once_with(
+            Bucket=vault.BUCKET, ExpectedBucketOwner=OWNER)
+
+    def test_incomplete_or_oversized_history(self):
+        self.pages[0]["Versions"][0]["Size"] = vault.LIMIT - len(PACKET) + 1
+        with self.assertRaises(vault.Hold):
+            self.photo()
+        self.pages[0]["Versions"].clear()
+        self.pages.pop()
+        with self.assertRaises(vault.Hold):
+            self.photo()
+        self.s3.put_object.assert_not_called()
+
+    def test_deleted_name_not_reused(self):
+        self.pages[1]["DeleteMarkers"] = [{"Key": "encrypted/photos/v1/" + STAMP + ".tcb"}]
+        with self.assertRaises(vault.Hold):
+            self.photo()
+        self.s3.put_object.assert_not_called()
+
+    def test_configuration_drift(self):
+        for attr, invalid in (
+            ("get_bucket_versioning", {"Status": "Suspended"}),
+            ("list_multipart_uploads", {"IsTruncated": False, "Uploads": [{}]}),
+            ("get_bucket_ownership_controls", {"OwnershipControls": {"Rules": []}}),
+            ("get_bucket_encryption", {"ServerSideEncryptionConfiguration": {"Rules": []}}),
+        ):
+            method = getattr(self.s3, attr)
+            saved, method.return_value = method.return_value, invalid
+            with self.assertRaises(vault.Hold):
+                self.photo()
+            method.return_value = saved
+        for field in self.block:
+            self.block[field] = False
+            with self.assertRaises(vault.Hold):
+                self.photo()
+            self.block[field] = True
+        self.s3.meta = Mock(endpoint_url="http://localhost", region_name=vault.REGION)
+        with self.assertRaises(vault.Hold):
+            self.photo()
+        self.s3.put_object.assert_not_called()
+
+    def test_plaintext_bad_receipt_and_expiry(self):
+        for p, d, t in ((b"A" * 600, DIGEST, NOW), (PACKET, "0"*64, NOW),
+                        (PACKET, DIGEST, NOW + timedelta(days=30))):
+            with self.assertRaises(vault.Hold):
+                self.photo(p, d, t)
+        self.s3.put_object.assert_not_called()
+
+    def test_ambiguous_put_is_not_retried(self):
+        self.s3.put_object.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.photo()
+        self.s3.put_object.assert_called_once()
+
+    def test_version_and_corruption(self):
+        receipt = self.photo()
+        for bad in (replace(receipt, version="null"), replace(receipt, key="other")):
+            with self.assertRaises(vault.Hold):
+                self.read(bad)
+        self.reader.get_object.assert_not_called()
+        self.data = b"!" + self.data[1:]
+        with self.assertRaises(vault.Hold):
+            self.read(receipt)
+        self.assertTrue(self.stream.closed)
+
+    def test_policy_separation(self):
+        resources = json.loads(Path(__file__).with_name("controls.json").read_text())["Resources"]
+        self.assertEqual(set(resources), {"Capture", "Recovery", "Guard"})
+        for role, allowed in {
+            "Capture": {"s3:PutObject", "s3:GetBucketOwnershipControls", "s3:GetEncryptionConfiguration",
+                        "s3:GetBucketPublicAccessBlock", "s3:GetBucketVersioning",
+                        "s3:ListBucketVersions", "s3:ListBucketMultipartUploads"},
+            "Recovery": {"s3:GetObjectVersion"},
+        }.items():
+            props = resources[role]["Properties"]
+            self.assertEqual(set(props), {"Description", "PolicyDocument"})
+            statements = props["PolicyDocument"]["Statement"]
+            self.assertEqual({a for s in statements for a in s["Action"]}, allowed)
+            for s in statements:
+                self.assertEqual(s["Condition"]["StringEquals"]["s3:ResourceAccount"],
+                                 {"Ref": "AWS::AccountId"})
+        guard = resources["Guard"]["Properties"]
+        self.assertEqual(guard["Bucket"], vault.BUCKET)
+        self.assertTrue(all(s["Effect"] == "Deny" for s in guard["PolicyDocument"]["Statement"]))
+
+    @unittest.skipUnless(os.getenv("TC_SYNTHETIC_PG") == "yes", "requires disposable pg_virtualenv")
+    def test_disposable_database(self):
+        def run(*cmd, data=None):
+            return subprocess.run(cmd, input=data, capture_output=True, check=True, timeout=60).stdout
+
+        run("createdb", "pilot_source")
+        run("createdb", "pilot_isolated")
+        run("psql", "-X", "-v", "ON_ERROR_STOP=1", "pilot_source", "-c",
+            "CREATE TABLE proof (v int PRIMARY KEY); INSERT INTO proof VALUES (314159)")
+        dump = run("pg_dump", "-Fc", "pilot_source")
+        with tempfile.TemporaryDirectory() as private, tempfile.TemporaryDirectory() as public:
+            gpg = ["/usr/bin/gpg", "--no-options", "--homedir", private, "--batch"]
+            run(*gpg, "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key",
+                "Synthetic", "rsa3072", "encr", "1d")
+            fpr = next(line.split(":")[9] for line in run(
+                *gpg, "--with-colons", "--list-keys").decode().splitlines() if line.startswith("fpr:"))
+            run("gpg", "--homedir", public, "--batch", "--import", data=run(*gpg, "--export", fpr))
+            receipt = vault.store_database(self.s3, OWNER, STAMP, dump, public, fpr, NOW)
+            self.assertNotEqual(dump, self.data)
+            restored = run(*gpg, "--decrypt", data=self.read(receipt, "database"))
+            self.assertEqual(restored, dump)
+            run("pg_restore", "--exit-on-error", "--no-owner", "-d", "pilot_isolated", data=restored)
+            self.assertEqual(run("psql", "-XAt", "pilot_isolated", "-c",
+                                 "SELECT v FROM proof").strip(), b"314159")
