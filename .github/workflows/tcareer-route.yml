@@ -1,0 +1,75 @@
+name: T-Career public route check
+on:
+  push:
+    branches: [codex/tcareer-route-check]
+    paths: ['.github/workflows/tcareer-route.yml']
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: tcareer-route-check
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: github.repository == 'passayah45-lgtm/tcareer' && github.actor == 'passayah45-lgtm' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public pages and compare the presented host key without logging in
+        shell: python
+        run: |
+          import base64
+          import hashlib
+          import http.client
+          import os
+          import socket
+          import subprocess
+
+          host = "tcareerjobs.com"
+          # Public SHA-256 comparisons, derived from the existing independently pinned host.
+          # Never populate known_hosts or use a presented key to authorize deployment.
+          address_hash = "k+L6KKHWgUMkHxTmYiYgQeJIfxGf6Bh+aqtLH/wOkEU="
+          key_hash = "zuE73o5IdSfKZ8kuD9Rnl7JelaV73Ye8NRNhOp1M+0A="
+
+          def fingerprint(value):
+              return base64.b64encode(hashlib.sha256(value).digest()).decode()
+
+          def report(message):
+              print(message, flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+                  print("- " + message, file=output)
+
+          addresses = {a[4][0] for a in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)}
+          if len(addresses) != 1 or fingerprint(next(iter(addresses)).encode()) != address_hash:
+              raise SystemExit("Unexpected DNS; stop before connecting")
+          address = addresses.pop()
+          report("Expected T-Career DNS destination")
+          healthy = True
+          for path in ("/login", "/register", "/language-learning"):
+              client = http.client.HTTPSConnection(host, timeout=10)
+              try:
+                  client.request("GET", path)
+                  response = client.getresponse()
+                  ok = response.status == 200 and "text/html" in response.getheader("Content-Type", "")
+                  report(f"{path}: HTTP {response.status}")
+                  healthy &= ok
+              except (OSError, http.client.HTTPException) as error:
+                  report(f"{path}: {type(error).__name__}")
+                  healthy = False
+              finally:
+                  client.close()
+
+          # Fixed T-Career endpoint only. One key exchange, no SSH account, login or remote command.
+          result = subprocess.run(["ssh-keyscan", "-4", "-T", "12", "-t", "ed25519", address],
+                                  capture_output=True, timeout=20)
+          rows = result.stdout.splitlines()
+          if result.returncode or len(rows) != 1:
+              raise SystemExit("No SSH host key returned. Do not retry automatically.")
+          fields = rows[0].split()
+          if (len(fields) != 3 or fields[:2] != [address.encode(), b"ssh-ed25519"]
+                  or fingerprint(base64.b64decode(fields[2], validate=True)) != key_hash):
+              raise SystemExit("Unexpected server identity. Stop; never replace the pin from this result.")
+          report("SSH reachable; presented Ed25519 fingerprint matches. No login or deployment.")
+          if not healthy:
+              raise SystemExit("Public route check failed")
