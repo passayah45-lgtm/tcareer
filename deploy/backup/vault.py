@@ -106,8 +106,7 @@ def store_photo(client, owner, stamp, packet, producer_digest, now):
     return _store(client, owner, key, packet)
 
 
-def store_database(client, owner, stamp, checkpoint, public_home, fingerprint, now):
-    key = object_key("database", stamp, now)
+def seal_database(checkpoint, public_home, fingerprint):
     require(0 < len(checkpoint) <= 32 * MIB, "database size")
     require(re.fullmatch("[A-F0-9]{40}", fingerprint), "pinned recipient")
     # Use a dedicated public-only GnuPG home, never the administrator's keyring.
@@ -118,8 +117,16 @@ def store_database(client, owner, stamp, checkpoint, public_home, fingerprint, n
     ], input=checkpoint, capture_output=True, check=True, timeout=60,
        env={"PATH": "/usr/bin:/bin", "LANG": "C"})
     sealed = result.stdout
+    require(sealed != checkpoint and 128 < len(sealed) <= 33 * MIB and
+            sealed[0] in (0x84, 0x85, 0x86, 0xc1), "database encryption")
+    return sealed
+
+
+def store_sealed_database(client, owner, stamp, sealed, producer_digest, now):
+    key = object_key("database", stamp, now)
     require(128 < len(sealed) <= 33 * MIB and sealed[0] in (0x84, 0x85, 0x86, 0xc1)
-            and sealed != checkpoint, "database encryption")
+            and hmac.compare_digest(hashlib.sha256(sealed).hexdigest(), producer_digest),
+            "database encryption")
     return _store(client, owner, key, sealed)
 
 

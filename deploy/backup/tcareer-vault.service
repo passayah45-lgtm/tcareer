@@ -1,0 +1,30 @@
+[Unit]
+Description=T-Career transfer of sealed backup files only
+After=network-online.target
+OnFailure=tcareer-vault-alert.service
+
+[Service]
+Type=oneshot
+User=tcareer-vault
+Group=tcareer-vault
+StateDirectory=tcareer-vault
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=owner:/etc/tcareer-backup/owner
+LoadCredential=session:/run/tcareer-vault-session/current
+Environment=AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+ExecStart=/opt/tcareer-vault/bin/python -I -B -m ship
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+LimitCORE=0
+MemorySwapMax=0
+MemoryMax=384M
+TimeoutStartSec=200

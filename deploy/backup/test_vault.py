@@ -9,11 +9,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import boto3
 from botocore.validate import validate_parameters
 
+import ship
 import vault
 
 OWNER = "1" * 12
@@ -164,6 +165,54 @@ class VaultTest(unittest.TestCase):
         self.assertEqual(guard["Bucket"], vault.BUCKET)
         self.assertTrue(all(s["Effect"] == "Deny" for s in guard["PolicyDocument"]["Statement"]))
 
+    def test_stale_or_missing_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with self.assertRaises(vault.Hold):
+                ship.due(folder, "photos", NOW)
+            (folder / (STAMP + ".tcb")).touch()
+            with self.assertRaises(vault.Hold):
+                ship.due(folder, "photos", NOW + timedelta(hours=4))
+            with self.assertRaises(vault.Hold):
+                ship.read_capture(folder / (STAMP + ".tcb"), 60)
+
+    def test_receipted_run_does_not_upload_twice(self):
+        def capture(path, size):
+            return PACKET if path.suffix == ".tcb" else DIGEST.encode()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ship, "read_capture", capture):
+            folder = Path(tmp)
+            (folder / (STAMP + ".tcb")).touch()
+            for _ in range(2):
+                ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW)
+            self.s3.put_object.assert_called_once()
+            self.assertFalse(any(folder.glob("*.pending")))
+
+    def test_timeout_requires_reconciliation(self):
+        self.s3.put_object.side_effect = TimeoutError
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                ship, "read_capture", side_effect=[DIGEST.encode(), PACKET] * 2):
+            folder = Path(tmp)
+            (folder / (STAMP + ".tcb")).touch()
+            with self.assertRaises(TimeoutError):
+                ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW)
+            with self.assertRaises(FileExistsError):
+                ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW)
+            self.s3.put_object.assert_called_once()
+
+    def test_cost_alerts_no_actions(self):
+        budgets = json.loads(Path(__file__).with_name("budget.json").read_text())["Resources"]
+        self.assertEqual(set(budgets), {"S3Budget"})
+        props = budgets["S3Budget"]["Properties"]
+        self.assertEqual(props["Budget"]["BudgetLimit"], {"Amount": 0.25, "Unit": "USD"})
+        self.assertEqual([n["Notification"]["Threshold"] for n in
+                          props["NotificationsWithSubscribers"]], [80, 100])
+        with patch.object(Path, "read_text", return_value="owner@example.invalid"), \
+                patch.object(subprocess, "run") as send:
+            ship.alert()
+            self.assertEqual(send.call_args.args[0][-1], "owner@example.invalid")
+            self.assertNotIn(b"encrypted/", send.call_args.kwargs["input"])
+
     @unittest.skipUnless(os.getenv("TC_SYNTHETIC_PG") == "yes", "requires disposable pg_virtualenv")
     def test_disposable_database(self):
         def run(*cmd, data=None):
@@ -181,7 +230,9 @@ class VaultTest(unittest.TestCase):
             fpr = next(line.split(":")[9] for line in run(
                 *gpg, "--with-colons", "--list-keys").decode().splitlines() if line.startswith("fpr:"))
             run("gpg", "--homedir", public, "--batch", "--import", data=run(*gpg, "--export", fpr))
-            receipt = vault.store_database(self.s3, OWNER, STAMP, dump, public, fpr, NOW)
+            sealed = vault.seal_database(dump, public, fpr)
+            receipt = vault.store_sealed_database(self.s3, OWNER, STAMP, sealed,
+                                                  hashlib.sha256(sealed).hexdigest(), NOW)
             self.assertNotEqual(dump, self.data)
             restored = run(*gpg, "--decrypt", data=self.read(receipt, "database"))
             self.assertEqual(restored, dump)

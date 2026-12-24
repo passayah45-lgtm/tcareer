@@ -30,3 +30,12 @@ jobs:
       - name: Synthetic PostgreSQL restore and mocked S3 transport (no AWS credentials)
         working-directory: deploy/backup
         run: pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault
+      - name: Validate inactive timer and service syntax
+        working-directory: deploy/backup
+        run: |
+          mkdir "$RUNNER_TEMP/units"
+          for unit in tcareer-vault.* tcareer-vault-alert.service; do
+            sed "s|/opt/tcareer-vault/bin/python|$RUNNER_TEMP/sdk/bin/python|" "$unit" > "$RUNNER_TEMP/units/$unit"
+          done
+          systemd-analyze verify "$RUNNER_TEMP/units/"*
+          systemd-analyze calendar --iterations=6 "$(sed -n 's/^OnCalendar=//p' tcareer-vault.timer)"
