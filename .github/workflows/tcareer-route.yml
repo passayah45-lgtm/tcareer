@@ -4,6 +4,11 @@ on:
     branches: [codex/tcareer-route-check]
     paths: ['.github/workflows/tcareer-route.yml']
   workflow_dispatch:
+    inputs:
+      compare_ssh:
+        description: Explicitly request a single SSH fingerprint comparison (no login)
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -16,13 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Check public pages and compare the presented host key without logging in
+      - name: Verify HTTPS and read the API release without credentials
+        env:
+          CHECK_SSH: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_ssh && github.ref == 'refs/heads/main' }}
         shell: python
         run: |
           import base64
           import hashlib
           import http.client
+          import json
           import os
+          import re
           import socket
           import subprocess
 
@@ -60,6 +69,27 @@ jobs:
               finally:
                   client.close()
 
+          client = http.client.HTTPSConnection(host, timeout=10)
+          try:
+              client.request("GET", "/api/v1/health/live/", headers={"Accept":"application/json","Cache-Control":"no-cache"})
+              response = client.getresponse()
+              if response.status != 200 or "application/json" not in response.getheader("Content-Type", ""):
+                  raise SystemExit(f"No JSON liveness response. HTTP {response.status}")
+              data = json.loads(response.read(16384))
+              if data.get("service") != "tcareer-api" or data.get("status") != "ok":
+                  raise SystemExit("API liveness not confirmed")
+              sha = data.get("release", {}).get("git_sha")
+              report("API live; reported web revision: " + (
+                  sha if isinstance(sha, str) and re.fullmatch("[a-f0-9]{40}", sha)
+                  else "not available; no deployment proof"))
+          finally:
+              client.close()
+          if not healthy:
+              raise SystemExit("Public route check failed")
+          if os.environ.get("CHECK_SSH") != "true":
+              report("HTTPS only. No SSH or deployment request.")
+              raise SystemExit(0)
+
           # Fixed T-Career endpoint only. One key exchange, no SSH account, login or remote command.
           result = subprocess.run(["ssh-keyscan", "-4", "-T", "12", "-t", "ed25519", address],
                                   capture_output=True, timeout=20)
@@ -71,5 +101,3 @@ jobs:
                   or fingerprint(base64.b64decode(fields[2], validate=True)) != key_hash):
               raise SystemExit("Unexpected server identity. Stop; never replace the pin from this result.")
           report("SSH reachable; presented Ed25519 fingerprint matches. No login or deployment.")
-          if not healthy:
-              raise SystemExit("Public route check failed")
