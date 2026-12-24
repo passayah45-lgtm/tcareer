@@ -183,10 +183,32 @@ class VaultTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ship, "read_capture", capture):
             folder = Path(tmp)
             (folder / (STAMP + ".tcb")).touch()
-            for _ in range(2):
-                ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW)
+            first = ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW)
+            self.assertEqual(ship.transfer(self.s3, OWNER, folder, folder, "photos", NOW), first)
+            self.assertEqual(first.version, "first")
             self.s3.put_object.assert_called_once()
             self.assertFalse(any(folder.glob("*.pending")))
+
+    def test_current_receipts_must_match_remote_inventory(self):
+        photo = self.photo()
+        database = replace(photo, key=vault.object_key("database", STAMP, NOW), version="db")
+        receipts = (photo, database)
+        current = {"Key": photo.key, "VersionId": photo.version, "IsLatest": True,
+                   "Size": photo.size}
+        self.pages[0]["Versions"] = [dict(current, Key=database.key, VersionId="db")]
+        self.pages[1]["Versions"] = [current]
+        self.assertEqual(vault.inventory(self.s3, OWNER, receipts)[0], 2 * photo.size)
+        for versions in ([], [dict(current, Size=1)], [dict(current, VersionId="other")],
+                         [dict(current, IsLatest=False)], [current, current]):
+            self.pages[1]["Versions"] = versions
+            with self.assertRaises(vault.Hold):
+                vault.inventory(self.s3, OWNER, receipts)
+        self.pages[1]["Versions"] = [current]
+        self.pages[1]["DeleteMarkers"] = [{"Key": database.key}]
+        with self.assertRaises(vault.Hold):
+            vault.inventory(self.s3, OWNER, receipts)
+        self.s3.get_object.assert_not_called()
+        self.s3.put_object.assert_called_once()
 
     def test_timeout_requires_reconciliation(self):
         self.s3.put_object.side_effect = TimeoutError

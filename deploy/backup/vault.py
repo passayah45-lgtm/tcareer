@@ -30,7 +30,9 @@ def location(client, owner):
     return {"Bucket": BUCKET, "ExpectedBucketOwner": owner}
 
 
-def inventory(client, owner):
+def inventory(client, owner, receipts=()):
+    expected = {r.key: r for r in receipts}
+    require(len(expected) == len(receipts), "duplicate receipt")
     target = location(client, owner)
     require(client.get_bucket_versioning(**target).get("Status") == "Enabled", "versioning")
     block = client.get_public_access_block(**target)["PublicAccessBlockConfiguration"]
@@ -51,10 +53,18 @@ def inventory(client, owner):
         for v in page.get("Versions", []):
             require(type(v["Size"]) is int and v["Size"] >= 0, "size")
             total += v["Size"]
+            if v["Key"] in expected:
+                receipt = expected[v["Key"]]
+                require(v["Key"] not in keys and v.get("IsLatest") is True
+                        and v.get("VersionId") == receipt.version
+                        and v["Size"] == receipt.size, "unexpected backup version")
             keys.add(v["Key"])
-        keys.update(v["Key"] for v in page.get("DeleteMarkers", []))
+        for marker in page.get("DeleteMarkers", []):
+            require(marker["Key"] not in expected, "backup delete marker")
+            keys.add(marker["Key"])
         complete = page["IsTruncated"] is False
     require(complete, "incomplete inventory")
+    require(expected.keys() <= keys, "missing backup version")
     return total, keys
 
 

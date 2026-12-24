@@ -59,7 +59,7 @@ def transfer(s3, owner, folder, state, kind, now):
         receipt = vault.Receipt(**json.loads(saved.read_bytes()))
         vault.check_version(receipt.version)
         vault.require(receipt.sha256 == digest and receipt.key == key, "receipt drift")
-        return
+        return receipt
     source = read_capture(path, 64 * vault.MIB)
     writer = vault.store_photo if kind == "photos" else vault.store_sealed_database
     # A crash, unexpected reply or network timeout requires manual version reconciliation.
@@ -68,6 +68,7 @@ def transfer(s3, owner, folder, state, kind, now):
     receipt = writer(s3, owner, path.stem, source, digest, now)
     save_new(saved, json.dumps(asdict(receipt)).encode("ascii"))
     marker.unlink()
+    return receipt
 
 
 def run():
@@ -86,9 +87,12 @@ def run():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         vault.require(not any(state.glob("*.pending")), "reconciliation")
         # One queue per format; neither folder contains raw media or database dumps.
-        transfer(client, owner, Path("/var/lib/tcareer-photo-reader/snapshots"), state, "photos", now)
-        transfer(client, owner, Path("/var/lib/tcareer-sealed/database"), state, "database", now)
-        used, _ = vault.inventory(client, owner)
+        photos = transfer(client, owner, Path("/var/lib/tcareer-photo-reader/snapshots"),
+                          state, "photos", now)
+        database = transfer(client, owner, Path("/var/lib/tcareer-sealed/database"),
+                            state, "database", now)
+        # Check both current versions even on ticks that reused saved receipts.
+        used, _ = vault.inventory(client, owner, (photos, database))
         print(f"RETAINED_BYTES {used}")
         vault.require(used < vault.LIMIT * 9 // 10, "capacity warning")
 
