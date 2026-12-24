@@ -136,6 +136,56 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             observe("42/../../", self.fail, now)
 
+    def test_signed_plan_must_match_observed_images_and_guarded_fallback(self):
+        from recovery import _check_plan, _canonical
+
+        fields = ("backend_id", "frontend_id", "previous_backend", "previous_frontend",
+                  "restore_image", "previous_settings", "migration_ledger")
+        pins = {field: "sha256:" + digit*64 for field, digit in zip(fields, "1234567")}
+        pins.update(commit=SHA, run="42", baseline="d"*40,
+                    backend_manifest=ENV["BACKEND"], frontend_manifest=ENV["FRONTEND"])
+        services = dict(web=pins["backend_id"], celery_worker=pins["backend_id"],
+                        celery_beat=pins["backend_id"], frontend=pins["frontend_id"])
+        plan = dict(scope="tcareer-app-only-v1", request=manifest(ENV), pins=pins,
+                    services=services, migrations=[], restore_image=pins["restore_image"],
+                    capture_image=pins["backend_id"], hold_on=True, payments_held=True,
+                    payouts_held=True, explicit_google_role=True, trial_guard=True,
+                    fallback=dict(services=services.copy(), settings=pins["previous_settings"],
+                                  on_failure="fence"))
+        raw, observed = _canonical(plan), _canonical(pins)
+        _check_plan(raw, observed, SHA, "42")
+        for path, value in (
+            ("request.commit", "b"*40), ("request.run", "43"),
+            ("request.images.frontend", plan["request"]["images"]["backend"]),
+            ("services.celery_beat", pins["previous_backend"]), ("services.db", pins["backend_id"]),
+            ("services.frontend", pins["previous_frontend"]), ("migrations", ["next"]),
+            ("capture_image", ENV["BACKEND"]), ("restore_image", pins["backend_id"]),
+            ("fallback.services.web", pins["previous_backend"]),
+            ("fallback.services.frontend", pins["previous_frontend"]),
+            ("fallback.settings", pins["migration_ledger"]), ("fallback.on_failure", "restart"),
+            ("trial_guard", False), ("explicit_google_role", False), ("hold_on", 1),
+            ("payments_held", False), ("payouts_held", False), ("unplanned", True),
+        ):
+            changed = deepcopy(plan)
+            target = changed
+            *parents, key = path.split(".")
+            for parent in parents:
+                target = target[parent]
+            target[key] = value
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                _check_plan(_canonical(changed), observed, SHA, "42")
+        for field in pins:
+            with self.subTest(pin=field), self.assertRaises(ValueError):
+                _check_plan(raw, _canonical({**pins, field: "sha256:" + "8"*64}), SHA, "42")
+        for delta in (dict(commit="f"*40), dict(run="43"), dict(baseline=SHA),
+                      dict(previous_backend=pins["backend_id"]), dict(previous_settings="latest"),
+                      dict(migration_ledger="sha256:" + "0"*64)):
+            bad = {**pins, **delta}
+            with self.subTest(delta=delta), self.assertRaises(ValueError):
+                _check_plan(_canonical(dict(plan, pins=bad)), _canonical(bad), SHA, "42")
+        with self.assertRaises(ValueError):
+            _check_plan(b'{"hold_on":false,' + raw[1:], observed, SHA, "42")
+
     def test_restore_evidence(self):
         import json
         from recovery import _validate, NAMESPACE

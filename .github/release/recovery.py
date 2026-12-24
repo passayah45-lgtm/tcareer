@@ -9,9 +9,46 @@ import subprocess
 import time
 
 from guard import REPO, require
+from request_release import image_request
 
 ROOT = Path("/etc/tcareer-release")
 NAMESPACE = "tcareer-restore-v1"
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _check_plan(raw, observed, commit, run):
+    """Compare signed intent with separate, host-observed pins. No migration support."""
+    pins = json.loads(observed)
+    require(type(pins) is dict and _canonical(pins) == observed)
+    fields = {"previous_backend", "previous_frontend", "restore_image",
+              "backend_manifest", "frontend_manifest", "backend_id", "frontend_id",
+              "previous_settings", "migration_ledger"}
+    require(set(pins) == fields | {"baseline", "commit", "run"})
+    require(pins["commit"] == commit and pins["run"] == run)
+    require(type(pins["baseline"]) is str and re.fullmatch("[0-9a-f]{40}", pins["baseline"])
+            and pins["baseline"] not in (commit, "0"*40))
+    for field in fields:
+        digest = pins[field]
+        require(type(digest) is str and re.fullmatch("sha256:[0-9a-f]{64}", digest)
+                and digest != "sha256:" + "0"*64)
+    require(len({pins[k] for k in fields}) == len(fields))
+
+    # Registry manifests identify attested artifacts. The capture job instead
+    # pins the local Docker image ID resolved from the pulled backend.
+    request = image_request(commit, run, pins["backend_manifest"], pins["frontend_manifest"])
+    services = {role: pins["backend_id"] for role in ("web", "celery_worker", "celery_beat")}
+    services["frontend"] = pins["frontend_id"]
+    expected = dict(scope="tcareer-app-only-v1", request=request, pins=pins,
+                    services=services, migrations=[], restore_image=pins["restore_image"],
+                    capture_image=pins["backend_id"], hold_on=True, payments_held=True,
+                    payouts_held=True, explicit_google_role=True, trial_guard=True,
+                    fallback=dict(services=services, settings=pins["previous_settings"],
+                                  on_failure="fence"))
+    # Exact bytes also exclude duplicate keys, integer booleans and extra operations.
+    require(raw == _canonical(expected))
 
 
 def _trusted(path):
@@ -32,7 +69,7 @@ def _verify(raw, signature, signers):
 def _validate(raw, commit, run, plan_hash, now):
     data = json.loads(raw)
     # Canonical encoding also rejects duplicate keys and ambiguous timestamps.
-    require(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode() == raw)
+    require(_canonical(data) == raw)
     flags = {"isolated_database", "isolated_media", "independent_storage",
              "indexes_valid", "ledger_match", "rollback_rehearsed", "teardown_complete"}
     require(set(data) == flags | {"scope", "repository", "commit", "run", "plan_sha256",
@@ -84,6 +121,7 @@ def check_recovery(commit, run):
     raw = _trusted(ROOT / "recovery.json").read_bytes()
     _verify(raw, _trusted(ROOT / "recovery.json.sig"), _trusted(ROOT / "recovery-signers"))
     data = _validate(raw, commit, run, hashlib.sha256(plan).hexdigest(), time.time())
+    _check_plan(plan, _trusted(ROOT / "observed-pins.json").read_bytes(), commit, run)
     digests = set()
     for kind in ("database", "photos"):
         receipt = _trusted(ROOT / (kind + ".receipt")).read_bytes()

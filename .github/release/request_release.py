@@ -12,16 +12,17 @@ from guard import REPO, require
 
 def manifest(env):
     require(env["ENABLED"] == "true")
-    sha = env["GITHUB_SHA"]
+    return image_request(env["GITHUB_SHA"], env["GITHUB_RUN_ID"], env["BACKEND"], env["FRONTEND"])
+
+
+def image_request(sha, run, backend, frontend):
     require(re.fullmatch("[a-f0-9]{40}", sha))
-    run = env["GITHUB_RUN_ID"]
     require(re.fullmatch("[1-9][0-9]{0,19}", run))
     images = {}
-    for role in ("backend", "frontend"):
-        digest = env[role.upper()]
+    for role, digest in (("backend", backend), ("frontend", frontend)):
         require(re.fullmatch("sha256:[a-f0-9]{64}", digest))
         images[role] = f"ghcr.io/{REPO}-{role}@{digest}"
-    require(env["BACKEND"] != env["FRONTEND"])
+    require(backend != frontend)
     return {"schema": 1, "commit": sha, "run": run, "images": images}
 
 

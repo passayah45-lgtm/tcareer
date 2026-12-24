@@ -91,3 +91,17 @@ files root-owned and private to the verifier. Never publish these files.
 The check accepts database captures under one hour old and photo captures
 under four hours old. It cannot prove the signer performed a restore. Retain
 the actual isolated tests, live capture comparison and replay ledger.
+
+For the combined booking and Google role release, compare the signed plan
+with an independently collected, root-owned `observed-pins.json` in the same
+directory. Both use compact sorted JSON without a newline. See
+`test_signed_plan_must_match_observed_images_and_guarded_fallback` for the
+exact shape. The collector must bind the previous checkout, backend and
+frontend IDs, settings fingerprint, migration ledger and restore image to
+the candidate commit and run. Resolve each attested registry manifest to
+its Docker image ID independently; do not derive these observations from the
+plan. Only the candidate backend ID can replace the photo capture pin.
+The fallback keeps both new images with rehearsed prior settings or fences
+the failing service. No migrations, extra services or hold changes are
+supported. This compares evidence only; it does not collect pins, attest
+images, restore data, authorize a switch or change a running service.
