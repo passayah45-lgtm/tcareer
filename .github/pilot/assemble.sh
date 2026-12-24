@@ -20,12 +20,26 @@ tree=$(git write-tree)
 unset GIT_INDEX_FILE
 echo "Combined review tree: $tree"
 if [[ "$1" = backend && "${GITHUB_ACTIONS:-}" = true ]]; then
-  git archive "$tree" backend | tar -x -C "$work"
+  git archive "$tree" backend frontend | tar -x -C "$work"
   cd "$work/backend"
   cp "$root/.github/pilot/test_registration_boundary.py" apps/users/tests/
   python -m pip install -q -r requirements/development.txt
   python manage.py makemigrations --check --dry-run
-  python -m pytest -q apps/users/tests/{test_founder_operations,test_google_onboarding,test_registration_boundary}.py
+  cd "$work/frontend"
+  export NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_SAME_ORIGIN_API=1
+  # Synthetic GIS identifier only; Playwright intercepts the Google script and all API calls.
+  export NEXT_PUBLIC_GOOGLE_CLIENT_ID="123456789-isolated.apps.googleusercontent.com"
+  npm ci --no-audit --no-fund
+  npm run build
+  cp -R public .next/standalone/
+  cp -R .next/static .next/standalone/.next/
+  export TEST_LOCAL_ORIGIN=http://127.0.0.1:3518
+  HOSTNAME=127.0.0.1 PORT=3518 node .next/standalone/server.js &
+  server=$!
+  trap 'kill "$server" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+  curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 8 -fsS "$TEST_LOCAL_ORIGIN/login" -o /dev/null
+  cd "$work/backend"
+  TCAREER_GOOGLE_BROWSER=1 python -m pytest -q -rs apps/users/tests/{test_founder_operations,test_google_onboarding,test_registration_boundary}.py
   exit
 fi
 [[ "$1" = browser || "$1" = preview ]]
