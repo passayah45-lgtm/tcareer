@@ -125,7 +125,10 @@ class TestAuthServiceGoogleAuth:
         assert not OAuthAccount.objects.filter(user=user).exists()
 
     def test_google_auth_creates_new_user(self, google_token):
-        user, created = AuthService.authenticate_google(google_token())
+        token = google_token()
+        assert AuthService.authenticate_google(token) is None
+        assert not User.objects.filter(email="google@example.com").exists()
+        user, created = AuthService.authenticate_google(token, role="student")
         assert created is True
         assert user.email == "google@example.com"
         assert user.is_verified and user.is_email_verified and user.username

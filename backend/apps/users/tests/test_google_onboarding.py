@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.profiles.models import InstructorProfile, RecruiterProfile, VerificationStatus
 from apps.users.models import OAuthAccount, User
 from apps.users.tests.factories import UserFactory
 
@@ -19,15 +20,46 @@ def enter(token, **options):
     return APIClient().post(reverse("users:google-auth"), {"id_token": token, **options}, format="json")
 
 
+def test_no_role_means_no_registration_or_session(google_token, settings):
+    token = google_token()
+    for _ in range(2):
+        response = enter(token)
+        assert response.status_code == 200
+        assert response.json()["data"] == {"role_required": True}
+        assert settings.AUTH_REFRESH_COOKIE_NAME not in response.cookies
+        assert settings.AUTH_CSRF_COOKIE_NAME not in response.cookies
+    assert not User.objects.filter(email="google@example.com").exists()
+    assert not OAuthAccount.objects.exists()
+
+
+def test_completion_rechecks_google_and_duplicate_cannot_change_role(google_token):
+    token = google_token()
+    assert enter(token).json()["data"]["role_required"]
+    assert enter(google_token(exp=1), role="student").status_code == 400
+    assert not User.objects.filter(email="google@example.com").exists()
+    assert enter(token, role="instructor").status_code == 201
+    repeated = enter(token, role="recruiter")
+    assert repeated.status_code == 200
+    assert not repeated.json()["data"]["created"]
+    user = User.objects.get(email="google@example.com")
+    assert user.role == "instructor" and user.oauth_accounts.count() == 1
+    assert not user.organization_memberships.exists()
+
+
 @pytest.mark.parametrize("role", ["student", "instructor", "recruiter"])
 def test_google_public_registration_and_returning_identity(google_token, role):
     token = google_token()
-    first = enter(token, role=role, is_staff=True, is_superuser=True)
+    assert enter(token).json()["data"] == {"role_required": True}
+    first = enter(token, role=role, is_staff=True, is_superuser=True, verification_status="verified")
     assert first.status_code == 201
     account = User.objects.get(email="google@example.com")
     assert account.role == role and account.is_email_verified and account.is_verified
     assert not account.has_usable_password() and not account.is_staff and not account.is_superuser
-    repeat = enter(google_token(email="updated@example.com"), role="student")
+    assert account.full_name == "Google User" and account.avatar_url == "https://lh3.googleusercontent.com/photo"
+    assert not account.organization_memberships.exists()
+    for profile in (InstructorProfile, RecruiterProfile):
+        assert not profile.objects.filter(user=account, verification_status=VerificationStatus.VERIFIED).exists()
+    repeat = enter(google_token(email="updated@example.com", name="Changed"))
     assert repeat.status_code == 200 and not repeat.json()["data"]["created"]
     assert repeat.json()["data"]["user"] == first.json()["data"]["user"]
     assert not User.objects.filter(email="updated@example.com").exists()
@@ -39,7 +71,8 @@ def test_google_public_registration_and_returning_identity(google_token, role):
     assert enter(token).status_code == 400
 
 
-@pytest.mark.parametrize("role", ["internal", "company_admin", "finance_admin", "admin", "mentor", "teacher"])
+@pytest.mark.parametrize("role", [None, "", "internal", "company_admin", "finance_admin", "admin",
+                                  "super_admin", "platform_admin", "mentor", "teacher"])
 def test_not_a_public_google_role(google_token, role):
     assert enter(google_token(), role=role).status_code == 400
     assert not User.objects.filter(email="google@example.com").exists()

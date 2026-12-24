@@ -2,7 +2,9 @@
 
 import { isAxiosError } from "axios";
 import { useRouter, useSearchParams } from "next/navigation";
-import { googleAuth } from "@/lib/api/auth.api";
+import { googleAuth, type GoogleRole } from "@/lib/api/auth.api";
+import { currentSession, sessionGeneration } from "@/lib/api/client";
+import { GoogleRoleDialog } from "./GoogleRoleDialog";
 import { getPostAuthRedirect } from "@/lib/auth/role-redirects";
 import { landing } from "@/lib/auth/workspaces";
 import { useAuthStore } from "@/stores/auth.store";
@@ -25,28 +27,53 @@ type Identity = {
 let initialized: Identity | undefined;
 const buttons = new Map<string, (token?: string) => void>();
 
-export function GoogleLogin({ busy, setPending, getRole, remember }: {
+export function GoogleLogin({ busy, setPending, registration, remember }: {
   busy: boolean;
   setPending: (value: boolean) => void;
-  getRole?: () => Parameters<typeof googleAuth>[2];
+  registration?: boolean;
   remember?: () => boolean;
 }) {
   const router = useRouter();
   const next = useSearchParams().get("next");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  const [choosing, setChoosing] = useState(false);
+  // Never put a provider credential in the URL, browser storage or rendered form.
+  const pending = useRef<{ token: string; rememberMe: boolean; generation: number } | null>(null);
 
-  async function onCredential(credential?: string) {
-    if (busy || inFlight.current) return;
+  function cancelChoice() {
+    pending.current = null;
+    setChoosing(false);
+    setError("");
+  }
+
+  function onCredential(credential?: string) {
+    if (pending.current || busy || inFlight.current) return;
     if (!credential) return setError("Google did not complete sign-in. Please try again.");
+    void authenticate({ token: credential, rememberMe: remember?.() ?? false, generation: sessionGeneration() });
+  }
+
+  async function authenticate(identity: NonNullable<typeof pending.current>, role?: GoogleRole) {
+    if (busy || inFlight.current) return;
+    if (!currentSession(identity.generation)) {
+      cancelChoice();
+      setError("Your session changed. Please sign in again.");
+      return;
+    }
     inFlight.current = true;
     setPending(true);
     setError("");
     try {
       const switching = Boolean(useAuthStore.getState().user);
-      const data = await googleAuth(credential, remember?.() ?? false, getRole?.());
+      const data = await googleAuth(identity.token, identity.rememberMe, role);
+      if ("role_required" in data) {
+        pending.current = identity;
+        setChoosing(true);
+        return;
+      }
+      cancelChoice();
       useAuthStore.getState().setAuth(data.user, data.access);
-      const destination = data.created && !next
+      const destination = data.created
         ? data.user.role === "student" ? "/onboarding" : getPostAuthRedirect(data.user)
         : await landing(data.user, next);
       if (useAuthStore.getState().user?.id !== data.user.id) return;
@@ -54,6 +81,7 @@ export function GoogleLogin({ busy, setPending, getRole, remember }: {
       else router.replace(destination);
     } catch (err) {
       const status = isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 400 || status === 401) cancelChoice();
       setError(status === 429 ? "Too many attempts. Please wait before signing in again."
         : "Google sign-in could not be completed. Try again or sign in with email and verify your address.");
     } finally {
@@ -102,10 +130,13 @@ export function GoogleLogin({ busy, setPending, getRole, remember }: {
     <>
       <Script src={`https://accounts.google.com/gsi/client?hl=${locale}`} onReady={() => setReady(true)}
         onError={() => setFailed(true)} />
-      {getRole && rendered && <p className={styles.separator}>or</p>}
+      {registration && rendered && <p className={styles.separator}>or</p>}
       <div className={styles.google} ref={mount} inert={busy} />
-      {error && <p className={styles.alert} role="alert">{error}</p>}
-      {!getRole && rendered && <p className={styles.separator}>or sign in with email</p>}
+      {choosing ? (
+        <GoogleRoleDialog busy={busy} error={error} onCancel={cancelChoice}
+          onContinue={role => { if (pending.current) void authenticate(pending.current, role); }} />
+      ) : error && <p className={styles.alert} role="alert">{error}</p>}
+      {!registration && rendered && <p className={styles.separator}>or sign in with email</p>}
     </>
   );
 }
