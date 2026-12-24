@@ -22,9 +22,10 @@ echo "Combined review tree: $tree"
 if [[ "$1" = backend && "${GITHUB_ACTIONS:-}" = true ]]; then
   git archive "$tree" backend | tar -x -C "$work"
   cd "$work/backend"
+  cp "$root/.github/pilot/test_registration_boundary.py" apps/users/tests/
   python -m pip install -q -r requirements/development.txt
   python manage.py makemigrations --check --dry-run
-  python -m pytest -q apps/users/tests/test_founder_operations.py apps/users/tests/test_google_onboarding.py
+  python -m pytest -q apps/users/tests/{test_founder_operations,test_google_onboarding,test_registration_boundary}.py
   exit
 fi
 [[ "$1" = browser || "$1" = preview ]]

@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - run: |
-          python3.12 -m venv "$RUNNER_TEMP/ci"
-          source "$RUNNER_TEMP/ci/bin/activate"
-          bash .github/pilot/assemble.sh backend
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: bash .github/pilot/assemble.sh backend
