@@ -314,7 +314,7 @@ def logout(request):
     summary="Authenticate with Google",
     request=GoogleAuthSerializer,
     responses={
-        200: OpenApiResponse(description="Authenticated"),
+        200: OpenApiResponse(description="Authenticated or role_required (no session issued)"),
         201: OpenApiResponse(description="Registered and authenticated"),
         400: OpenApiResponse(description="Invalid Google token"),
     },
@@ -328,16 +328,17 @@ def google_auth(request):
     POST /api/v1/auth/google/
 
     Validates a Google ID token obtained by the frontend via Google Sign-In.
-    Creates a new account if the user has not signed in before.
-
-    Expects: { "id_token": "<google_id_token>" }
+    New identities without a role must resubmit a valid credential with their choice.
     """
     serializer = GoogleAuthSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    user, created = AuthService.authenticate_google(
-        serializer.validated_data["id_token"], role=serializer.validated_data["role"],
+    result = AuthService.authenticate_google(
+        serializer.validated_data["id_token"], role=serializer.validated_data.get("role"),
     )
+    if result is None:
+        return Response({"role_required": True})
+    user, created = result
     if created:
         from apps.notifications.models import NotificationService
         NotificationService.welcome(user)

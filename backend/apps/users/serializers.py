@@ -155,6 +155,6 @@ class GoogleAuthSerializer(serializers.Serializer):
     id_token = serializers.CharField(write_only=True, max_length=8192)
     role = serializers.ChoiceField(
         choices=[UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.RECRUITER],
-        default=UserRole.STUDENT, write_only=True,
+        required=False, write_only=True,
     )
     remember_me = serializers.BooleanField(write_only=True, default=True)
