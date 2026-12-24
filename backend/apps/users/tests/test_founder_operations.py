@@ -125,6 +125,31 @@ def test_only_real_creations(role, channel, founder, google_token, roster):
     assert item.operator_event.split(":")[1] not in notices[0].body
 
 
+def test_google_role_choice_only_counts_completed_registration(founder, google_token, roster):
+    client = APIClient()
+    url = reverse("users:google-auth")
+    identity = {"id_token": google_token()}
+
+    def totals():
+        customers = panel(founder, view="overview").data["founder"]["customers"]
+        return customers["learners"], customers["instructors"], customers["recruiters"]
+
+    assert totals() == (0, 0, 0)
+    assert client.post(url, identity, format="json").json()["data"] == {"role_required": True}
+    assert client.post(url, {**identity, "role": "super_admin"}, format="json").status_code == 400
+    assert totals() == (0, 0, 0)
+    assert not alerts().exists()
+    assert not any(founder.email in message.to for message in mail.outbox)
+
+    assert client.post(url, {**identity, "role": "instructor"}, format="json").status_code == 201
+    assert client.post(url, {**identity, "role": "student"}, format="json").status_code == 200
+    assert totals() == (0, 1, 0)
+    teacher = User.objects.get(email="google@example.com")
+    assert alerts().get().operator_event == f"registration:{teacher.pk}"
+    notices = [message for message in mail.outbox if founder.email in message.to]
+    assert len(notices) == 1 and "instructor" in notices[0].subject
+
+
 def test_link_not_registration(founder, google_token, roster):
     UserFactory(email="google@example.com", is_email_verified=True, role="student")
     assert APIClient().post(reverse("users:google-auth"), {"id_token": google_token()},
