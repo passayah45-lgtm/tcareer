@@ -131,15 +131,6 @@
   aspect-ratio: 649 / 481;
   border-radius: 16px;
 }
-/* The approved student photograph occupies (84,170) to (733,651) in the supplied original. */
-.photo img {
-  position: absolute;
-  max-width: none;
-  width: 257.627%;
-  height: auto;
-  left: -12.943%;
-  top: -35.343%;
-}
 .intro h2 { margin-top: 18px; color: #082e79; font-size: 26px; }
 .intro p, .signIn > p:first-of-type { color: #55647b; font-size: 16px; margin-top: 7px; line-height: 1.42; }
 .intro a.back {
