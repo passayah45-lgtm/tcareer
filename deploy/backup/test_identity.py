@@ -21,6 +21,23 @@ PROFILE = BASE + "profile/00000000-0000-4000-8000-000000000002"
 
 
 class IdentityTests(unittest.TestCase):
+    def test_private_input_recovery(self):
+        from io import StringIO
+        sample = "z" * 32
+        with patch("authority.getpass.getpass", side_effect=[
+                "short", sample, "x" * 32, sample, sample]), patch("sys.stdout", new=StringIO()) as output:
+            self.assertEqual(authority.new_passphrase(), sample.encode())
+        self.assertIn("Length not accepted", output.getvalue())
+        self.assertIn("did not match", output.getvalue())
+        self.assertNotIn(sample, output.getvalue())
+        with patch("authority.getpass.getpass", side_effect=["", "x" * 129, "short"]), \
+                patch("sys.stdout", new=StringIO()), self.assertRaisesRegex(SystemExit, "not confirmed"):
+            authority.new_passphrase()
+        for error in (EOFError, KeyboardInterrupt, authority.getpass.GetPassWarning):
+            with patch("authority.getpass.getpass", side_effect=error), \
+                    self.assertRaisesRegex(SystemExit, "private input interrupted"):
+                authority.new_passphrase()
+
     @classmethod
     def setUpClass(cls):
         cls.now = datetime.now(timezone.utc)

@@ -92,6 +92,22 @@ def save(path, data):
         os.fsync(out.fileno())
 
 
+def new_passphrase():
+    for _ in range(3):
+        try:
+            password = getpass.getpass("New offline CA passphrase (hidden): ").encode()
+            if not 24 <= len(password) <= 128:
+                print("Length not accepted. Use 32 random ASCII characters (24-128 bytes allowed).")
+                continue
+            if password != getpass.getpass("Repeat from your saved entry (hidden): ").encode():
+                print("Entries did not match. Enter both again.")
+                continue
+            return password
+        except (getpass.GetPassWarning, EOFError, OSError, UnicodeError, KeyboardInterrupt):
+            sys.exit("HOLD: private input interrupted or unavailable. No key generated.")
+    sys.exit("HOLD: passphrase not confirmed. No key generated.")
+
+
 def main(args):
     check(os.name == "posix" and Path.cwd().stat().st_uid == os.geteuid()
           and Path.cwd().stat().st_mode & 0o777 == 0o700)
@@ -105,8 +121,7 @@ def main(args):
     warnings.simplefilter("error", getpass.GetPassWarning)
     if args == ["init"]:
         check(not Path("ca.pem").exists() and not Path("ca.key").exists())
-        password = getpass.getpass("New offline CA passphrase: ").encode()
-        check(24 <= len(password) <= 128 and password == getpass.getpass("Repeat: ").encode())
+        password = new_passphrase()
         key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
         ca = certificate(key, CA, key.public_key(), now, root=True)
         save(Path("ca.key"), key.private_bytes(PEM, serialization.PrivateFormat.PKCS8,
