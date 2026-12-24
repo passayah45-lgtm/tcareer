@@ -1,5 +1,7 @@
 """Synthetic only. No AWS account, production connection or private receipts."""
+import base64
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -10,12 +12,18 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import boto3
 from botocore.validate import validate_parameters
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pillow_rs import operations as images
 
 import ship
 import vault
+from photo_recovery import verify_photos
 
 OWNER = "1" * 12
 STAMP = "20260101T010203Z"
@@ -82,6 +90,47 @@ class VaultTest(unittest.TestCase):
                 self.assertEqual(kwargs["Bucket"], vault.BUCKET)
         self.s3.get_paginator.return_value.paginate.assert_called_once_with(
             Bucket=vault.BUCKET, ExpectedBucketOwner=OWNER)
+
+    def test_isolated_photo_archive_recovery(self):
+        private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        key = os.urandom(32)
+        owner = str(uuid4())
+        ref = f"vps-learner-photos/{owner}/{uuid4().hex}.jpg"
+        manifest = {owner: ref}
+        out = io.BytesIO()
+        images.frombytes("RGB", (8, 8), bytes(range(192))).save(out, "JPEG", quality=88)
+        photo = out.getvalue()
+
+        # Independent fixture following the deployed TC-PHOTO-1 producer format.
+        def archive(data, aad=ref):
+            nonce = os.urandom(12)
+            blob = nonce + AESGCM(key).encrypt(nonce, data, aad.encode("ascii"))
+            rows = [[owner, ref, base64.b64encode(blob).decode("ascii")]]
+            stamp = int(datetime(2026, 1, 1, 1, 2, 3, tzinfo=timezone.utc).timestamp())
+            raw = json.dumps([stamp, rows], separators=(",", ":")).encode()
+            secret = os.urandom(32)
+            wrapped = private.public_key().encrypt(secret, padding.OAEP(
+                mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=b"TC-PHOTO-1"))
+            header = b"TC-PHOTO-1" + wrapped + os.urandom(12)
+            packet = header + AESGCM(secret).encrypt(header[-12:], raw, header)
+            return packet + hmac.digest(key, packet, "sha256")
+
+        packet = archive(photo)
+        receipt = self.photo(packet, hashlib.sha256(packet).hexdigest())
+        recovered = self.read(receipt)
+        self.assertEqual(verify_photos(recovered, STAMP, private, key, manifest), 1)
+        for args in (
+            (recovered[:-1] + bytes([recovered[-1] ^ 1]), STAMP, key, manifest),
+            (recovered, STAMP, os.urandom(32), manifest),
+            (recovered, "20260101T010204Z", key, manifest),
+            (recovered, STAMP, key, {}),
+            (recovered, STAMP, key, {str(uuid4()): ref}),
+            (archive(photo, "wrong-owner"), STAMP, key, manifest),
+            (archive(b"not a JPEG"), STAMP, key, manifest),
+        ):
+            body, stamp, secret, expected = args
+            with self.assertRaisesRegex(vault.Hold, "^photo recovery failed$"):
+                verify_photos(body, stamp, private, secret, expected)
 
     def test_incomplete_or_oversized_history(self):
         self.pages[0]["Versions"][0]["Size"] = vault.LIMIT - len(PACKET) + 1

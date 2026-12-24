@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'deploy/backup/**'
+      - 'backend/apps/profiles/still_image.py'
       - 'backend/requirements/linux-production.lock'
       - '.github/workflows/backup-pilot.yml'
 
@@ -22,14 +23,14 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Reuse the production SDK and hashes only
+      - name: Reuse the locked production SDK, cryptography and image validator
         run: |
-          awk '/^[a-zA-Z0-9]/ { keep = /^(boto3|botocore|jmespath|python-dateutil|s3transfer|six|urllib3)==/ } keep' backend/requirements/linux-production.lock > "$RUNNER_TEMP/sdk.lock"
+          awk '/^[a-zA-Z0-9]/ { keep = /^(boto3|botocore|jmespath|python-dateutil|s3transfer|six|urllib3|cryptography|cffi|pycparser|typing-extensions|pillow-rs|packaging)==/ } keep' backend/requirements/linux-production.lock > "$RUNNER_TEMP/sdk.lock"
           python3 -m venv "$RUNNER_TEMP/sdk"
           "$RUNNER_TEMP/sdk/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/sdk.lock"
-      - name: Synthetic PostgreSQL restore and mocked S3 transport (no AWS credentials)
+      - name: Synthetic PostgreSQL and non-empty photo recovery with mocked S3
         working-directory: deploy/backup
-        run: pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault
+        run: PYTHONPATH="$GITHUB_WORKSPACE/backend" pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault
       - name: Validate inactive timer and service syntax
         working-directory: deploy/backup
         run: |
