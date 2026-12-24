@@ -33,10 +33,13 @@ export async function getMe(): Promise<User> {
   return res.data.data;
 }
 
+export type GoogleRole = Exclude<PublicRegistrationRole, "mentor">;
+type GoogleResult = AuthResponse | { role_required: true };
+
 export async function googleAuth(
-  idToken: string, rememberMe = true, role?: Exclude<PublicRegistrationRole, "mentor">
-): Promise<AuthResponse> {
-  return signInOperation(async () => (await api.post<ApiResponse<AuthResponse>>("/auth/google/", {
+  idToken: string, rememberMe = true, role?: GoogleRole
+): Promise<GoogleResult> {
+  return signInOperation(async () => (await api.post<ApiResponse<GoogleResult>>("/auth/google/", {
     id_token: idToken,
     remember_me: rememberMe,
     role,
