@@ -1,0 +1,14 @@
+{
+  "name": "T-Career isolated pilot review",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "remoteUser": "codespace",
+  "forwardPorts": [4301],
+  "portsAttributes": {
+    "4301": {
+      "label": "T-Career private pilot",
+      "onAutoForward": "notify"
+    }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postAttachCommand": "bash .devcontainer/pilot/start-private.sh"
+}
