@@ -2,6 +2,8 @@ import unittest
 from copy import deepcopy
 from guard import check, check_production, JOBS, REPO
 from request_release import manifest, check_receipt, send
+from datetime import datetime, timezone
+from observe import observe, OWNER_ID, REPO_ID
 
 SHA = "a" * 40
 ENV = dict(GITHUB_SHA=SHA, GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/main",
@@ -86,6 +88,53 @@ class ReleaseTests(unittest.TestCase):
                 manifest({**ENV, **delta})
         with self.assertRaises(ValueError):
             send({**ENV, "RELEASE_HOST": "example.test", "RELEASE_PIN": "untrusted"})
+
+    def test_observer_is_bound_to_one_fresh_approved_run(self):
+        user = dict(login=ENV["GITHUB_ACTOR"], id=OWNER_ID)
+        policy = dict(type="required_reviewers", reviewers=[dict(type="User", reviewer=user)])
+        target = dict(name="production", id=3, can_admins_bypass=False, protection_rules=[policy],
+                      deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True))
+        decision = dict(state="approved", user=user, environments=[dict(id=3, name="production")])
+        repo = dict(full_name=REPO, id=REPO_ID)
+        branch = dict(name="main", protected=True,
+                      commit=dict(sha=SHA, url=f"https://api.github.com/repos/{REPO}/commits/{SHA}"))
+        run = dict(id=42, run_attempt=1, path=".github/workflows/deploy.yml", event="workflow_dispatch",
+                   head_branch="main", head_sha=SHA, status="completed", conclusion="success",
+                   repository=repo, head_repository=repo, actor=user, triggering_actor=user,
+                   created_at="2026-01-02T12:00:00Z")
+        data = {"branches/main": branch, "actions/runs/42": run, "environments/production": target,
+                "environments/production/deployment-branch-policies": dict(
+                    total_count=1, branch_policies=[dict(type="branch", name="main")]),
+                "actions/runs/42/approvals": [decision]}
+
+        def get(path):
+            return data[path] if path in data else self.api(path)
+
+        now = datetime(2026, 1, 2, 12, 10, tzinfo=timezone.utc)
+        self.assertEqual(observe("42", get, now), SHA)
+        for obj, field, value in (
+            (branch, "protected", False), (run, "run_attempt", 2), (run, "event", "pull_request"),
+            (run, "head_sha", "b"*40), (run, "status", "queued"), (run, "path", "other.yml"),
+            (user, "id", 99), (repo, "id", 99), (target, "can_admins_bypass", True),
+            (data, "actions/runs/42/approvals", []), (decision, "state", "rejected"),
+            (run, "created_at", "2026-01-02T11:40:00Z"), (run, "created_at", "2026-01-02T12:10:01Z"),
+            (self.jobs[0], "conclusion", "skipped"),
+        ):
+            original = obj[field]
+            obj[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                observe("42", get, now)
+            obj[field] = original
+
+        def changed(path):
+            if path.endswith("/approvals"):
+                branch["commit"] = dict(sha="b"*40, url=f"https://api.github.com/repos/{REPO}/commits/"+ "b"*40)
+            return get(path)
+
+        with self.assertRaises(ValueError):
+            observe("42", changed, now)
+        with self.assertRaises(ValueError):
+            observe("42/../../", self.fail, now)
 
     def test_no_false_success(self):
         import json

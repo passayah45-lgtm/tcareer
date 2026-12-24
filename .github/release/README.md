@@ -55,3 +55,22 @@ Acceptance requires evidence of refusal of a stale receipt, changed pin, unappro
 run, wrong digest and invalid recovery proof, plus a successful isolated rollback and
 an approved live switch without a laptop. Until then do not substitute this workflow
 for the current release safeguards.
+
+## Outbound alternative: observation only
+
+`observe.py --head` reads the public protected main revision via outbound HTTPS.
+`observe.py RUN_ID` additionally checks a completed dispatch against current main,
+the exact CI jobs, environment restrictions and the run-specific owner decision.
+This is an audit of a past event, **not** a release queue or an execution permit.
+It uses no credentials, accepts no incoming connections, follows no redirects and
+does not pull images, write files, launch a shell or call the SSH client. Run with
+Python bytecode output disabled. It is not installed or scheduled on any host.
+
+For a future pull-based release, use a separately reviewed non-root observer and
+an independently maintained local verifier. Require a purpose-specific, attested
+release request binding the workflow identity, environment, target, image digests,
+commit, expiry and unique request ID. Require durable replay prevention and the
+same local recovery, hold, rollback and live health checks as above. Do not turn
+an observed workflow success into a command, run repository code on the VPS or
+install an Actions runner on the shared host. Reject missing or rate-limited
+evidence. No production access is granted by this observer.

@@ -1,7 +1,7 @@
 name: Release safety
 on:
   pull_request:
-    branches: [main]
+    branches: [main, codex/cloud-release-guard]
     paths:
       - '.github/workflows/deploy.yml'
       - '.github/workflows/release-checks.yml'
