@@ -11,7 +11,11 @@ StateDirectory=tcareer-vault
 StateDirectoryMode=0700
 UMask=0077
 LoadCredential=owner:/etc/tcareer-backup/owner
-LoadCredential=session:/run/tcareer-vault-session/current
+LoadCredential=anchor:/etc/tcareer-backup/anchor
+LoadCredential=profile:/etc/tcareer-backup/capture-profile
+LoadCredential=ca:/etc/tcareer-backup/ca.pem
+LoadCredential=certificate:/etc/tcareer-backup/capture.pem
+LoadCredentialEncrypted=private-key:/etc/credstore.encrypted/tcareer-vault-capture.cred
 Environment=AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
 ExecStart=/opt/tcareer-vault/bin/python -I -B -m ship
 PrivateTmp=yes

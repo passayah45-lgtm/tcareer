@@ -14,6 +14,7 @@ import boto3
 from botocore.config import Config
 
 import vault
+import workload
 
 
 def read_capture(path, limit):
@@ -75,9 +76,7 @@ def run():
     state = Path(os.environ["STATE_DIRECTORY"])
     creds = Path(os.environ["CREDENTIALS_DIRECTORY"])
     owner = (creds / "owner").read_text().strip()
-    auth = json.loads((creds / "session").read_bytes())
-    vault.require(set(auth) == {"aws_access_key_id", "aws_secret_access_key", "aws_session_token"}
-                  and all(isinstance(v, str) and v for v in auth.values()), "session")
+    auth = workload.session(creds, owner, "capture")
     client = boto3.client("s3", **auth, region_name=vault.REGION,
                           endpoint_url=f"https://s3.{vault.REGION}.amazonaws.com",
                           config=Config(connect_timeout=6, read_timeout=40, proxies={},
@@ -97,13 +96,14 @@ def run():
         vault.require(used < vault.LIMIT * 9 // 10, "capacity warning")
 
 
-def alert():
+def alert(*, renewal=False):
     # Never forward exception details, paths, object keys, logs or receipts.
     address = Path("/etc/tcareer-backup/recipient").read_text().strip()
     vault.require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*@[a-zA-Z0-9.-]+\.[A-Za-z]+",
                                address), "recipient")
-    message = ("Subject: T-Career backup requires review\n\n"
-               "Transfer incomplete or storage at 90 percent. Check the private service status.\n")
+    detail = ("Renew the backup capture certificate within 14 days." if renewal else
+              "Transfer incomplete or storage at 90 percent. Check the private service status.")
+    message = "Subject: T-Career backup requires review\n\n" + detail + "\n"
     subprocess.run(["/usr/sbin/sendmail", "-i", address], input=message.encode(),
                    capture_output=True, check=True, timeout=20)
 
@@ -112,6 +112,9 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["alert"]:
             alert()
+        elif sys.argv[1:] == ["renewal"]:
+            if workload.renewal_due(Path(os.environ["CREDENTIALS_DIRECTORY"])):
+                alert(renewal=True)
         else:
             vault.require(len(sys.argv) == 1, "arguments")
             run()

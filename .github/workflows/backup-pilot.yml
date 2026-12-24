@@ -30,12 +30,12 @@ jobs:
           "$RUNNER_TEMP/sdk/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/sdk.lock"
       - name: Synthetic PostgreSQL and non-empty photo recovery with mocked S3
         working-directory: deploy/backup
-        run: PYTHONPATH="$GITHUB_WORKSPACE/backend" pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault
+        run: PYTHONPATH="$GITHUB_WORKSPACE/backend" pg_virtualenv -t "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v test_vault test_identity
       - name: Validate inactive timer and service syntax
         working-directory: deploy/backup
         run: |
           mkdir "$RUNNER_TEMP/units"
-          for unit in tcareer-vault.* tcareer-vault-alert.service; do
+          for unit in tcareer-vault.* tcareer-vault-alert.service tcareer-vault-renewal.*; do
             sed "s|/opt/tcareer-vault/bin/python|$RUNNER_TEMP/sdk/bin/python|" "$unit" > "$RUNNER_TEMP/units/$unit"
           done
           systemd-analyze verify "$RUNNER_TEMP/units/"*
