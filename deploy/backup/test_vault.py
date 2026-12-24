@@ -210,6 +210,32 @@ class VaultTest(unittest.TestCase):
         self.s3.get_object.assert_not_called()
         self.s3.put_object.assert_called_once()
 
+    def test_read_timeout_does_not_strand_next_tick(self):
+        for kind, suffix, data in (("photos", "tcb", PACKET), ("database", "gpg", b"\xc1" * 256)):
+            digest = hashlib.sha256(data).hexdigest().encode()
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp, patch.object(
+                    ship, "read_capture", side_effect=[digest, data] * 2):
+                folder = Path(tmp)
+                path = folder / f"{STAMP}.{suffix}"
+                path.touch()
+                marker = folder / (path.name + ".pending")
+                self.s3.put_object.reset_mock()
+                self.s3.get_bucket_versioning.side_effect = TimeoutError
+                with self.assertRaises(TimeoutError):
+                    ship.transfer(self.s3, OWNER, folder, folder, kind, NOW)
+                self.s3.put_object.assert_not_called()
+                self.assertFalse(marker.exists())
+                self.s3.get_bucket_versioning.side_effect = None
+
+                def guarded_put(**kwargs):
+                    self.assertEqual(marker.read_bytes(), digest)
+                    return self.put(**kwargs)
+
+                self.s3.put_object.side_effect = guarded_put
+                ship.transfer(self.s3, OWNER, folder, folder, kind, NOW + timedelta(minutes=15))
+                self.s3.put_object.assert_called_once()
+                self.assertFalse(marker.exists())
+
     def test_timeout_requires_reconciliation(self):
         self.s3.put_object.side_effect = TimeoutError
         with tempfile.TemporaryDirectory() as tmp, patch.object(

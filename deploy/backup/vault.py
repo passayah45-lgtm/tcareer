@@ -93,13 +93,16 @@ def checksum(data):
     return base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
 
 
-def _store(client, owner, key, ciphertext):
+def _store(client, owner, key, ciphertext, before_put):
     total, keys = inventory(client, owner)
     require(key not in keys, "previous version")
     require(total + len(ciphertext) <= LIMIT, "storage target")
     encoded = checksum(ciphertext)
+    target = location(client, owner)
     # The process boundary serializes writes. Never automatically retry a timeout.
-    response = client.put_object(**location(client, owner), Key=key, Body=ciphertext,
+    if before_put is not None:
+        before_put()
+    response = client.put_object(**target, Key=key, Body=ciphertext,
                                  IfNoneMatch="*", ServerSideEncryption="AES256",
                                  StorageClass="STANDARD", ChecksumSHA256=encoded)
     version = response.get("VersionId")
@@ -109,11 +112,11 @@ def _store(client, owner, key, ciphertext):
     return Receipt(key, version, hashlib.sha256(ciphertext).hexdigest(), len(ciphertext))
 
 
-def store_photo(client, owner, stamp, packet, producer_digest, now):
+def store_photo(client, owner, stamp, packet, producer_digest, now, *, before_put=None):
     key = object_key("photos", stamp, now)
     require(469 <= len(packet) <= 64 * MIB and packet.startswith(PHOTO), "photo envelope")
     require(hmac.compare_digest(hashlib.sha256(packet).hexdigest(), producer_digest), "producer")
-    return _store(client, owner, key, packet)
+    return _store(client, owner, key, packet, before_put)
 
 
 def seal_database(checkpoint, public_home, fingerprint):
@@ -132,12 +135,12 @@ def seal_database(checkpoint, public_home, fingerprint):
     return sealed
 
 
-def store_sealed_database(client, owner, stamp, sealed, producer_digest, now):
+def store_sealed_database(client, owner, stamp, sealed, producer_digest, now, *, before_put=None):
     key = object_key("database", stamp, now)
     require(128 < len(sealed) <= 33 * MIB and sealed[0] in (0x84, 0x85, 0x86, 0xc1)
             and hmac.compare_digest(hashlib.sha256(sealed).hexdigest(), producer_digest),
             "database encryption")
-    return _store(client, owner, key, sealed)
+    return _store(client, owner, key, sealed, before_put)
 
 
 def fetch(reader, owner, kind, stamp, receipt, now):

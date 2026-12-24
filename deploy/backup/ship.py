@@ -62,10 +62,10 @@ def transfer(s3, owner, folder, state, kind, now):
         return receipt
     source = read_capture(path, 64 * vault.MIB)
     writer = vault.store_photo if kind == "photos" else vault.store_sealed_database
-    # A crash, unexpected reply or network timeout requires manual version reconciliation.
+    # Only an attempted write needs reconciliation. Failed reads can run again next tick.
     marker = state / (path.name + ".pending")
-    save_new(marker, digest.encode("ascii"))
-    receipt = writer(s3, owner, path.stem, source, digest, now)
+    receipt = writer(s3, owner, path.stem, source, digest, now,
+                     before_put=lambda: save_new(marker, digest.encode("ascii")))
     save_new(saved, json.dumps(asdict(receipt)).encode("ascii"))
     marker.unlink()
     return receipt
