@@ -24,6 +24,39 @@ def require(ok):
         raise ValueError("Release identity, approval or CI mismatch. No release permitted.")
 
 
+def check_production(env, *, approved, get=api):
+    # A job naming 'production' is not evidence that anyone approved it.
+    owner = REPO.split("/")[0]
+    target = get("environments/production")
+    require(target["name"] == "production" and target["can_admins_bypass"] is False)
+    require(type(target["id"]) is int and target["id"] > 0)
+    require(target["deployment_branch_policy"] == {
+        "protected_branches": False, "custom_branch_policies": True,
+    })
+    rules = get("environments/production/deployment-branch-policies")
+    require(rules["total_count"] == len(rules["branch_policies"]) == 1)
+    branch = rules["branch_policies"][0]
+    require(branch["name"] == "main" and branch["type"] == "branch")
+    reviews = [rule for rule in target["protection_rules"] if rule["type"] == "required_reviewers"]
+    require(len(reviews) == 1)
+    reviewers = reviews[0]["reviewers"]
+    require(len(reviewers) == 1 and reviewers[0]["type"] == "User")
+    reviewer = reviewers[0]["reviewer"]
+    require(reviewer["login"] == owner and type(reviewer["id"]) is int and reviewer["id"] > 0)
+    if not approved:
+        return
+    run = env["GITHUB_RUN_ID"]
+    require(re.fullmatch("[1-9][0-9]{0,19}", run))
+    records = get(f"actions/runs/{run}/approvals")
+    require(len(records) == 1)
+    record = records[0]
+    require(record["state"] == "approved")
+    require(record["user"]["login"] == owner and record["user"]["id"] == reviewer["id"])
+    require(len(record["environments"]) == 1)
+    decision = record["environments"][0]
+    require(decision["id"] == target["id"] and decision["name"] == target["name"])
+
+
 def check(sha, env, get=api):
     require(re.fullmatch("[0-9a-f]{40}", sha) and sha == env["GITHUB_SHA"])
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main")
@@ -48,3 +81,6 @@ def check(sha, env, get=api):
 
 if __name__ == "__main__":
     print("Verified main CI:", check(sys.argv[1], os.environ))
+    require(sys.argv[2] in ("verify", "release", "approved"))
+    if sys.argv[2] != "verify":
+        check_production(os.environ, approved=sys.argv[2] == "approved")

@@ -35,7 +35,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.commit }}
-        run: python3 .github/release/guard.py "$SHA"
+          MODE: ${{ inputs.operation }}
+        run: python3 .github/release/guard.py "$SHA" "$MODE"
 
   images:
     if: inputs.operation == 'release' && vars.TCAREER_REGISTRY_ENABLED == 'true'
@@ -122,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.commit }}
-        run: python3 .github/release/guard.py "$SHA"
+        run: python3 .github/release/guard.py "$SHA" approved
       - name: Send a bounded release request to the restricted receiver
         env:
           BACKEND: ${{ needs.images.outputs.backend }}

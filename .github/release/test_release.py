@@ -1,6 +1,6 @@
 import unittest
 from copy import deepcopy
-from guard import check, JOBS, REPO
+from guard import check, check_production, JOBS, REPO
 from request_release import manifest, check_receipt, send
 
 SHA = "a" * 40
@@ -49,6 +49,35 @@ class ReleaseTests(unittest.TestCase):
         self.jobs.pop(0)
         with self.assertRaises(ValueError):
             check(SHA, ENV, self.api)
+
+    def test_production_policy_and_approval(self):
+        user = dict(login=ENV["GITHUB_ACTOR"], id=11)
+        reviewer = dict(type="User", reviewer=user)
+        rule = dict(type="required_reviewers", reviewers=[reviewer])
+        production = dict(name="production", id=3, can_admins_bypass=False,
+                          deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True),
+                          protection_rules=[rule])
+        policies = dict(total_count=1, branch_policies=[dict(type="branch", name="main")])
+        approval = dict(state="approved", user=user.copy(), environments=[dict(id=3, name="production")])
+        data = {"environments/production": production,
+                "environments/production/deployment-branch-policies": policies}
+        check_production(ENV, approved=False, get=data.__getitem__)
+        data["actions/runs/42/approvals"] = [approval]
+        check_production(ENV, approved=True, get=data.__getitem__)
+        for obj, field, value in (
+            (production, "can_admins_bypass", True), (production, "protection_rules", []),
+            (production, "deployment_branch_policy", None), (policies, "total_count", 2),
+            (policies["branch_policies"][0], "type", "tag"), (policies["branch_policies"][0], "name", "*"),
+            (rule, "reviewers", []), (reviewer, "type", "Team"), (user, "login", "other"),
+            (approval, "state", "rejected"), (approval["user"], "id", 12),
+            (approval["environments"][0], "id", 4), (approval["environments"][0], "name", "test"),
+            (data, "actions/runs/42/approvals", []), (data, "actions/runs/42/approvals", [approval, approval]),
+        ):
+            original = obj[field]
+            obj[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_production(ENV, approved=True, get=data.__getitem__)
+            obj[field] = original
 
     def test_no_implicit_switch(self):
         for delta in ({"ENABLED": ""}, {"GITHUB_RUN_ID": "1;command"}, {"BACKEND": "latest"},

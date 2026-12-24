@@ -2,13 +2,18 @@
 
 Status: proposal for review, not an installed receiver. Do not provision secrets or enable
 publication until repository protections and host isolation have been verified.
-The legacy release process remains authoritative until a controlled cutover.
+Do not run the obsolete bulk synchronization workflow. Retain the existing scoped
+release safeguards until a controlled cutover.
 
 1. A pull request runs CI plus disposable image builds for release workflow changes.
    Neither job should have production credentials. Review the source, dependency locks,
    Docker contexts, image contents and visibility before publication.
-2. Restrict GitHub's production environment to protected main. Keep all required reviewers
-   and deny bypass. Never count another account controlled by the founder as independent.
+2. Restrict GitHub's production environment to the single selected branch main, require
+   the owner for release acceptance and deny administrator bypass. This is an operator
+   confirmation, not independent review. Preserve separate review and authorization
+   policies; if they conflict, stop and keep the affected operation restricted.
+   Both the environment rules and the run-specific approval record must be readable.
+   Missing or ambiguous metadata must stop the release; do not add an admin token.
    Grant no deployment credential to a PR, untrusted ref, or fork. Review workflow changes
    as sensitive changes. Do not use a general VPS key or a self-hosted runner on production.
 3. The founder dispatches verify for an exact green main push. Verify checks identities
