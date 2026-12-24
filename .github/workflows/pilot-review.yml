@@ -1,0 +1,60 @@
+name: Isolated T-Career pilot acceptance
+on:
+  push:
+    branches: [codex/cloud-pilot-acceptance]
+    paths: ['.github/pilot/**', '.github/workflows/pilot-review.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: bash .github/pilot/assemble.sh browser
+
+  registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tcareer_test
+          POSTGRES_USER: tcareer_test_user
+          POSTGRES_PASSWORD: tcareer_test_pass
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DATABASE_URL: postgresql://tcareer_test_user:tcareer_test_pass@localhost:5432/tcareer_test
+      REDIS_URL: redis://localhost:6379/0
+      SECRET_KEY: synthetic-only-no-production
+      DEBUG: 'False'
+      ALLOWED_HOSTS: localhost,testserver,127.0.0.1
+      FRONTEND_URL: http://localhost:3000
+      GOOGLE_OAUTH_CLIENT_ID: synthetic-only
+      GOOGLE_OAUTH_CLIENT_SECRET: synthetic-only
+      AWS_ACCESS_KEY_ID: synthetic-only
+      AWS_SECRET_ACCESS_KEY: synthetic-only
+      AWS_REGION: ap-south-1
+      AWS_S3_BUCKET_NAME: synthetic-only
+      OPENAI_API_KEY: synthetic-only
+      STRIPE_SECRET_KEY: synthetic-only
+      STRIPE_WEBHOOK_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: |
+          python3.12 -m venv "$RUNNER_TEMP/ci"
+          source "$RUNNER_TEMP/ci/bin/activate"
+          bash .github/pilot/assemble.sh backend
