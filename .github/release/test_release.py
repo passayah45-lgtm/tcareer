@@ -165,6 +165,36 @@ class ReleaseTests(unittest.TestCase):
                 check_data(data)
             obj[field] = original
 
+    def test_s3_receipts_bound_to_signed_capture(self):
+        import hashlib
+        import json
+        from recovery import _check_receipt
+
+        captured = int(datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp())
+        for kind, ext, minimum, maximum in (
+                ("database", "gpg", 129, 33 * 1024**2), ("photos", "tcb", 469, 64 * 1024**2)):
+            key = f"encrypted/{kind}/v1/20260102T030405Z.{ext}"
+            entry = dict(key=key, version="v.123-456", sha256="a"*64, size=minimum)
+            raw = json.dumps(entry).encode()
+            proof = dict(captured_at=captured, receipt_sha256=hashlib.sha256(raw).hexdigest())
+            self.assertEqual(_check_receipt(raw, kind, proof), entry["sha256"])
+            with self.assertRaises(ValueError):
+                _check_receipt(raw, kind, dict(proof, captured_at=captured + 1))
+            with self.assertRaises(ValueError):
+                _check_receipt(raw, kind, dict(proof, receipt_sha256="b"*64))
+            with self.assertRaises(ValueError):
+                _check_receipt(raw, "photos" if kind == "database" else "database", proof)
+            invalid = [b"{}", b'{"version":"other",' + raw[1:]]
+            for change in (dict(size=minimum-1), dict(size=maximum+1), dict(size=True),
+                           dict(key=key.replace("/v1/", "/v2/")), dict(version="null"),
+                           dict(version=""), dict(version=None), dict(version="v\n"),
+                           dict(sha256="0"*64), dict(sha256="x"*64), dict(extra=True)):
+                invalid.append(json.dumps({**entry, **change}).encode())
+            for bad in invalid:
+                # Even a matching signed hash must not admit malformed metadata.
+                with self.assertRaises(ValueError):
+                    _check_receipt(bad, kind, dict(proof, receipt_sha256=hashlib.sha256(bad).hexdigest()))
+
     def test_independent_restore_signature(self):
         import subprocess
         from tempfile import TemporaryDirectory

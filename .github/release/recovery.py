@@ -1,6 +1,7 @@
 """Host-local signed restore evidence. Never a replacement for live receiver checks."""
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import stat
@@ -52,6 +53,28 @@ def _validate(raw, commit, run, plan_hash, now):
     return data
 
 
+def _check_receipt(raw, kind, proof):
+    """Bind the signed capture time and digest to the exact vault.Receipt format."""
+    require(hashlib.sha256(raw).hexdigest() == proof["receipt_sha256"])
+    receipt = json.loads(raw)
+    fields = ["key", "version", "sha256", "size"]
+    require(type(receipt) is dict and list(receipt) == fields)
+    require(json.dumps(receipt, allow_nan=False).encode() == raw)
+    stamp = datetime.fromtimestamp(proof["captured_at"], timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    suffix, minimum, maximum = {
+        "photos": ("tcb", 469, 64 * 1024**2),
+        "database": ("gpg", 129, 33 * 1024**2),
+    }[kind]
+    require(receipt["key"] == f"encrypted/{kind}/v1/{stamp}.{suffix}")
+    version = receipt["version"]
+    require(type(version) is str and version != "null"
+            and re.fullmatch(r"[a-zA-Z0-9._~+/=-]{1,1024}", version))
+    digest = receipt["sha256"]
+    require(type(digest) is str and re.fullmatch("[0-9a-f]{64}", digest) and digest != "0"*64)
+    require(type(receipt["size"]) is int and minimum <= receipt["size"] <= maximum)
+    return digest
+
+
 def check_recovery(commit, run):
     # No caller-supplied path or issuer. The operator provisions these independently.
     for parent in (ROOT.parent, ROOT):
@@ -61,6 +84,8 @@ def check_recovery(commit, run):
     raw = _trusted(ROOT / "recovery.json").read_bytes()
     _verify(raw, _trusted(ROOT / "recovery.json.sig"), _trusted(ROOT / "recovery-signers"))
     data = _validate(raw, commit, run, hashlib.sha256(plan).hexdigest(), time.time())
+    digests = set()
     for kind in ("database", "photos"):
         receipt = _trusted(ROOT / (kind + ".receipt")).read_bytes()
-        require(hashlib.sha256(receipt).hexdigest() == data[kind]["receipt_sha256"])
+        digests.add(_check_receipt(receipt, kind, data[kind]))
+    require(len(digests) == 2)
