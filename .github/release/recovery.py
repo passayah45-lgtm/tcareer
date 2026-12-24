@@ -1,0 +1,66 @@
+"""Host-local signed restore evidence. Never a replacement for live receiver checks."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+
+from guard import REPO, require
+
+ROOT = Path("/etc/tcareer-release")
+NAMESPACE = "tcareer-restore-v1"
+
+
+def _trusted(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1)
+    require(not info.st_mode & 0o022 and 0 < info.st_size <= 8192)
+    return path
+
+
+def _verify(raw, signature, signers):
+    verified = subprocess.run(
+        ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", "recovery",
+         "-n", NAMESPACE, "-s", str(signature)], input=raw, capture_output=True,
+        timeout=5, env={"LANG": "C", "PATH": "/usr/bin:/bin"})
+    require(verified.returncode == 0)
+
+
+def _validate(raw, commit, run, plan_hash, now):
+    data = json.loads(raw)
+    # Canonical encoding also rejects duplicate keys and ambiguous timestamps.
+    require(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode() == raw)
+    flags = {"isolated_database", "isolated_media", "independent_storage",
+             "indexes_valid", "ledger_match", "rollback_rehearsed", "teardown_complete"}
+    require(set(data) == flags | {"scope", "repository", "commit", "run", "plan_sha256",
+                                  "database", "photos", "completed_at"})
+    require(all(data[k] is True for k in flags))
+    require(data["scope"] == NAMESPACE and data["repository"] == REPO)
+    require(data["commit"] == commit and data["run"] == run and data["plan_sha256"] == plan_hash)
+    end = data["completed_at"]
+    require(type(end) is int and 0 <= now - end < 3600)
+    for kind, ttl in (("database", 3600), ("photos", 14400)):
+        proof = data[kind]
+        require(set(proof) == {"captured_at", "receipt_sha256"})
+        captured = proof["captured_at"]
+        require(type(captured) is int and captured <= end and 0 <= now - captured < ttl)
+        digest = proof["receipt_sha256"]
+        require(isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) and digest != "0"*64)
+    require(data["database"]["receipt_sha256"] != data["photos"]["receipt_sha256"])
+    return data
+
+
+def check_recovery(commit, run):
+    # No caller-supplied path or issuer. The operator provisions these independently.
+    for parent in (ROOT.parent, ROOT):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    plan = _trusted(ROOT / "approved-plan.json").read_bytes()
+    raw = _trusted(ROOT / "recovery.json").read_bytes()
+    _verify(raw, _trusted(ROOT / "recovery.json.sig"), _trusted(ROOT / "recovery-signers"))
+    data = _validate(raw, commit, run, hashlib.sha256(plan).hexdigest(), time.time())
+    for kind in ("database", "photos"):
+        receipt = _trusted(ROOT / (kind + ".receipt")).read_bytes()
+        require(hashlib.sha256(receipt).hexdigest() == data[kind]["receipt_sha256"])

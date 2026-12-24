@@ -74,3 +74,20 @@ same local recovery, hold, rollback and live health checks as above. Do not turn
 an observed workflow success into a command, run repository code on the VPS or
 install an Actions runner on the shared host. Reject missing or rate-limited
 evidence. No production access is granted by this observer.
+
+Optional read-only evidence check: `observe.py --recovery RUN_ID` checks the
+same completed run, then independently verifies a private, host-local OpenSSH
+signature and SHA-256 bindings. It is not a pre-switch authorization.
+The non-root observer must not control any file in /etc/tcareer-release.
+An operator pins one dedicated recovery public key in recovery-signers
+(principal recovery, namespace tcareer-restore-v1), never the release key.
+Keep its private counterpart outside GitHub, S3 and the application host.
+Only an independently verified recovery process may sign recovery.json
+(sorted compact JSON, no newline; schema in test_restore_evidence). Place
+recovery.json.sig alongside approved-plan.json, database.receipt and
+photos.receipt. The plan must include the image digests and rollback scope;
+receipts must identify exact object versions and ciphertext hashes. Keep all
+files root-owned and private to the verifier. Never publish these files.
+The check accepts database captures under one hour old and photo captures
+under four hours old. It cannot prove the signer performed a restore. Retain
+the actual isolated tests, live capture comparison and replay ledger.

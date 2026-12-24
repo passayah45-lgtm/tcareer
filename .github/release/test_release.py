@@ -136,6 +136,60 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             observe("42/../../", self.fail, now)
 
+    def test_restore_evidence(self):
+        import json
+        from recovery import _validate, NAMESPACE
+
+        data = dict(scope=NAMESPACE, repository=REPO, commit=SHA, run="42", plan_sha256="e"*64,
+                    database=dict(captured_at=9900, receipt_sha256="a"*64),
+                    photos=dict(captured_at=9000, receipt_sha256="b"*64), completed_at=9990,
+                    isolated_database=True, isolated_media=True, ledger_match=True, indexes_valid=True,
+                    independent_storage=True, rollback_rehearsed=True, teardown_complete=True)
+
+        def check_data(value):
+            _validate(json.dumps(value, sort_keys=True, separators=(",", ":")).encode(),
+                      SHA, "42", "e"*64, 10000)
+
+        check_data(data)
+        for obj, field, bad in (
+            (data, "run", "43"), (data, "commit", "b"*40), (data, "plan_sha256", "c"*64),
+            (data, "completed_at", 10001), (data, "completed_at", True),
+            (data["database"], "captured_at", 6400), (data["photos"], "captured_at", -4400),
+            (data["photos"], "captured_at", 9991), (data["photos"], "receipt_sha256", "a"*64),
+            (data, "isolated_media", 1), (data, "rollback_rehearsed", False),
+            (data, "independent_storage", False), (data, "teardown_complete", False),
+        ):
+            original = obj[field]
+            obj[field] = bad
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_data(data)
+            obj[field] = original
+
+    def test_independent_restore_signature(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from recovery import _verify, NAMESPACE
+
+        with TemporaryDirectory() as tmp:
+            key = Path(tmp) / "synthetic"
+            signers = Path(tmp) / "signers"
+            evidence = Path(tmp) / "test"
+            signature = Path(tmp) / "test.sig"
+            evidence.write_bytes(b"synthetic")
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
+                           check=True, capture_output=True)
+            pub = key.with_suffix(".pub").read_text()
+            signers.write_text("recovery " + pub)
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", NAMESPACE, "-f", str(key),
+                            str(evidence)], check=True, capture_output=True)
+            _verify(evidence.read_bytes(), signature, signers)
+            with self.assertRaises(ValueError):
+                _verify(b"changed", signature, signers)
+            signers.write_text("release " + pub)
+            with self.assertRaises(ValueError):
+                _verify(evidence.read_bytes(), signature, signers)
+
     def test_no_false_success(self):
         import json
         request = manifest(ENV)

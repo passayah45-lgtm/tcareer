@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timezone
 
 from guard import REPO, check_production, check_push, require
+from recovery import check_recovery
 
 REPO_ID = 1298468496
 OWNER_ID = 230819386
@@ -64,6 +65,11 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--head"]:
             print("PROTECTED_HEAD_ONLY", protected_head(github))
+        elif len(sys.argv) == 3 and sys.argv[1] == "--recovery":
+            sha = observe(sys.argv[2])
+            check_recovery(sha, sys.argv[2])
+            require(protected_head(github) == sha)
+            print("RECOVERY_EVIDENCE_ONLY", sha)
         else:
             require(len(sys.argv) == 2)
             print("OBSERVED_ONLY", observe(sys.argv[1]))
