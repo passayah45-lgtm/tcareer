@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GoogleRole } from "@/lib/api/auth.api";
+import { FieldMark } from "@/components/shared/FieldMark";
 import { RegistrationIcon, registrationRoles } from "../RegistrationRoles";
 import styles from "../auth.module.css";
 
@@ -22,12 +23,12 @@ export function GoogleRoleDialog({ busy, error, onCancel, onContinue }: {
   return (
     <dialog ref={dialog} className={styles.join} aria-labelledby="join-title"
       onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
-      <h2 id="join-title">I am joining as:</h2>
       <form aria-busy={busy} onSubmit={event => {
         event.preventDefault();
         if (choice && !busy) onContinue(choice);
       }}>
-        <fieldset className={styles.roles} disabled={busy} aria-labelledby="join-title">
+        <fieldset className={styles.roles} disabled={busy}>
+          <legend><h2 id="join-title">I am joining as:<FieldMark required /></h2></legend>
           {registrationRoles.map(role => (
             <label key={role.value}>
               <RegistrationIcon role={role} />

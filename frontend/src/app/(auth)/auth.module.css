@@ -308,7 +308,8 @@
 }
 .join::backdrop { background: rgb(9 23 52 / 62%); }
 .join h2 { font-size: 24px; line-height: 1.2; font-weight: 720; }
-.join form { display: grid; gap: 18px; margin-top: 20px; }
+.join form { display: grid; gap: 18px; margin: 0; }
+.join .roles legend { display: block; margin: 0 0 20px; }
 .join .roles { min-width: 0; grid-template-columns: 1fr; gap: 12px; }
 .join .roles label {
   display: grid;
