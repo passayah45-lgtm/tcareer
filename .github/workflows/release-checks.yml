@@ -76,7 +76,24 @@ jobs:
           trap 'docker stop "$db"' EXIT
           web=$(docker run --rm -d -p 127.0.0.1:3518:3000 -e HOSTNAME=0.0.0.0 candidate:frontend)
           trap 'docker stop "$web" "$db"' EXIT
-          curl --retry 12 --retry-connrefused --retry-delay 1 --max-time 8 -fsS "$TEST_LOCAL_ORIGIN/login" -o /dev/null
+          # Docker can accept the host connection before Node starts listening.
+          docker exec "$web" node -e '
+            const {setTimeout: delay} = require("node:timers/promises");
+            (async () => {
+              for (let i = 0; i < 20; i++) {
+                const response = await fetch("http://127.0.0.1:3000/login", {
+                  redirect: "manual", signal: AbortSignal.timeout(2000)
+                }).catch(() => null);
+                if (response) {
+                  if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("text/html"))
+                    throw Error("Unexpected login response: " + response.status);
+                  return;
+                }
+                await delay(1000);
+              }
+              throw Error("Login server did not become ready");
+            })();'
+          curl --max-time 8 -fsS "$TEST_LOCAL_ORIGIN/login" -o /dev/null
           for attempt in {1..30}; do
             docker exec "$db" pg_isready -h 127.0.0.1 -U tcareer_test_user -d tcareer_test && break
             sleep 1
