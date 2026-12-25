@@ -178,6 +178,22 @@ class Notification(BaseModel):
             self.save(update_fields=["is_read", "read_at"])
 
 
+class FounderRegistrationChoice(models.Model):
+    """Only filters already authorized registration mail. Never an access grant."""
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    role = models.CharField(max_length=16)
+    enabled = models.BooleanField(default=False)
+    scope = models.CharField(max_length=64, editable=False)
+    revision = models.UUIDField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "role"], name="unique_founder_registration_role"),
+            models.CheckConstraint(condition=models.Q(role__in=["student", "instructor", "recruiter"]),
+                                   name="founder_registration_role"),
+        ]
+
+
 class NotificationPreference(BaseModel):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

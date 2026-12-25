@@ -4,6 +4,7 @@ import {useSearchParams} from "next/navigation";
 import {useState,type ReactNode} from "react";
 import {ArrowRight,BookOpen,Building2,ChevronRight,Clock3,GraduationCap,Inbox,RefreshCw,Search,ShieldCheck,Users} from "lucide-react";
 import {useWorkspaceDirectory} from "@/lib/auth/workspaces";
+import api from "@/lib/api/client";
 import {Failure,Pager,titleCase} from "@/components/english/Shell";
 import {useData} from "@/components/english/StudyData";
 import {FieldMark,RequiredFieldsKey} from "@/components/shared/FieldMark";
@@ -19,6 +20,7 @@ const founderGroups:Record<string,string>={alert_failures:"Founder alert failure
 const groups:Record<string,string>={...founderGroups,users:"Registered users",learners:"Active learners",instructors:"Instructors",teachers:"Language teachers",recruiters:"Recruiters",organizations:"Organizations",courses:"Published courses",pending:"Pending organizations",enforced:"Platform suspensions",voluntary:"Voluntary pauses",unknown:"Unclassified suspensions",inactive:"Inactive accounts",protected:"Protected accounts"};
 type Customers={learners:number;instructors:number;recruiters:number;organizations:number;today:number;week:number;month:number;english_learners:number;completed:number};
 type Founder={customers?:Customers|null;alert_failures:number;students:number;active:number;unverified:number;today:number;week:number;month:number;english_learners:number;english_teachers:number;trials:number;completed:number;incidents:number;pending_accounts?:number;pending_instructors?:number;backup:string;snapshot:string|null;free:number|null;total:number|null;
+ registration_alerts?:RegistrationAlerts|null;
  verified_instructors?:number;published_offers?:number|null;free_trials?:number;paid_trials?:number;upcoming?:number};
 type Totals={founder?:Founder|null;registered:number;learners:number;instructors:number;teachers:number;recruiters:number;organizations:number;courses:number;joined:number;previous:number;submissions:number;prior:number;days:number;failed:number;exceptions:number;inactive:number;protected:number|null;pending:number;enforced:number;voluntary:number;unknown:number;events:{action:string;created_at:string;target_type:string}[];as_of:string};
 function Row({label,value,detail,href,warn}:{label:string;value?:ReactNode;detail?:string;href?:string;warn?:boolean}){
@@ -41,7 +43,45 @@ function Staff({security}:{security:boolean}){
  <Row label="Outstanding access reviews" value={d.reviews} href={staffUrl("requests","&queue=pending_reviews")}/>
  <small className={s.sub}>Staff snapshot · {stamp(d.as_of)}</small></section>;
 }
-function FounderSummary({data:f,inactive,activity}:{data:Founder;inactive:number;activity:ReactNode}){
+const registrationRoles={student:"Students",instructor:"Instructors",recruiter:"Organisations"};
+type Choice={role:keyof typeof registrationRoles;enabled:boolean;version:string};
+type RegistrationAlerts={choices:Choice[];history:{accepted:number;failed:number;pending:number;cancelled:number;last_sent:string|null}};
+function RegistrationMail({data,refresh}:{data:RegistrationAlerts;refresh:()=>Promise<unknown>}){
+ const [saving,setSaving]=useState<Choice["role"]|null>(null);
+ const [error,setError]=useState(false);
+ const [status,setStatus]=useState("");
+ async function toggle(choice:Choice){
+  setSaving(choice.role);
+  setError(false);
+  setStatus("Saving...");
+  try{
+   await api.put("/platform/management/registration-alerts/",{role:choice.role,version:choice.version,enabled:!choice.enabled});
+   await refresh();
+   setStatus(registrationRoles[choice.role]+(choice.enabled?": emails paused.":": emails enabled."));
+  }catch{
+   setStatus("");
+   setError(true);
+   await refresh().catch(()=>undefined);
+  }finally{setSaving(null);}
+ }
+ const h=data.history;
+ return <section className={s.block}>
+  <h2><Inbox size={17}/>Registration emails</h2>
+  {data.choices.map(choice=><label key={choice.role} className={s.row}>
+   <span>{registrationRoles[choice.role]}</span>
+   <input className="ml-auto h-5 w-5 accent-blue-700" type="checkbox" checked={choice.enabled}
+    disabled={saving!==null} onChange={()=>void toggle(choice)}/>
+  </label>)}
+  {error?<p role="alert" className={s.warn}>Change not confirmed. Check the latest settings before trying again.</p>
+    :<p role="status">{status}</p>}
+  <small className={s.sub}>Last 7 days</small>
+  <Row label="Accepted by mail server" value={h.accepted} detail={h.last_sent?stamp(h.last_sent):undefined}/>
+  <Row label="Pending" value={h.pending}/>
+  <Row label="Failed" value={h.failed} warn/>
+  <Row label="Cancelled" value={h.cancelled}/>
+ </section>;
+}
+function FounderSummary({data:f,inactive,activity,refresh}:{data:Founder;inactive:number;activity:ReactNode;refresh:()=>Promise<unknown>}){
  const gib=(bytes:number)=>(bytes/1024**3).toLocaleString(undefined,{maximumFractionDigits:1});
  return <div className={s.columns}>
  {f.customers && <section className={s.block}><h2><Users size={17}/>Customer registrations</h2>
@@ -56,6 +96,7 @@ function FounderSummary({data:f,inactive,activity}:{data:Founder;inactive:number
  <Row label="English learners" value={f.customers.english_learners}/>
  <Row label="Completed English trials" value={f.customers.completed}/>
  </section>}
+ {f.registration_alerts&&<RegistrationMail data={f.registration_alerts} refresh={refresh}/>}
  <section className={s.block}><h2><Users size={17}/>Accounts &amp; registrations</h2>
  <div className={s.window}>
  {(["today","week","month"] as const).map((k,i)=><Link key={k} href={records(k)}><span>{["Today","This week","This month"][i]}</span><strong>{f[k]}</strong></Link>)}
@@ -104,7 +145,7 @@ function Overview({security}:{security:boolean}){
  <header className={s.heading}><div><h1>{security?"Trust & security":"Executive overview"}</h1><p>{preview?"Local preview · Test accounts":"Platform snapshot"} · {stamp(d.as_of)}</p></div>
  <div className={s.line} role="group" aria-label="Activity period">{[7,30,90].map(n=><button key={n} aria-pressed={days===n} onClick={()=>set(n)}>{n} days</button>)}<button title="Refresh platform figures" aria-label="Refresh platform figures" disabled={query.isFetching} onClick={()=>void query.refetch()}><RefreshCw size={16}/></button></div></header>
  {!security&&<div className={s.grid}>{([["users",d.registered,Users],[d.founder?"students":"learners",d.founder?.students??d.learners,GraduationCap],["organizations",d.organizations,Building2],[d.founder?"instructors":"courses",d.founder?d.instructors:d.courses,BookOpen]] as const).map(([key,n,Icon])=><Link key={key} className={s.metric} href={records(key)}><span><Icon size={17}/>{groups[key]}</span><strong>{n.toLocaleString()}</strong></Link>)}</div>}
- {!security&&d.founder&&<FounderSummary data={d.founder} inactive={d.inactive} activity={<section className={s.block}>
+ {!security&&d.founder&&<FounderSummary data={d.founder} inactive={d.inactive} refresh={()=>query.refetch({throwOnError:true})} activity={<section className={s.block}>
  <h2><Clock3 size={17}/>Recent audit activity</h2>
  {d.events.map((e,i)=><Row key={i} label={titleCase(e.action.replaceAll("."," "))} detail={stamp(e.created_at)} href={"/platform/audit?action="+encodeURIComponent(e.action)}/>)}
  {!d.events.length&&<p className="py-3">No events recorded in this period.</p>}

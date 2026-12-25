@@ -1,17 +1,21 @@
 """Transactional operator mail. Never persist the configured destination in the outbox."""
 import logging
 from datetime import timedelta, timezone as utc
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core import mail
 from django.db import transaction
+from django.db.models import Count, Max, Q
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.audit.models import AuditLog
 from apps.users.models import User
+from common.audit import AuditService
 from common.founder_operations import authorized, controlled_accounts, readiness
-from .models import EmailDelivery
+from .models import EmailDelivery, FounderRegistrationChoice
 
 logger = logging.getLogger(__name__)
 ROLES = {"student": "student", "instructor": "instructor", "recruiter": "organisation"}
@@ -45,19 +49,85 @@ def dispatch(pk):
         logger.warning("founder_alert_queue_unavailable")
 
 
-def enqueue(actor, key, subject, message, route):
+def enqueue(actor, key, subject, message, route, *, choice=None):
+    metadata = {"route": route, "bound_email": binding(actor)}
+    if choice:
+        metadata.update(role=choice.role, revision=str(choice.revision))
     entry, created = EmailDelivery.objects.get_or_create(operator_event=key, defaults={
         "recipient": actor, "recipient_email": "", "template_key": "founder_alert",
         "subject": "T-Career | " + subject, "body": message,
-        "metadata": {"route": route, "bound_email": binding(actor)},
+        "metadata": metadata,
     })
     if created:
         transaction.on_commit(lambda: dispatch(entry.pk))
 
 
 def binding(actor):
-    from django.utils.crypto import salted_hmac
     return salted_hmac("founder-alert", actor.email.casefold(), algorithm="sha256").hexdigest()
+
+
+def registration_scope(actor, internal):
+    # The roster excludes controlled accounts. It cannot authorize an operator.
+    if not actor or actor.role != "super_admin" or not internal or actor.pk not in internal:
+        return None
+    data = [str(actor.pk), binding(actor), *sorted(map(str, internal))]
+    return salted_hmac("founder-registration-v1", ":".join(data), algorithm="sha256").hexdigest()
+
+
+def version(scope, role, choice):
+    value = f"{scope}:{role}:{choice.revision if choice else 'new'}"
+    return salted_hmac("founder-registration-edit", value, algorithm="sha256").hexdigest()
+
+
+def registration_status(user, now):
+    actor = recipient()
+    scope = registration_scope(actor, controlled_accounts())
+    if not scope or actor.pk != user.pk:
+        return None
+    rows = {row.role: row for row in FounderRegistrationChoice.objects.filter(owner=actor)}
+    choices = []
+    for role in ROLES:
+        choice = rows.get(role)
+        choices.append(dict(role=role, enabled=bool(choice and choice.scope == scope and choice.enabled),
+                            version=version(scope, role, choice)))
+    history = EmailDelivery.objects.filter(
+        recipient=actor, operator_event__startswith="registration:",
+        created_at__range=(now - timedelta(days=7), now),
+    ).aggregate(
+        accepted=Count("pk", filter=Q(status="sent")),
+        pending=Count("pk", filter=Q(status__in=["pending", "retrying"])),
+        failed=Count("pk", filter=Q(status="failed")),
+        cancelled=Count("pk", filter=Q(status="cancelled")),
+        last_sent=Max("sent_at", filter=Q(status="sent")),
+    )
+    return dict(history=history, choices=choices)
+
+
+@transaction.atomic
+def change_registration(user, data):
+    # Serialize first use as well as later edits. The UI cannot choose a recipient.
+    locked = User.objects.select_for_update().filter(pk=user.pk).first()
+    actor = recipient()
+    scope = registration_scope(actor, controlled_accounts())
+    if not locked or not scope or actor.pk != locked.pk:
+        raise PermissionDenied()
+    if (type(data) is not dict or set(data) != {"role", "enabled", "version"}
+            or not isinstance(data["role"], str) or data["role"] not in ROLES
+            or type(data["enabled"]) is not bool or not isinstance(data["version"], str)):
+        raise ValidationError("Invalid registration preference.")
+    role = data["role"]
+    choice = FounderRegistrationChoice.objects.select_for_update().filter(owner=actor, role=role).first()
+    if not constant_time_compare(data["version"], version(scope, role, choice)):
+        raise ValidationError("Registration settings changed. Refresh and try again.")
+    previous = bool(choice and choice.scope == scope and choice.enabled)
+    if previous == data["enabled"]:
+        return
+    if choice is None:
+        choice = FounderRegistrationChoice(owner=actor, role=role)
+    choice.scope, choice.enabled, choice.revision = scope, data["enabled"], uuid4()
+    choice.save()
+    AuditService.required(actor=actor, target=choice, action="founder.registration." + role,
+                          previous=previous, result=choice.enabled, source="founder registration preferences")
 
 
 def registration(account, method):
@@ -65,9 +135,15 @@ def registration(account, method):
         return
     actor = recipient()
     internal = controlled_accounts() if actor else None
-    if internal and actor.pk in internal and account.pk not in internal:
+    scope = registration_scope(actor, internal)
+    if not scope or account.pk in internal:
+        return
+    choice = FounderRegistrationChoice.objects.filter(
+        owner=actor, scope=scope, role=account.role, enabled=True).first()
+    if choice:
         enqueue(actor, "registration:" + str(account.pk), "New " + ROLES[account.role] + " account",
-                f"Registration via {method} at {account.created_at.astimezone(utc.utc):%Y-%m-%d %H:%M UTC}.", "")
+                f"Registration via {method} at {account.created_at.astimezone(utc.utc):%Y-%m-%d %H:%M UTC}.",
+                "", choice=choice)
 
 
 def monitor():
@@ -100,12 +176,18 @@ def allowed(entry):
         return False
     if entry.operator_event.startswith("registration:"):
         internal = controlled_accounts()
+        scope = registration_scope(actor, internal)
+        role = entry.metadata.get("role")
+        if not scope or not isinstance(role, str) or role not in ROLES:
+            return False
         try:
             subject = UUID(entry.operator_event.partition(":")[2])
+            revision = UUID(str(entry.metadata.get("revision")))
         except ValueError:
             return False
-        return bool(internal and actor.pk in internal and subject not in internal
-                    and User.objects.filter(pk=subject, role__in=ROLES).exists())
+        return (subject not in internal and User.objects.filter(pk=subject, role=role).exists()
+                and FounderRegistrationChoice.objects.filter(
+                    owner=actor, scope=scope, role=role, revision=revision, enabled=True).exists())
     return True
 
 
