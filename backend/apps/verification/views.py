@@ -40,6 +40,7 @@ from .services import (
     reject_verification,
     reinstate_subject,
     request_more_information,
+    request_instructor_review,
     submit_for_review,
     suspend_subject,
     upload_verification_document,
@@ -145,6 +146,16 @@ def submit_verification(request):
         )
 
     data = serializer.validated_data
+    if "english_offer_id" in data:
+        try:
+            case = request_instructor_review(request.user, data["english_offer_id"], request)
+        except PermissionError:
+            return Response(
+                {"success": False, "errors": {"detail": "Check your current instructor verification status."}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response({"success": True, "data": ApplicantVerificationReceiptSerializer(case).data},
+                        status=status.HTTP_201_CREATED)
     is_staff = PermissionService.can_manage_verification(request.user)
 
     if not is_staff:
@@ -179,17 +190,16 @@ def submit_verification(request):
 @verification_api(["GET"])
 @permission_classes([IsAuthenticated])
 def my_verification_status(request):
-    # Returns the verification status for all profiles owned by the current user.
+    from apps.profiles.models import InstructorProfile
 
     result = {}
 
-    try:
-        instructor = request.user.instructor_profile
-        result["instructor"] = {
-            "status": instructor.verification_status,
-        }
-    except ObjectDoesNotExist:
-        pass
+    # Submission and staff review update a separate instance from the cached user relation.
+    instructor_status = InstructorProfile.objects.filter(user_id=request.user.pk).values_list(
+        "verification_status", flat=True,
+    ).first()
+    if instructor_status is not None:
+        result["instructor"] = {"status": instructor_status}
 
     try:
         recruiter = request.user.recruiter_profile

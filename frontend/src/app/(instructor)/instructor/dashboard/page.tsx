@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { BookOpen, CalendarDays, Languages, NotebookText } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { InstructorGuard } from "@/components/shared/InstructorGuard";
 import { getInstructorCourses } from "@/lib/api/courses.api";
+import { useWorkspaces } from "@/lib/auth/workspaces";
 import type { Course } from "@/types/course.types";
 
 const statusColors: Record<string, string> = {
@@ -17,6 +19,7 @@ export default function InstructorDashboardPage() {
 }
 
 function InstructorDashboardContent() {
+  const { data: workspaces } = useWorkspaces();
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -33,9 +36,25 @@ function InstructorDashboardContent() {
       <Navbar />
       <main className="max-w-5xl mx-auto px-4 py-8">
         <div className="mb-8">
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Instructor dashboard</h1>
-          <Link className="btn-base btn-secondary" href="/instructor/courses">My Courses</Link>
-          <p className="text-sm text-muted-foreground mt-1">Overview of your courses and activity.</p>
+          <h1 className="text-2xl md:text-3xl font-bold">Instructor dashboard</h1>
+          <nav aria-label="Instructor shortcuts" className="mt-4 flex flex-wrap gap-2">
+            {workspaces?.["Language teaching"] && (
+              <>
+                <Link className="btn-base btn-primary" href="/instructor/language-teaching">
+                  <Languages size={17} aria-hidden="true" />English teaching offer
+                </Link>
+                <Link className="btn-base btn-secondary" href="/instructor/language-teaching/availability">
+                  <CalendarDays size={17} aria-hidden="true" />Availability
+                </Link>
+                <Link className="btn-base btn-secondary" href="/instructor/language-teaching/lessons">
+                  <NotebookText size={17} aria-hidden="true" />My Lessons
+                </Link>
+              </>
+            )}
+            <Link className="btn-base btn-secondary" href="/instructor/courses">
+              <BookOpen size={17} aria-hidden="true" />My Courses
+            </Link>
+          </nav>
         </div>
         {loading ? (
           <div className="space-y-4">
@@ -78,7 +97,6 @@ function InstructorDashboardContent() {
               {courses.length === 0 ? (
                 <div className="border border-border rounded-xl p-10 text-center bg-card">
                   <p className="font-semibold mb-1">No courses yet</p>
-                  <p className="text-sm text-muted-foreground mb-4">Create your first course to start teaching.</p>
                   <Link href="/instructor/courses/new" className="inline-flex items-center h-9 px-4 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary-600 transition-colors">Create your first course</Link>
                 </div>
               ) : (

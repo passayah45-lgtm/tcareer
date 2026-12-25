@@ -5,7 +5,7 @@ import {FieldMark, RequiredFieldsKey} from "@/components/shared/FieldMark";
 import {InboxLink} from "./ChatActions";
 import {useEffect,useId,useRef,useState} from "react";
 import Link from "next/link";
-import {useQuery} from "@tanstack/react-query";
+import {useMutation,useQuery} from "@tanstack/react-query";
 import {BookOpenCheck, BriefcaseBusiness, ClipboardCheck, Clock3, Coins, Eye, GraduationCap, RefreshCw, UserRound} from "lucide-react";
 import {useAuthStore} from "@/stores/auth.store";
 import * as api from "@/lib/api/english.api";
@@ -35,8 +35,36 @@ function applicationGuidance(offer:api.OwnerOffer|null){
     default: return "Complete your profile, opt in to discovery, and submit your application.";
   }
 }
+function InstructorVerification({offerId,disabled}:{offerId:string;disabled:boolean}){
+  const id=useAuthStore(s=>s.user?.id);
+  const progress=useQuery({queryKey:["instructor-verification",id,offerId],queryFn:api.instructorProgress,...queryPolicy});
+  const submission=useMutation({
+    mutationFn:()=>api.requestInstructorReview(offerId),retry:false,
+    onSettled:async()=>{await progress.refetch();},
+  });
+  const labels:Record<string,string>={
+    pending:"Not yet requested",submitted:"Submitted for review",under_review:"Under review",
+    verified:"Verified",more_info_required:"More information required. Contact support.",
+    rejected:"Not approved. Contact support.",suspended:"Suspended. Contact support.",
+  };
+  const state=progress.isError?undefined:progress.data;
+  const pending=state==="pending";
+  const busy=progress.isFetching||submission.isPending;
+  const message=progress.isPending?"Checking status...":submission.isPending?"Requesting review...":
+    state&&Object.hasOwn(labels,state)?labels[state]:"Status unavailable";
+  return <div className="mt-3 border-t pt-3">
+    <p role="status"><strong>Instructor verification:</strong> {message}</p>
+    {submission.isError&&pending&&<p role="alert">Request not confirmed. Check your status before trying again.</p>}
+    <div className="mt-2 flex flex-wrap items-center gap-3">
+      {pending&&<button type="button" className={button} disabled={disabled||busy}
+        onClick={()=>submission.mutate()}><ClipboardCheck size={18} aria-hidden="true"/>Request instructor verification</button>}
+      <button type="button" className={textLink+" inline-flex min-h-11 items-center gap-2"} disabled={busy}
+        onClick={()=>void progress.refetch()}><RefreshCw size={16} aria-hidden="true"/>Check verification status</button>
+    </div>
+  </div>;
+}
 function Editor({current,opts}:{current:api.OwnerOffer|null;opts:api.Options}){
-  const {apiRoot,name,framework}=useProgramme();
+  const {apiRoot,name,framework,english}=useProgramme();
   const blank:api.Draft={display_name:"",biography:"",qualifications:"",experience_years:0,levels:[],specializations:[],exam_codes:[],
     price:"0",currency:opts.currencies.includes("USD")?"USD":opts.currencies[0]??"",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,trial_minutes:30,opted_in:false};
   const [record,recordSet]=useState(current),[draft,set]=useState<api.Draft>(current??blank),[busy,setBusy]=useState(false),
@@ -84,7 +112,9 @@ function Editor({current,opts}:{current:api.OwnerOffer|null;opts:api.Options}){
         {corrections.deadline&&<p>Requested by: <time dateTime={corrections.deadline}>{corrections.deadline}</time></p>}
         <a className={textLink} href="#offer-public-name">Edit application</a></div>}
       {published&&record?.visible_to_learners&&<p>Saving changes will hide your teaching profile from learners until our team approves the changes.</p>}
-      <Link className={textLink+" inline-block py-2"} href="/settings/notifications#email-delivery-history" scroll={false}>Email delivery history</Link></div></section>
+      <Link className={textLink+" inline-block py-2"} href="/settings/notifications#email-delivery-history" scroll={false}>Email delivery history</Link>
+      {english&&record?.application_status==="received"&&<InstructorVerification key={record.id} offerId={record.id} disabled={dirty||busy}/>}
+    </div></section>
     <div className={s.columns}>
     <fieldset className={s.group} disabled={busy}><legend><UserRound/>Public teaching profile</legend>
       <label><span>Public teaching name<FieldMark required={true}/></span><input id="offer-public-name" className={input} required maxLength={80} {...fieldProps("display_name")} value={draft.display_name} onChange={e=>change("display_name",e.target.value)}/></label>

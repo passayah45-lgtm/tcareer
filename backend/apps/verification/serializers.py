@@ -140,8 +140,19 @@ class StaffReinstateSerializer(serializers.Serializer):
 
 class SubmitVerificationSerializer(serializers.Serializer):
     subject_type = serializers.ChoiceField(choices=SubjectType.choices, error_messages={"invalid_choice": "Choose a valid profile type."})
-    subject_id = serializers.UUIDField(error_messages={"invalid": "Select your profile again."})
+    subject_id = serializers.UUIDField(required=False, error_messages={"invalid": "Select your profile again."})
+    english_offer_id = serializers.UUIDField(required=False, write_only=True)
     applicant_notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if "english_offer_id" in attrs:
+            if attrs["subject_type"] != SubjectType.INSTRUCTOR or set(self.initial_data) != {
+                "subject_type", "english_offer_id"
+            }:
+                raise serializers.ValidationError("Select only your submitted English offer.")
+        elif "subject_id" not in attrs:
+            raise serializers.ValidationError({"subject_id": "Select your profile again."})
+        return attrs
 
 
 class VerificationActionSerializer(serializers.ModelSerializer):
