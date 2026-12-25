@@ -7,11 +7,28 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 from django.db.models import Count, Q
 from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
 
 from apps.notifications.founder import recipient, registration_status
 from apps.notifications.models import EmailDelivery
 from common.controller_conflicts import controlled_accounts
 from common.core_security import held
+
+JOB = "founder-operational-alerts"
+TASK = "tasks.email.check_founder_alerts"
+
+
+def scheduler_recent(now):
+    # Beat records a dispatch, not worker execution or inbox receipt.
+    jobs = PeriodicTask.objects.filter(enabled=True, task=TASK)
+    expected = Q(
+        name=JOB, one_off=False, interval__every=300, interval__period="seconds",
+        crontab__isnull=True, solar__isnull=True, clocked__isnull=True,
+        start_time__isnull=True, expires__isnull=True, args="[]", kwargs="{}",
+        last_run_at__range=(now - timedelta(minutes=15), now), total_run_count__gt=0,
+    )
+    counts = jobs.aggregate(active=Count("pk"), recent=Count("pk", filter=expected))
+    return counts["active"] == counts["recent"] == 1
 
 
 def inspect_alerts():
@@ -21,7 +38,7 @@ def inspect_alerts():
     roster = controlled_accounts()
     actor = recipient() if configured and roster and not on_hold else None
     status = registration_status(actor, now) if actor else None
-    schedule = settings.CELERY_BEAT_SCHEDULE.get("founder-operational-alerts", {})
+    schedule = settings.CELERY_BEAT_SCHEDULE.get(JOB, {})
     smtp = bool(
         settings.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend"
         and settings.EMAIL_HOST == "smtp.gmail.com" and settings.EMAIL_PORT == 587
@@ -44,8 +61,10 @@ def inspect_alerts():
         "roster_matches": bool(roster),
         "registration_preferences_accessible": status is not None,
         "smtp_settings_present": smtp,
-        "scheduler_configured": schedule.get("task") == "tasks.email.check_founder_alerts"
-        and schedule.get("schedule") == 300 and not settings.CELERY_TASK_ALWAYS_EAGER,
+        "scheduler_configured": schedule.get("task") == TASK and schedule.get("schedule") == 300
+        and settings.CELERY_BEAT_SCHEDULER == "django_celery_beat.schedulers:DatabaseScheduler"
+        and "tasks.email" in settings.CELERY_IMPORTS and not settings.CELERY_TASK_ALWAYS_EAGER,
+        "single_recent_beat_dispatch": scheduler_recent(now),
         "queue_clear_of_failures": not (queue["failed"] or queue["stalled"]),
     }
     return {"checks": checks, "opt_ins": choices, "registration_queue": queue,

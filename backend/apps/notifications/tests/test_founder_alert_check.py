@@ -9,6 +9,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.notifications.founder import change_registration, registration_status
 from apps.notifications.models import EmailDelivery
@@ -33,9 +34,16 @@ def owner(settings):
     settings.EMAIL_HOST_USER, settings.EMAIL_HOST_PASSWORD = "sender@example.test", "synthetic-only"
     settings.FRONTEND_URL = "https://tcareerjobs.com"
     settings.CELERY_TASK_ALWAYS_EAGER = False
+    settings.CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+    settings.CELERY_IMPORTS = ("tasks.email",)
     settings.CELERY_BEAT_SCHEDULE = {
         "founder-operational-alerts": {"task": "tasks.email.check_founder_alerts", "schedule": 300.0},
     }
+    PeriodicTask.objects.create(
+        name="founder-operational-alerts", task="tasks.email.check_founder_alerts",
+        interval=IntervalSchedule.objects.create(every=300, period="seconds"),
+        last_run_at=timezone.now() - timedelta(minutes=4), total_run_count=1,
+    )
     return user
 
 
@@ -74,6 +82,8 @@ def test_reports_opt_ins_without_tokens_or_addresses(owner, settings):
     ("EMAIL_USE_TLS", False, "smtp_settings_present"),
     ("EMAIL_BACKEND", "django.core.mail.backends.locmem.EmailBackend", "smtp_settings_present"),
     ("CELERY_BEAT_SCHEDULE", {}, "scheduler_configured"),
+    ("CELERY_BEAT_SCHEDULER", "other", "scheduler_configured"),
+    ("CELERY_IMPORTS", (), "scheduler_configured"),
     ("CELERY_TASK_ALWAYS_EAGER", True, "scheduler_configured"),
 ])
 def test_missing_controls_block_inspection(owner, settings, setting, value, check):
@@ -82,6 +92,28 @@ def test_missing_controls_block_inspection(owner, settings, setting, value, chec
     assert result["checks"][check] is False
     if not result["checks"]["roster_matches"] or setting == "CORE_PRIVILEGE_HOLD":
         assert result["opt_ins"] is None
+
+
+@pytest.mark.parametrize("problem", ["missing", "disabled", "duplicate", "late", "future", "never", "wrong_interval"])
+def test_settings_alone_do_not_prove_scheduling(owner, problem):
+    jobs = PeriodicTask.objects.filter(name="founder-operational-alerts")
+    if problem == "missing":
+        jobs.delete()
+    elif problem == "disabled":
+        jobs.update(enabled=False)
+    elif problem == "duplicate":
+        job = jobs.get()
+        PeriodicTask.objects.create(name="unexpected", task=job.task, interval=job.interval)
+    elif problem in ("late", "future"):
+        jobs.update(last_run_at=timezone.now() + timedelta(minutes=-16 if problem == "late" else 1))
+    elif problem == "never":
+        jobs.update(total_run_count=0)
+    else:
+        jobs.update(interval=IntervalSchedule.objects.create(every=300, period="minutes"))
+    result = inspect(blocked=True)
+    assert result["checks"]["scheduler_configured"]
+    assert not result["checks"]["single_recent_beat_dispatch"]
+    assert not result["delivery_verified"]
 
 
 def test_uncertain_and_stalled_deliveries_are_not_retried(owner):
