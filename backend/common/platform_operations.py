@@ -233,7 +233,7 @@ def platform_operations(request):
             "description": "Pending, failed, and retrying email deliveries.",
             "items": [
                 _email_item(delivery)
-                for delivery in EmailDelivery.objects.select_related("recipient")
+                for delivery in EmailDelivery.objects.filter(operator_event__isnull=True).select_related("recipient")
                 .filter(status__in=email_attention_statuses)
                 .order_by("status", "created_at")[:limit]
             ],
@@ -252,7 +252,7 @@ def platform_operations(request):
         "pending_organizations": Organization.objects.filter(status=OrganizationStatus.PENDING).count(),
         "published_courses": Course.objects.filter(status=CourseStatus.PUBLISHED, deleted_at__isnull=True).count(),
         "pending_verifications": VerificationRequest.objects.filter(status__in=pending_verification_statuses).count(),
-        "email_attention": EmailDelivery.objects.filter(status__in=email_attention_statuses).count(),
+        "email_attention": EmailDelivery.objects.filter(operator_event__isnull=True,status__in=email_attention_statuses).count(),
         "audit_events_24h": AuditLog.objects.filter(created_at__gte=timezone.now() - timedelta(hours=24)).count(),
     }
     return Response({"counts": counts, "queues": queues})
@@ -505,7 +505,7 @@ def _verification_action(request, object_id, action):
 def _email_action(request, object_id, action):
     from apps.notifications.models import EmailDelivery, EmailDeliveryService, EmailDeliveryStatus
 
-    delivery = get_object_or_404(EmailDelivery.objects.select_for_update(), id=object_id)
+    delivery = get_object_or_404(EmailDelivery.objects.select_for_update(), id=object_id, operator_event__isnull=True)
     previous = delivery.status
     if action == "retry":
         if previous in (EmailDeliveryStatus.SENT, EmailDeliveryStatus.CANCELLED):

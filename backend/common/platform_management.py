@@ -3,12 +3,45 @@ from datetime import timedelta
 from django.db.models import Count, Sum
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from rest_framework import status
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from common.openapi import success_body
 from common.permission_service import PermissionService
+
+
+@never_cache
+@extend_schema(
+    request={"application/json": {
+        "type": "object", "additionalProperties": False,
+        "required": ["role", "enabled", "version"],
+        "properties": {
+            "role": {"type": "string", "enum": ["student", "instructor", "recruiter"]},
+            "enabled": {"type": "boolean"},
+            "version": {"type": "string", "description": "Current version of this role's preference."},
+        },
+    }},
+    responses={
+        200: success_body("FounderRegistrationPreference", saved=serializers.BooleanField()),
+        400: OpenApiResponse(description="Invalid or stale preference"),
+        401: OpenApiResponse(description="Authentication required"),
+        403: OpenApiResponse(description="Not authorized to change preferences"),
+        503: OpenApiResponse(description="Audit unavailable; preference unchanged"),
+    },
+)
+@api_view(["PUT"])
+@permission_classes([IsAuthenticated])
+def founder_registration_alerts(request):
+    from apps.notifications.founder import change_registration
+    from common.audit import AuditUnavailable
+    try:
+        change_registration(request.user, request.data)
+    except AuditUnavailable:
+        return Response({"detail": "Audit unavailable. No changes saved."}, status=503)
+    return Response({"saved": True})
 
 
 def _count(model, **filters):

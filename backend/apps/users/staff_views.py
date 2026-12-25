@@ -18,10 +18,8 @@ from apps.audit.models import AuditLog
 from apps.profiles.academics import PATHS,items
 from . import governance as g
 from . import lifecycle as life
-from .staff_access import in_term
-from .staff_models import StaffRequest
 from .models import User
-from .staff_access import highest,identity,pending_invitations
+from .staff_access import IDENTITY_ORDER, highest, in_term, pending_invitations
 from .staff_models import StaffAppointment,StaffDepartment,StaffIdentityDecision
 from .staff_catalog import CAPABILITIES,TITLES
 
@@ -193,7 +191,7 @@ class Management(StaffView):
                 action=x.action,at=x.created_at,actor=x.actor.full_name if x.actor else "System",department=x.metadata.get("department"),state=x.metadata.get("result")))
         if section=="identities":
             if not highest(u):raise PermissionDenied()
-            qs=StaffIdentityDecision.objects.select_related("holder","verifier").order_by("-created_at","pk")
+            qs=StaffIdentityDecision.objects.select_related("holder","verifier").order_by(*IDENTITY_ORDER)
             if q:qs=qs.filter(holder__full_name__icontains=q)
             return page(request,qs,lambda d:dict(name=d.holder.full_name,verifier=d.verifier.full_name,
                 status=d.status,method=d.method,at=d.created_at,remarks=d.remarks,local_qa=d.local_qa))
