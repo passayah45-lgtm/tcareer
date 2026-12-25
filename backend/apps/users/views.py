@@ -7,6 +7,8 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.middleware.csrf import constant_time_compare
+from django.utils.crypto import salted_hmac
+from django.utils.decorators import method_decorator
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiResponse
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, parser_classes, permission_classes, throttle_classes
@@ -107,6 +109,7 @@ def _audit_admin_login(request, response):
         )
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 class LoginView(TokenObtainPairView):
     """
     POST /api/v1/auth/login/
@@ -128,28 +131,29 @@ class LoginView(TokenObtainPairView):
         },
     )
     def post(self, request, *args, **kwargs):
+        # DRF rolls ATOMIC_REQUESTS back on a 401. Commit only the denial evidence
+        # outside the failed transaction; never retain submitted credentials.
         try:
-            response = super().post(request, *args, **kwargs)
+            with transaction.atomic():
+                response = super().post(request, *args, **kwargs)
+                _audit_admin_login(request, response)
+                refresh = response.data.get("refresh")
+                if refresh:
+                    _set_auth_cookies(response, refresh)
+                    response.data = _without_refresh_payload(response.data)
+                return response
         except (AuthenticationFailed, InvalidToken, TokenError) as exc:
-            logger.warning(
-                "auth_login_failed",
-                extra={"email": request.data.get("email", ""), "ip": request.META.get("REMOTE_ADDR", ""), "error": exc.__class__.__name__},
-            )
+            logger.warning("auth_login_failed", extra={"error": exc.__class__.__name__})
+            identity = str(request.data.get("email", ""))[:254].strip().casefold()
             AuditService.record(
                 actor=None,
                 action="failed_login",
                 target_type="User",
-                target_id=request.data.get("email", ""),
+                target_id=salted_hmac("login-denial", identity, algorithm="sha256").hexdigest(),
                 request=request,
                 metadata={"error": exc.__class__.__name__},
             )
             raise
-        _audit_admin_login(request, response)
-        refresh = response.data.get("refresh")
-        if refresh:
-            _set_auth_cookies(response, refresh)
-            response.data = _without_refresh_payload(response.data)
-        return response
 
 
 class TokenRefreshWithUserView(TokenRefreshView):
@@ -240,6 +244,8 @@ def register(request):
             user.save(update_fields=["username"])
         verification_token = EmailVerificationToken.create_for_user(user)
         NotificationService.welcome(user)
+        from apps.notifications.founder import registration
+        registration(user, "email")
         tokens = AuthService.issue_tokens(user)
         response = Response({"user": UserSerializer(user).data, "access": tokens["access"]},
                             status=status.HTTP_201_CREATED)
@@ -308,7 +314,7 @@ def logout(request):
     summary="Authenticate with Google",
     request=GoogleAuthSerializer,
     responses={
-        200: OpenApiResponse(description="Authenticated"),
+        200: OpenApiResponse(description="Authenticated or role_required (no session issued)"),
         201: OpenApiResponse(description="Registered and authenticated"),
         400: OpenApiResponse(description="Invalid Google token"),
     },
@@ -322,16 +328,17 @@ def google_auth(request):
     POST /api/v1/auth/google/
 
     Validates a Google ID token obtained by the frontend via Google Sign-In.
-    Creates a new account if the user has not signed in before.
-
-    Expects: { "id_token": "<google_id_token>" }
+    New identities without a role must resubmit a valid credential with their choice.
     """
     serializer = GoogleAuthSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    user, created = AuthService.authenticate_google(
-        serializer.validated_data["id_token"], role=serializer.validated_data["role"],
+    result = AuthService.authenticate_google(
+        serializer.validated_data["id_token"], role=serializer.validated_data.get("role"),
     )
+    if result is None:
+        return Response({"role_required": True})
+    user, created = result
     if created:
         from apps.notifications.models import NotificationService
         NotificationService.welcome(user)

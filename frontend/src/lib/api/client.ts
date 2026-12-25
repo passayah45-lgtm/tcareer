@@ -66,9 +66,11 @@ function sessionIdentity(token: string) {
   return JSON.parse(atob(payload)) as { user_id: string; sid?: string };
 }
 
-export function signInOperation<T extends { access: string }>(work: () => Promise<T>) {
+export function signInOperation<T extends { access: string } | { role_required: true }>(work: () => Promise<T>) {
   return cookieOperation(async () => {
     const data = await work();
+    // A verified Google identity is not a session until registration completes.
+    if ("role_required" in data) return data;
     announce("in");
     setAccessToken(data.access);
     return data;
