@@ -216,12 +216,15 @@ class AuthService:
     @transaction.atomic
     def change_password(user: User, current_password: str, new_password: str) -> None:
         """Serialize with recovery, including the current credential check."""
+        from .held_enrollment import rewrap_after_password_change
+
         locked = User.objects.select_for_update().filter(pk=user.pk, is_active=True).first()
         if (not locked or not constant_time_compare(locked.password, user.password)
                 or not check_password(current_password, locked.password)):
             raise ServiceError("Current password is incorrect.")
         locked.set_password(new_password)
         locked.save(update_fields=["password"])
+        rewrap_after_password_change(locked, user.password)
         if not allows_email_reset(locked):
             # A pre-promotion link must stay spent even after privileges end.
             locked.password_reset_tokens.filter(used_at=None).update(used_at=timezone.now())

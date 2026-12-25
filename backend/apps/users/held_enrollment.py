@@ -10,7 +10,7 @@ from copy import deepcopy
 
 import jwt
 import qrcode
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.twofactor.totp import TOTP
 from cryptography.hazmat.primitives import hashes
@@ -177,6 +177,52 @@ def advance(state, rp, user, sid, now, action, password, response, code):
     return "waiting"
 
 
+def held_policy():
+    policy = getattr(settings, "HELD_MFA_POLICY", None)
+    require(held() and not getattr(settings, "FREE_PILOT", False) and isinstance(policy, dict)
+            and all(policy.get(k) for k in (
+                "owner", "created", "binding", "origin", "public_key", "issuer", "key")))
+    require(isinstance(policy["key"], bytes) and len(policy["key"]) == 32)
+    return policy
+
+
+def require_owner(user, policy):
+    require(str(user.pk) == policy["owner"] and highest(user)
+            and user.role == "super_admin" and user.is_email_verified
+            and not allows_email_reset(user) and user.created_at.isoformat() == policy["created"]
+            and not StaffIdentityDecision.objects.filter(holder=user, local_qa=False).exists())
+
+
+@sensitive_variables()
+def associated_data(user, policy, encoded_password):
+    return json.dumps([AUDIENCE, str(user.pk), policy["binding"], policy["origin"],
+                       user.email, encoded_password, policy["issuer"]]).encode()
+
+
+@sensitive_variables()
+def rewrap_after_password_change(user, previous_hash):
+    """Only inside the authenticated change transaction, with the owner row locked."""
+    require(transaction.get_connection().in_atomic_block)
+    row = HeldEnrollment.objects.select_for_update().filter(owner=user).first()
+    if not row:
+        return
+    policy = held_policy()
+    require_owner(user, policy)
+    cipher = AESGCM(policy["key"])
+    sealed = bytes(row.sealed)
+    try:
+        payload = cipher.decrypt(sealed[:12], sealed[12:], associated_data(user, policy, previous_hash))
+    except (InvalidTag, ValueError):
+        raise PermissionDenied("Enrollment unavailable.") from None
+    # Rewrap the exact bytes. This is not an issuer decision: no new step,
+    # restored codes, session transfer, extended deadline or version change.
+    nonce = secrets.token_bytes(12)
+    row.sealed = nonce + cipher.encrypt(nonce, payload, associated_data(user, policy, user.password))
+    row.save(update_fields=["sealed", "updated_at"])
+    AuditService.required(actor=user, target=user, action="owner.enroll.rewrap",
+                          source="held enrollment", metadata={"scope": AUDIENCE})
+
+
 @sensitive_variables()
 def stage(access, action, *, issuer, password="", response=None, code=""):
     """Caller supplies authenticated session and a fresh signed operation receipt.
@@ -184,11 +230,8 @@ def stage(access, action, *, issuer, password="", response=None, code=""):
     No settings are installed by default. Versioned receipts must come from an
     external monotonic issuer, never the client or a restored local database.
     """
-    policy = getattr(settings, "HELD_MFA_POLICY", None)
-    require(held() and not getattr(settings, "FREE_PILOT", False) and isinstance(policy, dict)
-            and (action in ACTIONS or action == "status") and all(policy.get(k) for k in (
-                "owner", "created", "binding", "origin", "public_key", "issuer", "key")))
-    require(isinstance(policy["key"], bytes) and len(policy["key"]) == 32)
+    require(action in ACTIONS or action == "status")
+    policy = held_policy()
     rp = server(policy["origin"])
     auth = SessionAuthentication()
     token = auth.get_validated_token(access)
@@ -198,11 +241,10 @@ def stage(access, action, *, issuer, password="", response=None, code=""):
     with transaction.atomic(durable=True):
         user, = accounts(subject.pk)
         check_family(sid)
-        require(highest(user) and user.role == "super_admin" and user.is_email_verified
-                and not allows_email_reset(user) and user.created_at.isoformat() == policy["created"]
-                and not StaffIdentityDecision.objects.filter(holder=user, local_qa=False).exists())
-        aad = json.dumps([AUDIENCE, str(user.pk), policy["binding"], policy["origin"],
-                          user.email, user.password, policy["issuer"]]).encode()
+        # Authentication can predate a concurrent committed password change.
+        require(hmac.compare_digest(subject.password, user.password))
+        require_owner(user, policy)
+        aad = associated_data(user, policy, user.password)
         cipher = AESGCM(policy["key"])
         row = HeldEnrollment.objects.select_for_update().filter(owner=user).first()
         if row:

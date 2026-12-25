@@ -27,11 +27,13 @@ from fido2.webauthn import (
     AuthenticatorAttestationResponse, AuthenticatorData, CollectedClientData, RegistrationResponse,
 )
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.test import APIClient
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 from apps.audit.models import AuditLog
 from apps.users import held_enrollment as service
 from apps.users.models import HeldEnrollment
+from apps.users.services import AuthService
 from apps.users.session_security import SessionRefreshToken, revoke_family
 from apps.users.tests.factories import AdminFactory
 from common.audit import AuditUnavailable
@@ -250,6 +252,47 @@ def test_parallel_use_of_same_signed_receipt_commits_once(case):
     assert AuditLog.objects.filter(action="owner.enroll.begin").count() == 1
 
 
+@pytest.mark.parametrize("fault", ["missing", "owner", "binding", "key", "audit"])
+def test_password_change_and_enrollment_rewrap_fail_together(case, settings, fault):
+    case.begin()
+    original = bytes(HeldEnrollment.objects.get(owner=case.user).sealed)
+    new = secrets.token_urlsafe(32)
+    if fault == "audit":
+        with patch.object(service.AuditService, "required", side_effect=AuditUnavailable), pytest.raises(AuditUnavailable):
+            AuthService.change_password(case.user, case.password, new)
+    else:
+        replacement = secrets.token_bytes(32) if fault == "key" else secrets.token_hex(32)
+        settings.HELD_MFA_POLICY = None if fault == "missing" else {**case.policy, fault: replacement}
+        with pytest.raises(PermissionDenied):
+            AuthService.change_password(case.user, case.password, new)
+    case.user.refresh_from_db()
+    assert case.user.check_password(case.password) and not case.user.check_password(new)
+    assert bytes(HeldEnrollment.objects.get(owner=case.user).sealed) == original
+    assert not AuditLog.objects.filter(action="owner.enroll.rewrap").exists()
+    settings.HELD_MFA_POLICY = case.policy
+    assert case.call("status") == "pending"
+
+
+def test_password_change_during_enrollment_cannot_transfer_challenge(case):
+    challenge = case.begin()
+    prior = case.state()
+    stale = case.user
+    new = secrets.token_urlsafe(32)
+    AuthService.change_password(stale, case.password, new)
+    case.user = type(stale).objects.get(pk=stale.pk)
+    assert case.state() == prior
+    # Simulate authentication immediately before another transaction committed.
+    with patch.object(service.SessionAuthentication, "get_user", return_value=stale), pytest.raises(PermissionDenied):
+        case.call("status")
+    case.refresh = SessionRefreshToken.for_user(case.user)
+    with pytest.raises(PermissionDenied):
+        case.call("register", response=Device().reply(challenge))
+    assert case.state()["keys"] == []
+    with advanced_clock(case, 121):
+        case.refresh = SessionRefreshToken.for_user(case.user)
+        assert case.call("begin", password=new)["publicKey"]["challenge"]
+
+
 def test_staged_recovery_requires_new_backup_proof_and_code(case, mailoutbox):
     first, second = Device(), Device()
     one = case.begin()
@@ -297,5 +340,24 @@ def test_staged_recovery_requires_new_backup_proof_and_code(case, mailoutbox):
     case.user.refresh_from_db()
     assert case.user.check_password(case.password) and not PermissionService.is_platform_admin(case.user)
     assert len(case.state()["codes"]) == 6 and not mailoutbox
+    # Exercise the real authenticated route with no access to the original
+    # inbox. This is NOT a lost-password authorization or factor activation.
+    before = case.state()
+    new = "Aa1!" + secrets.token_urlsafe(32)
+    client = APIClient()
+    case.refresh = SessionRefreshToken.for_user(case.user)
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {case.refresh.access_token}")
+    response = client.post("/api/v1/auth/change-password/", {
+        "current_password": case.password, "new_password": new, "new_password_confirm": new,
+    }, format="json")
+    assert response.status_code == 204
+    case.user.refresh_from_db()
+    assert case.user.check_password(new) and not case.user.check_password(case.password)
+    assert case.state() == before and not PermissionService.is_platform_admin(case.user)
+    with pytest.raises(InvalidToken):
+        case.call("status")
+    case.refresh = SessionRefreshToken.for_user(case.user)
+    assert case.call("status") == "verified_inactive"
+    assert AuditLog.objects.filter(action="owner.enroll.rewrap").count() == 1 and not mailoutbox
     history = json.dumps(list(AuditLog.objects.values_list("metadata", flat=True)))
-    assert all(value not in history for value in [seed.hex(), *codes, case.password, qr["qr_png"]])
+    assert all(value not in history for value in [seed.hex(), *codes, case.password, new, qr["qr_png"]])
