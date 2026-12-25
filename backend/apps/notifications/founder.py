@@ -14,7 +14,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.audit.models import AuditLog
 from apps.users.models import User
 from common.audit import AuditService
-from common.founder_operations import authorized, controlled_accounts, readiness
+from common.controller_conflicts import controlled_accounts
+from common.founder_operations import authorized, readiness
 from .models import EmailDelivery, FounderRegistrationChoice
 
 logger = logging.getLogger(__name__)
