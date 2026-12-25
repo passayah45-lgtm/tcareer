@@ -23,6 +23,8 @@ urlpatterns = [
     path("api/v1/health/live/", health_views.live, name="api-health-live"),
     path("api/v1/health/ops/", health_views.ops, name="api-health-ops"),
     path("api/v1/platform/management/dashboard/", platform_management_views.platform_management_dashboard, name="platform-management-dashboard"),
+    path("api/v1/platform/management/registration-alerts/", platform_management_views.founder_registration_alerts,
+         name="founder-registration-alerts"),
     path("api/v1/platform/operations/", platform_operations_views.platform_operations, name="platform-operations"),
     path("api/v1/platform/audit/", platform_operations_views.platform_audit_search, name="platform-audit-search"),
     path("api/v1/platform/verification/", platform_operations_views.platform_verification_queue, name="platform-verification-queue"),
