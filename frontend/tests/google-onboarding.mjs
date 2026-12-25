@@ -10,6 +10,35 @@ assert.ok(["localhost", "127.0.0.1"].includes(testAPI.hostname) && testAPI.proto
 const credentials = JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({channel:"chrome"});
 
+async function checkInstructor(page, register) {
+  const shortcuts = page.getByRole("navigation", {name:"Instructor shortcuts"});
+  await shortcuts.getByRole("link", {name:"English teaching offer"}).click();
+  const application = page.getByRole("region", {name:"Your application"});
+  const request = application.getByRole("button", {name:"Request instructor verification"});
+  if (register) {
+    await page.locator("#offer-public-name").fill("Trial instructor");
+    await page.locator("#offer-biography").fill("English speaking practice");
+    await page.getByRole("spinbutton", {name:/Years of teaching experience/}).fill("2");
+    await page.locator("#offer-qualifications").fill("Test qualification");
+    await page.getByRole("checkbox", {name:/B1/}).check();
+    await page.getByRole("checkbox", {name:/Conversational English/}).check();
+    await page.getByRole("checkbox", {name:/Opt in to public English teacher discovery/}).check();
+    await page.getByRole("button", {name:"Submit application", exact:true}).click();
+    await request.waitFor();
+    assert.ok(await request.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth;
+    }), "Verification button must fit mobile width");
+    const submitted = page.waitForResponse(r =>
+      r.url() === origin + "/api/v1/verification/submit/" && r.request().method() === "POST");
+    await request.press("Enter");
+    assert.equal((await submitted).status(), 201);
+  }
+  await application.getByText(/Submitted for review/).waitFor();
+  assert.equal(await request.count(), 0);
+  assert.equal(await page.getByRole("button", {name:"Publish approved offer"}).count(), 0);
+}
+
 try {
   for (const [role, label, destination] of [
     ["student", "Student", "/onboarding"],
@@ -110,6 +139,7 @@ try {
       const target = register ? destination :
         role === "student" ? "/dashboard" : role === "instructor" ? destination : "/settings/notifications";
       await page.waitForURL(origin + target);
+      if (role === "instructor") await checkInstructor(page, register);
       if (role === "recruiter" && register) await page.getByText(/Ask your organisation administrator/).waitFor();
       console.log(label, register ? "new" : "returning", target);
       await page.unrouteAll({behavior:"wait"});

@@ -123,13 +123,19 @@ def test_existing_verified_email_match_without_role_or_password_changes(google_t
 @pytest.mark.skipif(os.getenv("TCAREER_GOOGLE_BROWSER") != "1", reason="Requires a built loopback preview with GIS")
 @pytest.mark.django_db(transaction=True)
 def test_google_callback_journey(google_token, live_server, settings):
+    from apps.geo.models import Currency, Language
+    from apps.profiles.models import LanguageTeachingOffer
+    from apps.verification.models import SubjectType, VerificationRequest
+
+    Language.objects.get_or_create(code="en", defaults={"name_en": "English", "is_content_language": True})
+    Currency.objects.get_or_create(code="USD", defaults={"name": "Dollar"})
     settings.AUTH_COOKIE_SECURE = False
     roles = ["student", "instructor", "recruiter"]
     credentials = {role: google_token(email=f"{role}@example.com", sub=str(index))
                    for index, role in enumerate(roles, start=1)}
     subprocess.run(
         ["node", "tests/google-onboarding.mjs"],
-        cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=100,
+        cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=140,
         env={**os.environ, "TCAREER_TEST_API": live_server.url},
         input=json.dumps(credentials), text=True,
     )
@@ -137,3 +143,11 @@ def test_google_callback_journey(google_token, live_server, settings):
         user = User.objects.get(email=f"{role}@example.com")
         assert user.role == role and user.oauth_accounts.count() == 1
         assert not user.organization_memberships.exists()
+        if role == "instructor":
+            profile = user.instructor_profile
+            assert profile.verification_status == VerificationStatus.SUBMITTED
+            case = VerificationRequest.objects.get(subject_type=SubjectType.INSTRUCTOR, subject_id=profile.pk)
+            assert case.submitted_by_id == user.pk
+            offer = LanguageTeachingOffer.objects.get(instructor=profile, language_id="en")
+            assert offer.state == "draft" and offer.opted_in
+            assert offer.trial_minutes == 30 and offer.price == 0
