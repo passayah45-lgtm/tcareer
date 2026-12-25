@@ -20,6 +20,7 @@ from .homework_files import HomeworkUploads, RemoveUpload, HomeworkDownload
 from .lesson_reports import FeedbackViewed, LessonReport, FactualReport
 from .learning_progress import LearningProgress, LearningDashboard
 from .english_study import Catalogue, Practice
+from .self_practice import SelfPractice
 from . import academics
 from . import professional
 from .english_plan import Plan
@@ -124,6 +125,7 @@ urlpatterns = [
     path("reviews/offers/<uuid:pk>/", ReviewOffer.as_view(http_method_names=["post", "options"])),
     path("reviews/forms/", FormReview.as_view(http_method_names=["get", "post", "options"])),
     path("reviews/forms/<uuid:pk>/", FormReview.as_view()),
+    path("self-practice/", SelfPractice.as_view()),
     path("placement/attempts/", Attempts.as_view()),
     path("placement/attempts/<uuid:pk>/", Attempts.as_view(http_method_names=["get", "options"])),
     path("placement/attempts/<uuid:pk>/submit/", SubmitAttempt.as_view()),

@@ -9,6 +9,26 @@ from common.storage import object_storage_paused
 logger = logging.getLogger(__name__)
 
 
+@app.task(ignore_result=True, name="tasks.email.deliver_founder_alert")
+def deliver_founder_alert(delivery_id):
+    from apps.notifications.founder import deliver
+    deliver(delivery_id)
+
+
+@app.task(ignore_result=True, name="tasks.email.check_founder_alerts")
+def check_founder_alerts():
+    from django.utils import timezone
+    from apps.notifications.founder import monitor
+    from apps.notifications.models import EmailDelivery
+    pending = EmailDelivery.objects.filter(operator_event__isnull=False)
+    cutoff = timezone.now() - timezone.timedelta(minutes=15)
+    pending.filter(status="retrying", updated_at__lt=cutoff).update(
+        status="failed", failed_at=timezone.now(), last_error="Check uncertain handoff before manual action.")
+    for pk in pending.filter(status="pending").order_by("created_at").values_list("pk", flat=True)[:50]:
+        deliver_founder_alert.delay(str(pk))
+    monitor()
+
+
 @app.task(ignore_result=True, name="tasks.email.deliver_lesson_email")
 def deliver_lesson_email(delivery_id):
     from apps.notifications.lesson_templates import LESSON_KEYS

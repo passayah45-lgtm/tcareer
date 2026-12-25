@@ -90,7 +90,7 @@ export async function testAuthForms(browser, origin, live, mode, width = 1280) {
         };
         await reauthenticate();
         await page.getByRole("heading", {name:"My English Learning Journey", exact:true}).waitFor();
-        const currentLevel = page.getByRole("combobox", {name:"Current English level", description:"Self-reported, not a placement result."});
+        const currentLevel = page.getByRole("combobox", {name:"Current English level", description:"Self-reported, not an assessment result."});
         await currentLevel.selectOption("A2");
         const reading = page.getByRole("group", {name:"Skills to improve"}).getByLabel("Reading", {exact:true});
         const individual = page.getByRole("group", {name:"Learning preferences"}).getByLabel("One-to-one", {exact:true});
@@ -146,7 +146,7 @@ export async function testAuthForms(browser, origin, live, mode, width = 1280) {
         if (process.env.TCAREER_TEST_SCREENSHOTS) {
           await page.screenshot({path:join(process.env.TCAREER_TEST_SCREENSHOTS, "learner-journey-" + width + ".png"), fullPage:true});
         }
-        for (const [name,path] of [["Find an English Teacher","teachers"],["English placement","placement"],["My placement results","placement/history"]]) {
+        for (const [name,path] of [["Find an English Teacher","teachers"],["Assess yourself","placement"],["My results","placement/history"]]) {
           await page.getByRole("link", {name,exact:true}).click();
           await page.waitForURL(origin + "/language-learning/" + path);
           await page.goBack();

@@ -15,7 +15,7 @@ from apps.organizations.models import Organization, EnterpriseWorkerStatus
 from apps.profiles.models import LanguageTeachingOffer, PracticeAttempt
 from apps.users.models import User
 from apps.users.staff_access import highest, protected_accounts
-from common import health
+from common import founder_operations, health
 from common.permission_service import PermissionService
 
 
@@ -67,10 +67,10 @@ def overview(user, params):
         submissions=Count("pk",filter=Q(submitted_at__gte=start)),
         prior=Count("pk",filter=Q(submitted_at__lt=start)))
     entries=AuditLog.objects.filter(created_at__gte=start,created_at__lte=now)
-    return dict(**people,**tenants,**practice,days=days,as_of=now,
+    return dict(**people,**tenants,**practice,days=days,as_of=now,founder=founder_operations.overview(user,now),
         courses=published().count(),teachers=teachers().values("instructor_id").distinct().count(),
         protected=protected_accounts().count() if highest(user) else None,
-        failed=EmailDelivery.objects.filter(status="failed").count(),
+        failed=EmailDelivery.objects.filter(operator_event__isnull=True,status="failed").count(),
         exceptions=entries.filter(metadata__outcome__in=["failed","denied"]).count(),
         events=list(entries.order_by("-created_at","-pk").values("action","created_at","target_type")[:5]))
 
@@ -79,6 +79,9 @@ def records(user,params):
     kind=params.get("group","users")
     q=params.get("q","").strip()[:100]
     page=integer(params,"page",1,100000)
+    now=timezone.now()
+    if kind in ("trials","completed","incidents","alert_failures"):
+        return founder_operations.records(user,kind,q,page,now)
     if kind in ("enforced","voluntary","unknown","pending","organizations"):
         rows=Organization.objects.all()
         if kind=="pending":
@@ -93,6 +96,13 @@ def records(user,params):
         fields=("title","level","status")
     else:
         rows=User.objects.all()
+        if params.get("account"):
+            if not founder_operations.authorized(user):
+                raise PermissionDenied()
+            try:
+                rows=rows.filter(pk=UUID(params["account"]))
+            except ValueError:
+                raise ValidationError("Invalid account reference.") from None
         if kind=="protected":
             if not highest(user):
                 raise PermissionDenied()
@@ -106,7 +116,12 @@ def records(user,params):
         elif kind=="inactive":
             rows=rows.filter(is_active=False)
         elif kind!="users":
-            raise ValidationError("Unknown record group.")
+            filters=founder_operations.people(now)
+            if kind not in filters:
+                raise ValidationError("Unknown record group.")
+            if not founder_operations.authorized(user):
+                raise PermissionDenied()
+            rows=rows.filter(filters[kind])
         rows=rows.filter(Q(full_name__icontains=q)|Q(email__iexact=q))
         fields=("full_name","role","is_active")
     offset=(page-1)*12
