@@ -123,16 +123,33 @@ def test_existing_verified_email_match_without_role_or_password_changes(google_t
 @pytest.mark.skipif(os.getenv("TCAREER_GOOGLE_BROWSER") != "1", reason="Requires a built loopback preview with GIS")
 @pytest.mark.django_db(transaction=True)
 def test_google_callback_journey(google_token, live_server, settings):
+    from secrets import token_urlsafe
+
+    from django.core import mail
+
     from apps.geo.models import Currency, Language
+    from apps.notifications.models import EmailDelivery
     from apps.profiles.models import LanguageTeachingOffer
     from apps.verification.models import SubjectType, VerificationRequest
 
+    assert settings.DEPLOY_ENVIRONMENT == "test"
+    assert settings.EMAIL_BACKEND == "django.core.mail.backends.locmem.EmailBackend"
+    assert settings.CELERY_BROKER_URL == "memory://" and settings.CELERY_TASK_ALWAYS_EAGER
     Language.objects.get_or_create(code="en", defaults={"name_en": "English", "is_content_language": True})
     Currency.objects.get_or_create(code="USD", defaults={"name": "Dollar"})
     settings.AUTH_COOKIE_SECURE = False
     roles = ["student", "instructor", "recruiter"]
     credentials = {role: google_token(email=f"{role}@example.com", sub=str(index))
                    for index, role in enumerate(roles, start=1)}
+    credentials["founder"] = {"email": "founder@example.com", "password": token_urlsafe(32)}
+    founder = UserFactory(**credentials["founder"], role="super_admin", is_staff=True, is_superuser=True,
+                          is_verified=True, is_email_verified=True)
+    settings.FOUNDER_ALERT_USER_ID = str(founder.pk)
+    settings.FOUNDER_ALERT_EMAIL = founder.email
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps({
+        "super_admin": str(founder.pk), "platform_admin": str(UserFactory(role="platform_admin").pk),
+        "instructor": str(UserFactory(role="instructor").pk),
+    })
     subprocess.run(
         ["node", "tests/google-onboarding.mjs"],
         cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=140,
@@ -151,3 +168,8 @@ def test_google_callback_journey(google_token, live_server, settings):
             offer = LanguageTeachingOffer.objects.get(instructor=profile, language_id="en")
             assert offer.state == "draft" and offer.opted_in
             assert offer.trial_minutes == 30 and offer.price == 0
+            event = EmailDelivery.objects.get(operator_event__startswith="registration:")
+            assert event.operator_event == f"registration:{user.pk}" and event.status == "sent"
+            notices = [message for message in mail.outbox if founder.email in message.to]
+            assert len(notices) == 1 and "instructor" in notices[0].subject
+            assert user.email not in notices[0].body and str(user.pk) not in notices[0].body

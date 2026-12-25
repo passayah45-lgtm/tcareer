@@ -10,6 +10,45 @@ assert.ok(["localhost", "127.0.0.1"].includes(testAPI.hostname) && testAPI.proto
 const credentials = JSON.parse(readFileSync(0, "utf8"));
 const browser = await chromium.launch({channel:"chrome"});
 
+async function routeLocal(route) {
+  const url = new URL(route.request().url());
+  if (url.origin !== origin) return route.abort();
+  if (!url.pathname.startsWith("/api/v1/")) return route.continue();
+  url.host = testAPI.host;
+  const response = await route.fetch({url: url.href, maxRedirects:0}).catch(() => null);
+  if (!response) return route.abort();
+  return route.fulfill({response});
+}
+
+async function chooseRegistrationEmails() {
+  const page = await browser.newPage({viewport: {width:1280, height:720}});
+  page.setDefaultTimeout(10000);
+  await page.route("**/*", routeLocal);
+  await page.goto(origin + "/login");
+  await page.locator("[name=email]").fill(credentials.founder.email);
+  await page.locator("[name=password]").fill(credentials.founder.password);
+  await page.getByRole("button", {name:"Sign in", exact:true}).click();
+  await page.waitForURL(origin + "/platform/dashboard");
+  const heading = page.getByRole("heading", {name:"Registration emails"});
+  await heading.waitFor();
+  const option = name => page.getByRole("checkbox", {name, exact:true});
+  for (const name of ["Students", "Instructors", "Organisations"]) {
+    assert.equal(await option(name).isChecked(), false);
+  }
+  // A withdrawn choice, an active choice and an untouched default.
+  for (const [name, enabled] of [["Students", true], ["Students", false], ["Instructors", true]]) {
+    await option(name).press("Space");
+    await page.getByText(name + (enabled ? ": emails enabled." : ": emails paused."), {exact:true}).waitFor();
+    assert.equal(await option(name).isChecked(), enabled);
+  }
+  await page.reload();
+  await heading.waitFor();
+  assert.ok(await option("Instructors").isChecked());
+  assert.ok(!(await option("Students").isChecked()));
+  await page.unrouteAll({behavior:"wait"});
+  await page.close();
+}
+
 async function checkInstructor(page, register) {
   const shortcuts = page.getByRole("navigation", {name:"Instructor shortcuts"});
   await shortcuts.getByRole("link", {name:"English teaching offer"}).click();
@@ -40,6 +79,7 @@ async function checkInstructor(page, register) {
 }
 
 try {
+  await chooseRegistrationEmails();
   for (const [role, label, destination] of [
     ["student", "Student", "/onboarding"],
     ["instructor", "Instructor", "/instructor/dashboard"],
@@ -69,12 +109,7 @@ try {
             } } };
           `});
         }
-        if (url.origin !== origin) return route.abort();
-        if (!url.pathname.startsWith("/api/v1/")) return route.continue();
-        url.host = testAPI.host;
-        const response = await route.fetch({url: url.href, maxRedirects:0}).catch(() => null);
-        if (!response) return route.abort();
-        return route.fulfill({response});
+        return routeLocal(route);
       });
       await page.goto(origin + "/login");
       await page.getByText("Test Google callback").waitFor();
