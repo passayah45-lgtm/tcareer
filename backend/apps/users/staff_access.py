@@ -1,7 +1,7 @@
 """Appointment queries for PermissionService. No write-through to User.role, groups or is_staff."""
 from django.contrib.auth.models import Permission
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Case, Exists, OuterRef, Q, When
 from .staff_catalog import TITLES
 from .staff_models import StaffAppointment, StaffIdentityDecision
 
@@ -63,14 +63,34 @@ def pending_invitations(user):
     return rows.filter(pk__in=eligible)
 
 
+# UUIDs stabilize display only; they cannot tell us which decision happened last.
+IDENTITY_ORDER = (
+    "-created_at",
+    Case(When(status="revoked", then=0), When(status="rejected", then=1), default=2),
+    "-pk",
+)
+
+
+def identity_decisions(holder_id):
+    """Use the same scoped decision for direct checks and correlated leader queries."""
+    scoped = StaffIdentityDecision.objects.filter(local_qa=bool(getattr(settings, "CLASSROOM_LOCAL", False)))
+    peers = scoped.filter(holder_id=OuterRef("holder_id"), created_at=OuterRef("created_at")).exclude(
+        pk=OuterRef("pk")
+    )
+    # Keep ambiguous history visible, but never fall back to an earlier approval.
+    return scoped.filter(holder_id=holder_id).annotate(
+        unambiguous_approval=Q(status="verified") & ~Exists(peers)
+    ).order_by(*IDENTITY_ORDER)
+
+
 def identity(user):
-    return StaffIdentityDecision.objects.filter(holder=user,local_qa=bool(getattr(settings,"CLASSROOM_LOCAL",False))).order_by("-created_at","-pk").first()
+    return identity_decisions(user.pk).first()
 
 
 def verified(user):
     if not user.is_active or not user.is_email_verified:return False
     decision=identity(user)
-    return bool(decision and decision.status=="verified")
+    return bool(decision and decision.unambiguous_approval)
 
 
 def editorial_scopes(user, *, legacy_only=False):
