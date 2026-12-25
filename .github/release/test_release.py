@@ -1,10 +1,12 @@
 import unittest
 from copy import deepcopy
-from guard import check, check_production, JOBS, REPO
+from guard import check, check_production, JOBS, REPO, REPO_ID, OWNER_ID
 from request_release import manifest, check_receipt, send
 
 SHA = "a" * 40
 ENV = dict(GITHUB_SHA=SHA, GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/main",
+           GITHUB_REPOSITORY_ID=str(REPO_ID), GITHUB_REPOSITORY_OWNER_ID=str(OWNER_ID),
+           GITHUB_ACTOR_ID=str(OWNER_ID),
            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF_PROTECTED="true",
            GITHUB_ACTOR=REPO.split("/")[0], GITHUB_TRIGGERING_ACTOR=REPO.split("/")[0],
            GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="42", ENABLED="true",
@@ -14,7 +16,7 @@ ENV = dict(GITHUB_SHA=SHA, GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/main",
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.run_data = dict(id=7, head_sha=SHA, head_branch="main", event="push",
-                             head_repository={"full_name": REPO}, status="completed",
+                             head_repository={"full_name": REPO, "id": REPO_ID}, status="completed",
                              conclusion="success", path=".github/workflows/ci.yml")
         self.jobs = [dict(name=name, head_sha=SHA, status="completed", conclusion="success") for name in JOBS]
 
@@ -36,6 +38,18 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check("d"*40, {**ENV, "GITHUB_SHA": "d"*40}, self.api)
 
+    def test_matching_names_do_not_replace_pinned_ids(self):
+        for field in ("GITHUB_ACTOR_ID", "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER_ID"):
+            altered = ENV.copy()
+            altered.pop(field)
+            for candidate in (altered, {**ENV, field: "123"}):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check(SHA, candidate, self.api)
+        for wrong_id in (REPO_ID + 1, str(REPO_ID), None):
+            self.run_data["head_repository"]["id"] = wrong_id
+            with self.assertRaises(ValueError):
+                check(SHA, ENV, self.api)
+
     def test_no_substitutions(self):
         for key in ("head_sha", "head_branch", "event", "status", "conclusion", "path"):
             original = self.run_data[key]
@@ -51,7 +65,7 @@ class ReleaseTests(unittest.TestCase):
             check(SHA, ENV, self.api)
 
     def test_production_policy_and_approval(self):
-        user = dict(login=ENV["GITHUB_ACTOR"], id=11)
+        user = dict(login=ENV["GITHUB_ACTOR"], id=OWNER_ID)
         reviewer = dict(type="User", reviewer=user)
         rule = dict(type="required_reviewers", reviewers=[reviewer])
         production = dict(name="production", id=3, can_admins_bypass=False,
@@ -64,6 +78,12 @@ class ReleaseTests(unittest.TestCase):
         check_production(ENV, approved=False, get=data.__getitem__)
         data["actions/runs/42/approvals"] = [approval]
         check_production(ENV, approved=True, get=data.__getitem__)
+        # Consistent policy and approval from a different account are still insufficient.
+        user["id"] = approval["user"]["id"] = OWNER_ID + 1
+        for approved in (False, True):
+            with self.assertRaises(ValueError):
+                check_production(ENV, approved=approved, get=data.__getitem__)
+        user["id"] = approval["user"]["id"] = OWNER_ID
         for obj, field, value in (
             (production, "can_admins_bypass", True), (production, "protection_rules", []),
             (production, "deployment_branch_policy", None), (policies, "total_count", 2),
