@@ -2,6 +2,18 @@ import axios from "axios";
 import api from "./client";
 
 const root = "/english/";
+export async function instructorProgress():Promise<string>{
+  const result = (await api.get("/verification/my-status/")).data.data;
+  const status = result?.data?.instructor?.status;
+  if (result?.success !== true || typeof status !== "string") throw new Error("Verification unavailable");
+  return status;
+}
+export async function requestInstructorReview(offerId:string){
+  const result = (await api.post("/verification/submit/", {
+    subject_type:"instructor", english_offer_id:offerId,
+  })).data.data;
+  if (result?.success !== true || result?.data?.status !== "submitted") throw new Error("Check verification status");
+}
 export type Options = {levels:string[];specializations:string[];specialization_labels:Record<string,string>;
   examinations:Record<string,string>;currencies:string[];timezones?:string[]};
 export type OfferQuality = {language:string;completed:number;distribution:number[]};

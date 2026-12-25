@@ -167,6 +167,55 @@ def test_link_not_registration(founder, google_token, roster):
     assert not alerts().exists()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_worker_recovers_committed_registration_and_honours_withdrawal(
+    founder, controlled_roster, google_token, settings,
+):
+    from time import monotonic, sleep
+    from celery.contrib.testing.worker import start_worker
+    from tasks.celery import app
+    from tasks.email import check_founder_alerts, deliver_founder_alert
+
+    assert settings.EMAIL_BACKEND == "django.core.mail.backends.locmem.EmailBackend"
+    assert app.conf.broker_url == "memory://" and app.conf.result_backend == "cache+memory://"
+    for choice in preferences(founder)["choices"]:
+        if choice["role"] in {"student", "instructor"}:
+            assert edit(founder, choice, enabled=True).status_code == 200
+
+    # Both registrations commit while the producer cannot reach the broker.
+    with patch.object(deliver_founder_alert, "delay", side_effect=ConnectionError) as unavailable:
+        identity = {"id_token": google_token(), "role": "instructor"}
+        response = APIClient().post(reverse("users:google-auth"), identity, format="json")
+        assert response.status_code == 201
+        registration(UserFactory(role="student"), "email")
+        assert unavailable.call_count == 2
+    assert alerts().filter(status="pending").count() == 2
+    assert not any(founder.email in m.to for m in mail.outbox)
+    student = next(c for c in preferences(founder)["choices"] if c["role"] == "student")
+    assert edit(founder, student, enabled=False).status_code == 200
+
+    # Run the production sweep and delivery tasks, isolating unrelated incident notices.
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    assert not app.conf.task_always_eager
+    with patch("apps.notifications.founder.monitor"), start_worker(app, pool="solo", perform_ping_check=False):
+        check_founder_alerts.delay()
+        deadline = monotonic() + 10
+        while monotonic() < deadline and alerts().filter(status__in=["pending", "retrying"]).exists():
+            sleep(.1)
+
+    assert alerts().get(status="cancelled").metadata["role"] == "student"
+    sent = alerts().get(status="sent")
+    assert sent.metadata["role"] == "instructor"
+    history = preferences(founder)["history"]
+    assert history["accepted"] == history["cancelled"] == 1
+    assert history["failed"] == history["pending"] == 0
+    notices = [m for m in mail.outbox if founder.email in m.to]
+    assert len(notices) == 1 and notices[0].to == [founder.email]
+    notice = notices[0].subject + notices[0].body
+    assert "instructor" in notice and "Google" in notice
+    assert "google@example.com" not in notice and sent.operator_event.split(":")[1] not in notice
+
+
 def test_outbox_rollback_revoke_and_reread(founder, roster):
     actor = UserFactory(role="student")
     with transaction.atomic():
@@ -208,6 +257,48 @@ def test_worker_interruption_requires_manual_review(founder, roster, settings, m
     assert item.status == "failed" and item.failed_at
     assert panel(founder, view="overview").data["founder"]["alert_failures"] == 1
     assert not mail.outbox
+
+
+@pytest.mark.parametrize("stage", ["connect", "connect_error", "sent"])
+def test_expired_claim_never_reopens_or_overrides_manual_review(founder, roster, stage):
+    from tasks.email import check_founder_alerts
+
+    registration(UserFactory(role="instructor"), "Google")
+    item = alerts().get()
+
+    def retire():
+        alerts().filter(pk=item.pk).update(updated_at=timezone.now() - timedelta(minutes=16))
+        check_founder_alerts.run()
+        if stage == "connect_error":
+            raise ConnectionError
+        return 1
+
+    with patch("apps.notifications.founder.monitor"), patch("django.core.mail.get_connection") as connect, \
+            patch("django.core.mail.EmailMessage.send") as send, patch("tasks.email.deliver_founder_alert.delay") as retry:
+        if stage == "sent":
+            send.side_effect = retire
+        else:
+            connect.return_value.__enter__.side_effect = retire
+        deliver(item.pk)
+        deliver(item.pk)
+        check_founder_alerts.run()
+        retry.assert_not_called()
+        assert send.call_count == (1 if stage == "sent" else 0)
+    item.refresh_from_db()
+    assert item.status == "failed" and item.failed_at and not item.sent_at
+    assert item.last_error == "Check uncertain handoff before manual action."
+    assert preferences(founder)["history"]["failed"] == 1
+
+
+def test_connection_failures_stop_at_three_without_handoff(founder, roster):
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    with patch("django.core.mail.get_connection", side_effect=ConnectionError) as connect:
+        for _ in range(4):
+            deliver(item.pk)
+    item.refresh_from_db()
+    assert connect.call_count == item.retry_count == 3
+    assert item.status == "failed" and item.failed_at and not mail.outbox
 
 
 def test_no_retry_after_uncertain_handoff(founder, roster):

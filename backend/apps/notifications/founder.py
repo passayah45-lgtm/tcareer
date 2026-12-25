@@ -205,6 +205,9 @@ def deliver(pk):
             return
         entry.status = "retrying"
         entry.save(update_fields=["status", "updated_at"])
+    # The scheduler can retire a stalled claim while SMTP is connecting.
+    # Never reopen a retired delivery or overwrite its manual-review status.
+    claim = EmailDelivery.objects.filter(pk=pk, status="retrying", updated_at=entry.updated_at)
     local = settings.EMAIL_BACKEND == "django.core.mail.backends.locmem.EmailBackend"
     origin = settings.FRONTEND_URL.rstrip("/")
     if not local and not (settings.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend"
@@ -212,33 +215,35 @@ def deliver(pk):
                           and settings.EMAIL_USE_TLS and settings.EMAIL_HOST_USER
                           and settings.EMAIL_HOST_PASSWORD and origin in
                           {"https://www.tcareerjobs.com", "https://tcareerjobs.com"}):
-        entry.mark_failed("Check protected sender configuration.")
+        claim.update(status="failed", failed_at=timezone.now(), updated_at=timezone.now(),
+                     last_error="Check protected sender configuration.")
         return
     attempted = False
     try:
         with mail.get_connection(timeout=15) as connection:
             if not allowed(entry):
-                entry.status = "cancelled"
-                entry.save(update_fields=["status", "updated_at"])
+                claim.update(status="cancelled", updated_at=timezone.now())
                 return
             route = "" if entry.operator_event.startswith("registration:") else entry.metadata["route"]
             body = entry.body + ("\n\n" + origin + route if route else "")
             message = mail.EmailMessage(entry.subject, body,
                                         settings.DEFAULT_FROM_EMAIL, [settings.FOUNDER_ALERT_EMAIL.strip()],
                                         connection=connection)
+            if not claim.exists():
+                return
             attempted = True
             if message.send() != 1:
                 raise RuntimeError("No receipt")
     except Exception:
+        now = timezone.now()
         if attempted:
-            entry.mark_failed("Handoff uncertain. Check receipt before any manual action.")
+            claim.update(status="failed", failed_at=now, updated_at=now,
+                         last_error="Handoff uncertain. Check receipt before any manual action.")
+        elif entry.retry_count + 1 >= 3:
+            claim.update(status="failed", failed_at=now, updated_at=now, retry_count=entry.retry_count + 1,
+                         last_error="SMTP connection unavailable.")
         else:
-            entry.retry_count += 1
-            if entry.retry_count >= 3:
-                entry.save(update_fields=["retry_count"])
-                entry.mark_failed("SMTP connection unavailable.")
-            else:
-                entry.status = "pending"
-                entry.save(update_fields=["status", "retry_count", "updated_at"])
+            claim.update(status="pending", updated_at=now, retry_count=entry.retry_count + 1)
         return
-    entry.mark_sent()
+    now = timezone.now()
+    claim.update(status="sent", sent_at=now, failed_at=None, last_error="", provider_message_id="", updated_at=now)
