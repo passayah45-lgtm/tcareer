@@ -6,10 +6,13 @@ from django.db import transaction
 from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
+from apps.users.password_reset import PasswordResetToken
+from apps.users.services import AuthService
 from apps.users.session_security import (
     SessionAuthentication, SessionRefreshSerializer, SessionRefreshToken,
 )
 from apps.users.tests.factories import UserFactory
+from common.exceptions import ServiceError
 from common.permission_service import PermissionService
 
 pytestmark = pytest.mark.django_db
@@ -23,6 +26,45 @@ def access_user(raw):
 def replace_password(user):
     user.set_password(secrets.token_urlsafe(32))
     user.save(update_fields=["password"])
+
+
+def test_stale_request_cannot_overwrite_new_password_or_use_fresh_secret():
+    old, new = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    user = UserFactory(role="super_admin", password=old)
+    stale = type(user).objects.get(pk=user.pk)
+    AuthService.change_password(user, old, new)
+    for supplied in (old, new):
+        with pytest.raises(ServiceError):
+            AuthService.change_password(stale, supplied, secrets.token_urlsafe(32))
+    user.refresh_from_db()
+    assert user.check_password(new)
+
+
+def test_privileged_change_permanently_retires_earlier_links(settings, mailoutbox):
+    settings.CORE_PRIVILEGE_HOLD = True
+    old, new = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    user = UserFactory(password=old)
+    link = PasswordResetToken.create_for_user(user)
+    assert PasswordResetToken.validate(link)
+    user.role = "super_admin"
+    user.save(update_fields=["role"])
+    family = SessionRefreshToken.for_user(user)
+    with pytest.raises(RuntimeError):
+        with transaction.atomic():
+            AuthService.change_password(user, old, new)
+            assert user.password_reset_tokens.get().used_at
+            raise RuntimeError("interrupted")
+    assert user.password_reset_tokens.get().used_at is None
+    assert access_user(str(family.access_token)).pk == user.pk
+    AuthService.change_password(user, old, new)
+    with pytest.raises(InvalidToken):
+        access_user(str(family.access_token))
+    with pytest.raises(InvalidToken):
+        SessionRefreshToken(str(family))
+    user.role = "student"
+    user.save(update_fields=["role"])
+    assert not PasswordResetToken.validate(link) and not mailoutbox
+    assert PasswordResetToken.create_for_user(user)
 
 
 @pytest.mark.parametrize("attributes", [
