@@ -61,6 +61,8 @@ def test_new_google_instructor_to_first_free_trial(google_token):
     assert teacher.post(submit, payload, format="json").status_code == 403
     LanguageTeachingOffer.objects.filter(pk=offer.pk).update(opted_in=True)
     assert not cases.exists()
+    # Keep the original session, including its cached pre-submission profile.
+    assert instructor.instructor_profile.verification_status == "pending"
     assert teacher.get(progress).json()["data"]["data"]["instructor"]["status"] == "pending"
     receipt = teacher.post(submit, payload, format="json")
     assert receipt.status_code == 201 and receipt.json()["data"]["data"]["status"] == "submitted"
@@ -71,6 +73,7 @@ def test_new_google_instructor_to_first_free_trial(google_token):
     verifier = UserFactory(is_staff=True)
     verifier.groups.add(Group.objects.get_or_create(name="verification_staff")[0])
     approve_verification(request_id=case.pk, staff_user=verifier, reason="Synthetic case reviewed")
+    assert teacher.get(progress).json()["data"]["data"]["instructor"] == {"status": "verified"}
     assert teacher.post(submit, payload, format="json").status_code == 403
     assert cases.count() == 1
     assert reviewer.post(review, decision, format="json").status_code == 200
