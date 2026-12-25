@@ -294,6 +294,36 @@ def test_no_preference_change_without_audit(founder, controlled_roster):
     assert not FounderRegistrationChoice.objects.exists()
 
 
+@pytest.mark.parametrize("mismatch", ["instructor", "platform_admin", "missing_id", "missing_address",
+                                      "address_drift", "email_unverified"])
+def test_misbound_founder_stops_decisions_and_registration_handoff(founder, roster, settings, mismatch):
+    from common.controller_conflicts import excluded_reviewers
+
+    applicant = UserFactory(role="student")
+    assert excluded_reviewers(applicant.pk) == {applicant.pk}
+    choice = preferences(founder)["choices"][0]
+    registration(applicant, "Google")
+    pending = alerts().get()
+    if mismatch in ("instructor", "platform_admin"):
+        settings.FOUNDER_ALERT_USER_ID = roster[mismatch]
+        settings.FOUNDER_ALERT_EMAIL = User.objects.get(pk=roster[mismatch]).email
+    elif mismatch == "missing_id":
+        settings.FOUNDER_ALERT_USER_ID = ""
+    elif mismatch == "missing_address":
+        settings.FOUNDER_ALERT_EMAIL = ""
+    elif mismatch == "address_drift":
+        settings.FOUNDER_ALERT_EMAIL = applicant.email
+    else:
+        User.objects.filter(pk=founder.pk).update(is_email_verified=False)
+    assert excluded_reviewers(applicant.pk) is None
+    assert edit(founder, choice, enabled=False).status_code == 403
+    registration(UserFactory(role="instructor"), "email")
+    with patch("django.core.mail.get_connection") as connection:
+        deliver(pending.pk)
+        connection.assert_not_called()
+    assert alerts().get().status == "cancelled"
+
+
 def test_change_during_connection_cancels_handoff(founder, roster):
     registration(UserFactory(role="student"), "email")
     choice = preferences(founder)["choices"][0]
