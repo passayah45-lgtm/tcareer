@@ -51,6 +51,9 @@ def cancel_email_deliveries(modeladmin, request, queryset):
 
 @admin.register(EmailDelivery)
 class EmailDeliveryAdmin(admin.ModelAdmin):
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(operator_event__isnull=True)
+
     list_display = (
         "recipient_email",
         "template_key",

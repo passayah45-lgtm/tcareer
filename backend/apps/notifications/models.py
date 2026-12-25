@@ -287,6 +287,7 @@ class EmailDeliveryStatus(models.TextChoices):
 
 
 class EmailDelivery(BaseModel):
+    operator_event = models.CharField(max_length=100, unique=True, null=True, editable=False)
     notification = models.ForeignKey(
         Notification,
         on_delete=models.CASCADE,
@@ -640,6 +641,9 @@ class EmailDeliveryService:
                 .select_related("recipient")
                 .get(id=delivery_id)
             )
+            if delivery.operator_event:
+                # These require a live authorization check and an independent SMTP claim.
+                return delivery
             if delivery.status == EmailDeliveryStatus.SENT:
                 return delivery
             if delivery.status == EmailDeliveryStatus.CANCELLED:
@@ -791,7 +795,7 @@ class EmailDeliveryService:
     @staticmethod
     def bulk_process_pending(limit: int = 50, dry_run: bool = False, template_key=None) -> list[EmailDelivery]:
         cutoff = timezone.now() - timezone.timedelta(seconds=getattr(settings, "EMAIL_DELIVERY_PROCESSING_TIMEOUT_SECONDS", 900))
-        due = EmailDelivery.objects.filter(
+        due = EmailDelivery.objects.filter(operator_event__isnull=True).filter(
             models.Q(status__in=EmailDeliveryService.PROCESSABLE_STATUSES)
             | models.Q(status=EmailDeliveryStatus.RETRYING, updated_at__lte=cutoff)
         )
@@ -809,7 +813,7 @@ class EmailDeliveryService:
     @staticmethod
     def retry_failed(limit: int = 50, dry_run: bool = False) -> list[EmailDelivery]:
         deliveries = list(
-            EmailDelivery.objects.filter(status=EmailDeliveryStatus.FAILED,
+            EmailDelivery.objects.filter(operator_event__isnull=True, status=EmailDeliveryStatus.FAILED,
                 retry_count__lt=getattr(settings, "EMAIL_DELIVERY_MAX_RETRIES", 3)).order_by("created_at")[
                 :limit
             ]
@@ -835,7 +839,7 @@ class EmailProviderWebhookService:
         delivery_id = payload.get("delivery_id")
         provider_message_id = payload.get("provider_message_id") or payload.get("message_id")
         idempotency_key = payload.get("idempotency_key")
-        queryset = EmailDelivery.objects.select_related("recipient")
+        queryset = EmailDelivery.objects.filter(operator_event__isnull=True).select_related("recipient")
         if delivery_id:
             return queryset.filter(id=delivery_id).first()
         if provider_message_id:
