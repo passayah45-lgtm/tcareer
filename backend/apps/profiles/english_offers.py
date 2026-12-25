@@ -31,6 +31,7 @@ from common.english import (
 )
 from .language import LEVELS
 from .language_access import SUBJECTS, levels, public_learning, require_offer_review, teaching_language
+from common.controller_conflicts import review_conflict
 from .english_specialties import EXAMS, SPECIALTIES, keyword_condition, membership, public_focus
 from .models import InstructorProfile, LanguageTeachingOffer as Offer, LearnerLanguageProfile, TeachingOfferCorrection
 
@@ -474,6 +475,7 @@ class PublishOffer(EnglishView):
             conflict("offer_currency_unavailable", "The teacher must set a new GNF or USD price and submit the offer for review.")
         if (
             row.state not in ("approved", "published")
+            or review_conflict(request.user.pk, row.reviewer_id)
             or not eligible(code).filter(pk=row.pk).exists()
         ):
             conflict(
@@ -502,7 +504,7 @@ class ReviewOffer(EnglishView):
         require_offer_review(User.objects.select_for_update().get(pk=request.user.pk), code)
         data = validated(Decision, request.data)
         row = get_object_or_404(Offer.objects.select_for_update(), pk=pk, language=teaching_language(code, preparing=True))
-        if row.instructor.user_id == request.user.pk:
+        if review_conflict(request.user.pk, row.instructor.user_id):
             raise PermissionDenied("A different reviewer must decide your offer.")
         if row.revision != data["revision"]:
             conflict("offer_changed", "Reload the current offer before reviewing it.")
