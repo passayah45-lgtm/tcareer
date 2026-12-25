@@ -125,10 +125,10 @@ class AuthService:
             # Do not raise - a token that is already invalid is effectively revoked
 
     @staticmethod
-    def authenticate_google(id_token: str, *, role=UserRole.STUDENT) -> tuple[User, bool]:
-        """Verify Google's signed assertion before looking up any local account."""
+    def authenticate_google(id_token: str, *, role: str | None = None) -> tuple[User, bool] | None:
+        """Return None only when a verified new identity still needs a public role."""
         audience = settings.GOOGLE_OAUTH_CLIENT_ID
-        if not audience or role not in (UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.RECRUITER):
+        if not audience or role not in (None, UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.RECRUITER):
             raise ServiceError("Google sign-in is unavailable for this account.")
         try:
             key = _google_keys.get_signing_key_from_jwt(id_token)
@@ -183,6 +183,9 @@ class AuthService:
                         or user.role not in (UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.RECRUITER, UserRole.MENTOR)
                         or user.oauth_accounts.filter(provider=provider).exists()):
                     raise ServiceError(conflict)
+            elif role is None:
+                # Continue re-verifies the assertion and repeats all identity checks under lock.
+                return None
 
             try:
                 with transaction.atomic():
@@ -195,6 +198,9 @@ class AuthService:
                         user.username = user.generate_username()
                         user.save(update_fields=["username"])
                     OAuthAccount.objects.create(user=user, provider=provider, provider_uid=uid)
+                    if not matches:
+                        from apps.notifications.founder import registration
+                        registration(user, "Google")
             except IntegrityError as exc:
                 # A concurrent first sign-in may have completed. Never reassign its identity.
                 raise ServiceError("Unable to link this account. Please sign in again.") from exc

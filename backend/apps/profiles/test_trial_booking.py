@@ -12,7 +12,8 @@ from rest_framework.test import APIClient
 from apps.audit.models import AuditLog
 from apps.profiles.booking_models import TrialBooking, TrialRequest
 from apps.profiles.models import InstructorProfile
-from apps.profiles.teaching_calendar import free_trial_slots
+from apps.profiles.english_offers import published
+from apps.profiles.teaching_calendar import available_this_week, free_trial_slots
 from apps.profiles.test_teaching_calendar import calendar_offer_fixture, write  # noqa: F401
 from apps.profiles.trial_booking import terms_token
 from apps.users.tests.factories import UserFactory
@@ -138,6 +139,24 @@ def test_stale_review(offer, change):
     assert client(learner).get(url(key)).data["outcome"] in ("terms_changed", "unavailable")
     assert send(learner, payload, key).status_code == 409
     assert TrialRequest.objects.count() == 1 and not TrialBooking.objects.exists()
+
+
+@pytest.mark.parametrize("minute,covered", [(1410, True), (1425, False)])
+def test_verification_window_discovery_and_booking(offer, minute, covered):
+    with timezone.override("UTC"):
+        write(offer, weekly={0: [(minute, (minute + 30) % 1440)]})
+        start = NOW + timedelta(days=1, minutes=minute)
+        selected = inputs(offer, start)
+        assert free_trial_slots(offer.pk)
+        offer.instructor.verified_until = start.date()
+        offer.instructor.save(update_fields=["verified_until"])
+        assert bool(available_this_week(published(), NOW)) is covered
+        assert bool(free_trial_slots(offer.pk)) is covered
+        response = send(UserFactory(role="student"), selected)
+        assert response.status_code == (201 if covered else 409)
+        assert TrialBooking.objects.exists() is covered
+        if not covered:
+            assert response.data["code"] == "trial_unavailable"
 
 
 def test_paid_offer_cannot_be_booked_even_with_current_terms(offer):

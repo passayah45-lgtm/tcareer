@@ -11,6 +11,7 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from common.audit import AuditService
+from common.controller_conflicts import review_conflict
 from common.english import conflict
 from common.invitation_tokens import issue,digest
 from .models import User
@@ -50,8 +51,9 @@ def visible(actor):
     return rows.filter(covered)
 
 
-def may_manage(actor,holder,department,role,path):
+def may_manage(actor,holder,department,role,path,*,withdrawal=False):
     if actor.pk==holder.pk or TITLES.get(role) is None or role=="platform_super_admin":return False
+    if not withdrawal and review_conflict(actor.pk, holder.pk):return False
     if highest(actor):return True
     if role not in EDITORS:return False
     from .lifecycle import delegated_roles
@@ -92,6 +94,7 @@ def describe(row):
 def attest(actor,uid,status,method,remarks):
     actor,holder=accounts(actor.pk,uid)
     if not highest(actor) or actor.pk==holder.pk:raise PermissionDenied()
+    if status!="revoked" and review_conflict(actor.pk, holder.pk):raise PermissionDenied()
     old=identity(holder)
     qa=bool(getattr(settings,"CLASSROOM_LOCAL",False))
     if status=="verified" and not holder.is_email_verified:raise ValidationError("Verify the email address first.")
@@ -181,7 +184,8 @@ def withdraw(actor,pk,version,state,reason):
     first=get_object_or_404(visible(actor),pk=pk)
     actor,holder=accounts(actor.pk,first.holder_id)
     row=get_object_or_404(StaffAppointment.objects.select_for_update(),pk=pk)
-    if not may_manage(actor,holder,row.department_id,row.role,row.pathway):raise PermissionDenied()
+    if not may_manage(actor,holder,row.department_id,row.role,row.pathway,
+                      withdrawal=state in ("suspended","revoked")):raise PermissionDenied()
     if row.version!=version or row.state in ("expired","revoked") or row.state==state:conflict("staff_changed","Reload the appointment.")
     if state=="suspended" and row.state=="invited":raise ValidationError("Withdraw this invitation instead.")
     prior=row.state;row.state=state;row.version=uuid4();row.invite_digest="";row.save()

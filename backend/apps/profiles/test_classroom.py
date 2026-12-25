@@ -83,6 +83,21 @@ def test_free_pilot_admission_needs_both_members_and_distinct_issuer(ready, sett
     assert join(b, teacher).status_code == 403
 
 
+def test_verification_window_rechecks_effective_lesson_before_admission(ready):
+    b, learner, teacher, _ = ready
+    # A change after confirmation leaves the instructor verified at join time,
+    # but the scheduled lesson would run 15 minutes past expiry.
+    with timezone.override(timezone.get_fixed_timezone(-555)):
+        b.instructor.verified_until = timezone.localdate()
+        b.instructor.save(update_fields=["verified_until"])
+        for actor in (learner, teacher):
+            assert join(b, actor).status_code == 403
+        assert not Classroom.objects.exists()
+        b.instructor.verified_until += timedelta(days=1)
+        b.instructor.save(update_fields=["verified_until"])
+        assert join(b, learner).status_code == 200
+
+
 def test_clock_and_expiration(ready,monkeypatch):
     b, learner, _, _ = ready
     for instant in [b.start-timedelta(minutes=11),b.end,b.end+timedelta(seconds=1)]:

@@ -1,6 +1,6 @@
 "use client";
 import { FieldMark, RequiredFieldsKey } from "@/components/shared/FieldMark";
-import { Building2, GraduationCap, Presentation, UserRound } from "lucide-react";
+import { registrationRoles, RegistrationIcon } from "../RegistrationRoles";
 import { isAxiosError } from "axios";
 import { GoogleLogin } from "../login/GoogleLogin";
 import { AuthPanel, AuthField } from "../AuthFields";
@@ -15,19 +15,13 @@ import { useAuthStore } from "@/stores/auth.store";
 import { getPostAuthRedirect } from "@/lib/auth/role-redirects";
 import { registerSchema, type RegisterFormInput, type RegisterFormValues } from "@/lib/validations/auth.schema";
 
-const roles = [
-  { value: "student", label: "Student", Icon: GraduationCap },
-  { value: "instructor", label: "Instructor", Icon: Presentation },
-  { value: "recruiter", label: "Organisation", Icon: Building2 },
-] as const;
-
 function RegisterForm() {
   const searchParams = useSearchParams();
   const { setAuth } = useAuthStore();
   const [serverError, setServerError] = useState("");
 
   const [googlePending, setGooglePending] = useState(false);
-  const { register, getValues, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<RegisterFormInput, unknown, RegisterFormValues>({
+  const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<RegisterFormInput, unknown, RegisterFormValues>({
     resolver: zodResolver(registerSchema),
     defaultValues: { role: "student" },
   });
@@ -83,13 +77,11 @@ function RegisterForm() {
         <fieldset aria-describedby={errors.role ? "role-error" : undefined}>
           <legend>I am joining as<FieldMark required /></legend>
           <div className={styles.roles}>
-            {roles.map(({ value, Icon, label }) => (
-              <label key={value}>
-                <input type="radio" value={value} {...register("role")} required />
-                {value === "instructor" ? (
-                  <span className={styles.teaching} aria-hidden="true"><UserRound /><Icon /></span>
-                ) : <Icon aria-hidden="true" />}
-                {label}
+            {registrationRoles.map(role => (
+              <label key={role.value}>
+                <input type="radio" value={role.value} {...register("role")} required />
+                <RegistrationIcon role={role} />
+                {role.label}
               </label>
             ))}
           </div>
@@ -99,8 +91,7 @@ function RegisterForm() {
           {isSubmitting ? "Creating account..." : "Create account"}
         </button>
       </form>
-      <GoogleLogin getRole={() => roles.find(option => option.value === getValues("role"))?.value}
-        busy={busy} setPending={setGooglePending} />
+      <GoogleLogin registration busy={busy} setPending={setGooglePending} />
       {googlePending && <p className={styles.foot} role="status">Signing in with Google...</p>}
     </AuthPanel>
   );

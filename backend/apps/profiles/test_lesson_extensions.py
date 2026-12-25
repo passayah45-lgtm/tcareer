@@ -96,6 +96,49 @@ def test_invalid_window_decline_privacy(live):
     assert b.extra_until is None and LessonExtension.objects.count()==1
 
 
+def test_verification_window_caps_grace_and_reconnect(live):
+    b, clients, paths, clock = live
+    # Local midnight is one minute after the scheduled end.
+    with timezone.override(timezone.get_fixed_timezone(-571)):
+        b.instructor.verified_until = timezone.localdate()
+        b.instructor.save(update_fields=["verified_until"])
+        cutoff = b.end + timedelta(minutes=1)
+        clock[0] = b.end - timedelta(seconds=5)
+        renewal = clients[0].post(paths[0] + "renew/")
+        assert renewal.data["access_end"] == cutoff
+        assert renewal.data["extension"]["status"] == "unavailable"
+        assert ask(live).status_code == 409
+        assert not LessonExtension.objects.exists()
+        import jwt
+        grant = clients[1].post(url(b) + "classroom/").data["token"]
+        claims = jwt.decode(grant, "s"*64, algorithms=["HS256"],
+                            options={"verify_exp": False, "verify_nbf": False})
+        assert claims["exp"] == int(cutoff.timestamp())
+        clock[0] = cutoff
+        assert clients[0].post(paths[0] + "renew/").status_code == 403
+
+
+def test_verification_window_changed_before_extension_consent(live):
+    b, clients, paths, _ = live
+    with timezone.override(timezone.get_fixed_timezone(-585)):
+        key = ask(live, minutes=30).data["id"]
+        b.instructor.verified_until = timezone.localdate()
+        b.instructor.save(update_fields=["verified_until"])
+        assert decide(live, key).data["status"] == "conflicted"
+        b.refresh_from_db()
+        assert b.extra_until is None and b.status == "confirmed"
+        assert clients[1].post(paths[1] + "renew/").status_code == 200
+
+
+def test_verification_window_exact_extension_boundary(live):
+    b, *_ = live
+    with timezone.override(timezone.get_fixed_timezone(-585)):
+        b.instructor.verified_until = timezone.localdate()
+        b.instructor.save(update_fields=["verified_until"])
+        key = ask(live, minutes=15).data["id"]
+        assert decide(live, key).data["status"] == "accepted"
+
+
 def test_expiry(live):
     b,clients,paths,clock=live
     key=ask(live).data["id"]
