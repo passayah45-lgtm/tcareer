@@ -142,6 +142,19 @@ class VaultTest(unittest.TestCase):
             self.photo()
         self.s3.put_object.assert_not_called()
 
+    def test_storage_target_counts_each_delete_marker_across_pages(self):
+        key = "history/\u00e9"
+        for page in self.pages:
+            page["DeleteMarkers"] = [{"Key": key}]
+        used, _ = vault.inventory(self.s3, OWNER)
+        self.assertEqual(used, 700 + 2 * len(key.encode("utf-8")))
+        with patch.object(vault, "LIMIT", used + len(PACKET) - 1):
+            with self.assertRaisesRegex(vault.Hold, "storage target"):
+                self.photo()
+        self.s3.put_object.assert_not_called()
+        with patch.object(vault, "LIMIT", used + len(PACKET)):
+            self.assertEqual(self.photo().size, len(PACKET))
+
     def test_deleted_name_not_reused(self):
         self.pages[1]["DeleteMarkers"] = [{"Key": "encrypted/photos/v1/" + STAMP + ".tcb"}]
         with self.assertRaises(vault.Hold):

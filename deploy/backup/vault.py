@@ -61,6 +61,8 @@ def inventory(client, owner, receipts=()):
             keys.add(v["Key"])
         for marker in page.get("DeleteMarkers", []):
             require(marker["Key"] not in expected, "backup delete marker")
+            # S3 Standard bills the UTF-8 key length for every marker, even repeated keys.
+            total += len(marker["Key"].encode("utf-8"))
             keys.add(marker["Key"])
         complete = page["IsTruncated"] is False
     require(complete, "incomplete inventory")
