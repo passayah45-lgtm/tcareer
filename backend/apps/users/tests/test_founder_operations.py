@@ -167,6 +167,55 @@ def test_link_not_registration(founder, google_token, roster):
     assert not alerts().exists()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_worker_recovers_committed_registration_and_honours_withdrawal(
+    founder, controlled_roster, google_token, settings,
+):
+    from time import monotonic, sleep
+    from celery.contrib.testing.worker import start_worker
+    from tasks.celery import app
+    from tasks.email import check_founder_alerts, deliver_founder_alert
+
+    assert settings.EMAIL_BACKEND == "django.core.mail.backends.locmem.EmailBackend"
+    assert app.conf.broker_url == "memory://" and app.conf.result_backend == "cache+memory://"
+    for choice in preferences(founder)["choices"]:
+        if choice["role"] in {"student", "instructor"}:
+            assert edit(founder, choice, enabled=True).status_code == 200
+
+    # Both registrations commit while the producer cannot reach the broker.
+    with patch.object(deliver_founder_alert, "delay", side_effect=ConnectionError) as unavailable:
+        identity = {"id_token": google_token(), "role": "instructor"}
+        response = APIClient().post(reverse("users:google-auth"), identity, format="json")
+        assert response.status_code == 201
+        registration(UserFactory(role="student"), "email")
+        assert unavailable.call_count == 2
+    assert alerts().filter(status="pending").count() == 2
+    assert not any(founder.email in m.to for m in mail.outbox)
+    student = next(c for c in preferences(founder)["choices"] if c["role"] == "student")
+    assert edit(founder, student, enabled=False).status_code == 200
+
+    # Run the production sweep and delivery tasks, isolating unrelated incident notices.
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    assert not app.conf.task_always_eager
+    with patch("apps.notifications.founder.monitor"), start_worker(app, pool="solo", perform_ping_check=False):
+        check_founder_alerts.delay()
+        deadline = monotonic() + 10
+        while monotonic() < deadline and alerts().filter(status__in=["pending", "retrying"]).exists():
+            sleep(.1)
+
+    assert alerts().get(status="cancelled").metadata["role"] == "student"
+    sent = alerts().get(status="sent")
+    assert sent.metadata["role"] == "instructor"
+    history = preferences(founder)["history"]
+    assert history["accepted"] == history["cancelled"] == 1
+    assert history["failed"] == history["pending"] == 0
+    notices = [m for m in mail.outbox if founder.email in m.to]
+    assert len(notices) == 1 and notices[0].to == [founder.email]
+    notice = notices[0].subject + notices[0].body
+    assert "instructor" in notice and "Google" in notice
+    assert "google@example.com" not in notice and sent.operator_event.split(":")[1] not in notice
+
+
 def test_outbox_rollback_revoke_and_reread(founder, roster):
     actor = UserFactory(role="student")
     with transaction.atomic():
