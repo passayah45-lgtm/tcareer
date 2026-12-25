@@ -50,8 +50,13 @@ async function chooseRegistrationEmails() {
 }
 
 async function checkInstructor(page, register) {
-  const shortcuts = page.getByRole("navigation", {name:"Instructor shortcuts"});
-  await shortcuts.getByRole("link", {name:"English teaching offer"}).click();
+  if (register) {
+    const shortcuts = page.getByRole("navigation", {name:"Instructor shortcuts"});
+    await shortcuts.getByRole("link", {name:"English teaching offer"}).click();
+  } else {
+    await page.getByRole("link", {name:"Manage availability", exact:true}).waitFor();
+    await page.getByRole("link", {name:"Teaching offer", exact:true}).click();
+  }
   const application = page.getByRole("region", {name:"Your application"});
   const request = application.getByRole("button", {name:"Request instructor verification"});
   if (register) {
@@ -172,7 +177,8 @@ try {
         assert.equal(await dialog.count(), 0);
       }
       const target = register ? destination :
-        role === "student" ? "/dashboard" : role === "instructor" ? destination : "/settings/notifications";
+        role === "student" ? "/dashboard" :
+        role === "instructor" ? "/instructor/language-teaching/dashboard" : "/settings/notifications";
       await page.waitForURL(origin + target);
       if (role === "instructor") await checkInstructor(page, register);
       if (role === "recruiter" && register) await page.getByText(/Ask your organisation administrator/).waitFor();
