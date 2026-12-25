@@ -1,18 +1,21 @@
 import json
 from datetime import timedelta
+from importlib import import_module
 from io import StringIO
 from unittest.mock import patch
 
 import pytest
+from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import OperationalError, connection
+from django.db import OperationalError, connection, transaction
+from django.db.migrations.exceptions import IrreversibleError
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from apps.notifications.founder import change_registration, registration_status
-from apps.notifications.models import EmailDelivery
+from apps.notifications.models import EmailDelivery, FounderRegistrationChoice
 from apps.users.tests.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -73,6 +76,34 @@ def test_reports_opt_ins_without_tokens_or_addresses(owner, settings):
     raw = json.dumps(result)
     for secret in [owner.email, str(owner.pk), "version", settings.EMAIL_HOST_USER, settings.EMAIL_HOST_PASSWORD]:
         assert secret not in raw
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+def test_rollback_preserves_opt_in_and_withdrawal_during_hold(owner, settings, withdraw):
+    # Exercise the first reverse operation, never the destructive schema operation.
+    migration = import_module("apps.notifications.migrations.0017_founder_registration_choice").Migration
+    guard = migration.operations[-1].reverse_code
+    with transaction.atomic():
+        guard(apps, connection.schema_editor())
+
+    def student_choice():
+        choices = registration_status(owner, timezone.now())["choices"]
+        return next(row for row in choices if row["role"] == "student")
+
+    change_registration(owner, {**student_choice(), "enabled": True})
+    if withdraw:
+        change_registration(owner, {**student_choice(), "enabled": False})
+    choices = FounderRegistrationChoice.objects.filter(owner=owner, role="student")
+    saved = choices.values("enabled", "revision", "scope").get()
+    assert saved["enabled"] == (not withdraw)
+    settings.CORE_PRIVILEGE_HOLD = True
+    assert inspect(blocked=True)["opt_ins"] is None
+    with pytest.raises(IrreversibleError, match="Retain registration choices"), transaction.atomic():
+        guard(apps, connection.schema_editor())
+    assert choices.values("enabled", "revision", "scope").get() == saved
+    settings.CORE_PRIVILEGE_HOLD = False
+    assert inspect()["opt_ins"]["student"] == saved["enabled"]
+    assert not EmailDelivery.objects.filter(template_key="founder_alert").exists()
 
 
 @pytest.mark.parametrize("setting,value,check", [
