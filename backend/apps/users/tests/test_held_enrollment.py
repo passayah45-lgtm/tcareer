@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import jwt
 import pytest
+from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -250,6 +251,40 @@ def test_parallel_use_of_same_signed_receipt_commits_once(case):
         assert sum(result.result(timeout=20) for result in results) == 1
     assert case.state()["version"] == 1
     assert AuditLog.objects.filter(action="owner.enroll.begin").count() == 1
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_sign_in_hash_upgrade_preserves_recovery_state(case, settings, asynchronous):
+    case.begin()
+    original = case.state()
+    previous_hash = case.user.password
+    settings.PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.PBKDF2PasswordHasher", *settings.PASSWORD_HASHERS,
+    ]
+    check = async_to_sync(case.user.acheck_password) if asynchronous else case.user.check_password
+    assert not check(secrets.token_urlsafe(32))
+    assert case.user.password == previous_hash and case.state() == original
+    assert check(case.password)
+    assert case.user.password != previous_hash and case.state() == original
+    case.user.refresh_from_db()
+    assert case.state() == original
+    assert AuditLog.objects.filter(action="owner.enroll.rewrap").count() == 1
+    with pytest.raises(InvalidToken):
+        case.call("status")
+
+
+def test_hash_upgrade_rolls_back_with_failed_audit(case, settings):
+    case.begin()
+    original = case.state()
+    previous_hash = case.user.password
+    settings.PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.PBKDF2PasswordHasher", *settings.PASSWORD_HASHERS,
+    ]
+    with patch.object(service.AuditService, "required", side_effect=AuditUnavailable), pytest.raises(AuditUnavailable):
+        case.user.check_password(case.password)
+    assert case.user.password == previous_hash
+    case.user.refresh_from_db()
+    assert case.user.password == previous_hash and case.state() == original
 
 
 @pytest.mark.parametrize("fault", ["missing", "owner", "binding", "key", "audit"])

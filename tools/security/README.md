@@ -47,14 +47,15 @@ recovery process; a missing proof must never become a reset or login.
 The existing authenticated password-change path locks the current account
 before checking the old password. If a staging record exists it must be
 resealed against the new password hash in the same transaction, with mandatory
-audit. It does not advance the issuer ledger, transfer a challenge to a new
+audit. The same rule covers Django's automatic Super Admin login hash upgrades.
+It does not advance the issuer ledger, transfer a challenge to a new
 session, reissue codes, or authorize recovery. A missing policy, broken seal
 or audit failure stops the change. Reauthenticate after a successful change.
 
 Do not switch to a build that can mutate the password without preserving the
 sealed state, even if its email-reset guard works. Once staging data exists,
 require a compatible fallback and test the credential change in both directions.
-Check all other hash writers, including automatic password-hasher upgrades,
-before enabling enrollment. Never delete a row or restore a previous hash to
+Prohibit direct password writes outside the reviewed paths, including maintenance
+scripts, before enabling enrollment. Never delete a row or restore a previous hash to
 make an old build work. The authenticated change tests are not a lost-primary
 rehearsal or evidence of independent notice delivery.
