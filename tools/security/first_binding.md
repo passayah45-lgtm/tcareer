@@ -38,6 +38,17 @@ No application server should import the verifier or have its signing key.
   a provider's assertions. Unsupported facts must be withheld, not inferred.
   Keep proofs transient. No collector, notification transport, production
   pins or verifier/witness hosting is included here.
+- The `observed-pins-v1` scope requires a signed `observed` object from each
+  non-mail observer with exactly the fields listed in `OBSERVED_FIELDS`.
+  Derive these references from the observer's own authenticated source
+  using the independently provisioned reference scheme. Never copy values
+  from a request, feed expected answers to the collector, or sign guessed
+  data. Never include a raw identity, email or document. If a source cannot
+  attest its fields, omit that observer; a contradictory or malformed signed
+  claim freezes the decision. Existing flags, signatures, independent channel
+  checks and deadlines are still mandatory. Validate at dispatch as well as
+  start, commit and reconciliation. Do not repin or convert an older ledger,
+  or use these comparisons as proof of provider support or owner identity.
 - The witness receives the signed request over an authenticated restricted
   channel and atomically checks the previous state digest and sequence.
   Missing response or a local write error after reservation requires custody

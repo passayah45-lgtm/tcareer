@@ -70,6 +70,16 @@ def opaque(value):
 
 
 CHANNELS = ("primary", "alternate")
+# Independent observers report what they actually saw, not just a match flag.
+# Do not pass the expected references to the collector in the challenge.
+OBSERVED_FIELDS = {
+    "history": ("subject", "installation", "repository", "controller", "historical_record"),
+    "github": ("repository", "controller"),
+    "vps": ("installation", "controller", "release", "fallback"),
+    "account": ("subject", "installation", "credential_version"),
+    "dns": ("origin",),
+    "passkey": ("origin",),
+}
 
 
 @dataclass(frozen=True, repr=False)
@@ -235,7 +245,7 @@ class FirstBinding:
         require(len(set(public.values())) == len(public))
         require(opaque(seals.identity))
         self.seals = seals
-        self.scope = digest([asdict(pins), public, seals.identity])
+        self.scope = digest(["observed-pins-v1", asdict(pins), public, seals.identity])
         self.pins, self.keys, self.signer = pins, dict(keys), signer
         self.collect, self.reserve = collect, reserve
         self.db = ledger.as_uri() + "?mode=rw"
@@ -248,9 +258,14 @@ class FirstBinding:
         reports = {name: signed_claim(token, self.keys[name], name, AUD+":evidence", ctx, now)
                    for name, token in raw.items()}
         # A dispute or revocation must not be masked by another missing observer.
-        for row in reports.values():
+        for name, row in reports.items():
             require(row["iat"] >= ctx["issued"])
             require(row.get("disputed") is False and row.get("revoked") is False)
+            if name in OBSERVED_FIELDS:
+                expected = {field: getattr(self.pins, field) for field in OBSERVED_FIELDS[name]}
+                # Compare the exact signed subset, including JSON types. A
+                # contradiction must not be hidden by another unavailable source.
+                require(canonical(row.get("observed")) == canonical(expected))
         if set(reports) != OBSERVERS:
             raise Incomplete()
         for name in ("history", "github", "vps"):

@@ -102,6 +102,18 @@ class Lab:
         self.signer = Ed25519PrivateKey.generate()
         self.keys = {name: Ed25519PrivateKey.generate() for name in module.OBSERVERS | {"witness"}}
         self.device, self.session, self.source = ref(), ref(), ref()
+        pins = self.pins
+        self.observed = {
+            "history": dict(subject=pins.subject, installation=pins.installation, repository=pins.repository,
+                            controller=pins.controller, historical_record=pins.historical_record),
+            "github": dict(repository=pins.repository, controller=pins.controller),
+            "vps": dict(installation=pins.installation, controller=pins.controller,
+                        release=pins.release, fallback=pins.fallback),
+            "account": dict(subject=pins.subject, installation=pins.installation,
+                            credential_version=pins.credential_version),
+            "dns": dict(origin=pins.origin),
+            "passkey": dict(origin=pins.origin),
+        }
         self.roots = {"primary": ref(), "alternate": ref()}
         self.override, self.missing = {}, set()
         self.receipts = {}
@@ -168,6 +180,8 @@ class Lab:
             "passkey": dict(user_verified=True, origin_verified=True, challenge_matched=True,
                             proof_only=True, credential=self.device),
         }
+        for name, observed in self.observed.items():
+            reports[name]["observed"] = observed
         for name in self.roots:
             destination = getattr(self.pins, name)
             reference = next((n.delivery_ref for n in self.batches[-1] if n.destination == destination),
@@ -353,6 +367,52 @@ def test_delayed_commit_rechecks(lab, fault):
     if fault == "changed_mail_route":
         lab.roots["alternate"] = ref()
     assert lab.run("commit") == "frozen"
+    assert not lab.query("SELECT * FROM first_contact")
+
+
+@pytest.mark.parametrize("name,field", [
+    ("history", "subject"), ("history", "historical_record"), ("history", "repository"),
+    ("history", "installation"), ("history", "controller"),
+    ("github", "repository"), ("github", "controller"),
+    ("vps", "installation"), ("vps", "controller"), ("vps", "release"), ("vps", "fallback"),
+    ("account", "subject"), ("account", "installation"), ("account", "credential_version"),
+    ("passkey", "origin"), ("dns", "origin"),
+])
+def test_signed_positive_flags_cannot_replace_matching_observations(lab, name, field):
+    # Even when the other signatures are valid, and another source is offline.
+    lab.missing.add("alternate")
+    lab.observed[name][field] = ref()
+    assert lab.run("start") == "frozen"
+    assert not lab.batches and not lab.query("SELECT * FROM outbox")
+    assert not lab.query("SELECT * FROM first_contact")
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "type", "different_release"])
+def test_recheck_observed_scope_at_commit(lab, fault):
+    lab.wait()
+    if fault == "missing":
+        del lab.observed["github"]["controller"]
+    elif fault == "extra":
+        lab.observed["history"]["unrequested"] = ref()
+    elif fault == "type":
+        lab.observed["account"]["credential_version"] = float(lab.pins.credential_version)
+    else:
+        lab.observed["vps"]["release"] = lab.pins.fallback
+    assert lab.run("commit") == "frozen"
+    assert len(lab.batches) == 1
+    assert not lab.query("SELECT * FROM first_contact")
+
+
+def test_drift_after_decision_stops_relay(lab):
+    def collect(ctx):
+        if ctx["operation"] == "dispatch":
+            lab.observed["github"]["repository"] = ref()
+        return lab.collect(ctx)
+
+    lab.service.collect = collect
+    with pytest.raises(lab.g.Frozen):
+        lab.run("start")
+    assert lab.seq == 1 and not lab.batches
     assert not lab.query("SELECT * FROM first_contact")
 
 
