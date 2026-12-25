@@ -55,7 +55,9 @@ def status(case):
             return "expired"
         if case.starts_at > now:
             return "scheduled"
-        if not highest(case.requester) or not highest(case.approver):
+        if (not highest(case.requester) or not highest(case.approver)
+                or g.review_conflict(case.approver_id, case.requester_id, case.appointment.holder_id)
+                or g.review_conflict(case.requester_id, case.appointment.holder_id)):
             return "restricted"
         return "active"
     return case.state
@@ -152,7 +154,7 @@ def authorized(actor, case):
         return False
     if case.predecessor_id:
         prior = case.predecessor
-        return highest(actor) and actor.pk != prior.holder_id
+        return highest(actor) and not g.review_conflict(actor.pk, prior.holder_id)
     if case.kind == "delegate" or case.roles:
         return highest(actor) and not post.holder.is_superuser
     return True
@@ -198,7 +200,7 @@ def validate_case(case):
     current(post.version == case.version and not post.department.archived and status(case) != "expired")
     require(authorized(case.requester,case))
     if case.approver_id:
-        require(case.approver_id != case.requester_id and authorized(case.approver,case))
+        require(not g.review_conflict(case.approver_id, case.requester_id) and authorized(case.approver,case))
     if case.kind != "review":
         require(verified(post.holder))
     if case.kind in NEW_POST:
@@ -349,7 +351,7 @@ def decide(actor,pk,action,reason):
         require(actor.pk==case.requester_id and authorized(actor,case))
         current(case.state in ("pending","approved"))
     else:
-        require(actor.pk!=case.requester_id and authorized(actor,case))
+        require(not g.review_conflict(actor.pk, case.requester_id) and authorized(actor,case))
         current(case.state=="pending")
     if status(case)=="expired":
         set_state(actor,case,"expired","Decision window closed")
@@ -414,7 +416,12 @@ def visible_requests(rows, actor, *, executive):
 
 def for_decision(pending, actor):
     """Queue projection only. decide() always rechecks both parties under lock."""
-    pending=pending.exclude(requester=actor).exclude(appointment__holder=actor).exclude(predecessor__holder=actor)
+    from common.controller_conflicts import excluded_reviewers
+    excluded = excluded_reviewers(actor.pk)
+    if excluded is None:
+        return pending.none()
+    pending=pending.exclude(requester_id__in=excluded).exclude(
+        appointment__holder_id__in=excluded).exclude(predecessor__holder_id__in=excluded)
     if highest(actor):
         return pending.exclude(appointment__role="platform_super_admin").exclude(
             Q(kind="delegate") | ~Q(roles=[]),appointment__holder__is_superuser=True,predecessor=None)
@@ -440,7 +447,7 @@ def describe(case, actor):
         previous=case.predecessor.holder.full_name if case.predecessor_id else None,
         deadline=case.deadline,starts_at=case.starts_at,ends_at=case.ends_at,
         created_at=case.created_at,decided_at=case.decided_at,review_due=case.review_due,
-        can_decide=not own and allowed and status(case)=="pending",
+        can_decide=allowed and status(case)=="pending" and not g.review_conflict(actor.pk, case.requester_id),
         can_withdraw=own and allowed and status(case) in ("pending","approved"),
         can_revoke=highest(actor) and post.holder_id!=actor.pk and case.kind=="delegate"
                    and status(case) in ("active","scheduled","restricted"))
