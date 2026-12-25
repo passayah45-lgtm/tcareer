@@ -83,15 +83,33 @@ async function checkInstructor(page, register) {
   assert.equal(await page.getByRole("button", {name:"Publish approved offer"}).count(), 0);
 }
 
+async function bookFreeTrial(page, offer) {
+  assert.match(offer, /^[a-f0-9-]{36}$/);
+  await page.setViewportSize({width:390, height:844});
+  await page.goto(origin + "/language-learning/teachers/" + offer);
+  await page.getByRole("link", {name:"Check availability"}).click();
+  await page.getByRole("group", {name:/^Preview times for /}).getByRole("button").first().click();
+  await page.getByRole("button", {name:"Review free trial"}).click();
+  await page.getByRole("heading", {name:"Review your free trial"}).waitFor();
+  await page.getByText(/Free Trial.*0 USD/).waitFor();
+  const confirmation = page.waitForResponse(r =>
+    r.url().startsWith(origin + "/api/v1/english/trial-bookings/requests/") && r.request().method() === "POST");
+  await page.getByRole("button", {name:"Confirm free trial"}).click();
+  assert.equal((await confirmation).status(), 201);
+  await page.getByRole("heading", {name:"Your trial lesson is confirmed."}).waitFor();
+}
+
 try {
-  await chooseRegistrationEmails();
-  for (const [role, label, destination] of [
-    ["student", "Student", "/onboarding"],
+  const student = ["student", "Student", "/onboarding"];
+  const journeys = credentials.offer ? [student] : [
+    student,
     ["instructor", "Instructor", "/instructor/dashboard"],
     ["recruiter", "Organisation", "/recruiter/dashboard"],
-  ]) {
-    for (const register of [true, false]) {
-      const page = await browser.newPage({viewport: {width:1280, height:600}, locale:"fr-FR"});
+  ];
+  if (!credentials.offer) await chooseRegistrationEmails();
+  for (const [role, label, destination] of journeys) {
+    for (const register of credentials.offer ? [false] : [true, false]) {
+      const page = await browser.newPage({viewport: {width:1280, height:600}, locale:"fr-FR", timezoneId:"Asia/Kolkata"});
       page.setDefaultTimeout(10000);
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
@@ -180,6 +198,7 @@ try {
         role === "student" ? "/dashboard" :
         role === "instructor" ? "/instructor/language-teaching/dashboard" : "/settings/notifications";
       await page.waitForURL(origin + target);
+      if (credentials.offer) await bookFreeTrial(page, credentials.offer);
       if (role === "instructor") await checkInstructor(page, register);
       if (role === "recruiter" && register) await page.getByText(/Ask your organisation administrator/).waitFor();
       console.log(label, register ? "new" : "returning", target);

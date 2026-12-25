@@ -120,6 +120,53 @@ def test_existing_verified_email_match_without_role_or_password_changes(google_t
     assert User.objects.filter(email__iexact=user.email).count() == 1
 
 
+def run_google_browser(live_server, credentials):
+    subprocess.run(
+        ["node", "tests/google-onboarding.mjs"],
+        cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=140,
+        env={**os.environ, "TCAREER_TEST_API": live_server.url},
+        input=json.dumps(credentials), text=True,
+    )
+
+
+def check_trial_booking(live_server, student_token, offer, case):
+    from django.contrib.auth.models import Group
+
+    from apps.profiles.booking_models import TrialBooking
+    from apps.profiles.teaching_calendar import free_trial_slots
+    from apps.profiles.test_teaching_calendar import write
+    from apps.profiles.test_trial_booking import client
+    from apps.verification.services import approve_verification
+
+    # Only the disposable test database has this availability and these two reviewers.
+    write(offer, zone="Asia/Kolkata", weekly={day: [(540, 600)] for day in range(7)})
+    teacher = client(offer.instructor.user)
+    reviewer = client(UserFactory(role="platform_admin"))
+    review = f"/api/v1/english/reviews/offers/{offer.pk}/"
+    decision = {"decision": "approve", "revision": offer.revision}
+    assert teacher.post(review, decision, format="json").status_code == 403
+    assert reviewer.post(review, decision, format="json").status_code == 409
+    assert not free_trial_slots(offer.pk)
+    verifier = UserFactory(is_staff=True)
+    verifier.groups.add(Group.objects.get_or_create(name="verification_staff")[0])
+    approve_verification(request_id=case.pk, staff_user=verifier, reason="Synthetic browser rehearsal")
+    assert reviewer.post(review, decision, format="json").status_code == 200
+    assert not free_trial_slots(offer.pk)
+    mine = "/api/v1/english/teaching-offer/"
+    token = teacher.get(mine).data["edit_token"]
+    assert teacher.post(mine + "publish/", {"edit_token": token}, format="json").status_code == 200
+    available = free_trial_slots(offer.pk)
+    assert available
+
+    run_google_browser(live_server, {"student": student_token, "offer": str(offer.pk)})
+    booking = TrialBooking.objects.get(offer=offer)
+    assert booking.learner_id == User.objects.get(email="student@example.com").pk
+    assert booking.status == "confirmed" and booking.price == 0 and booking.minutes == 30
+    assert booking.teacher_timezone == "Asia/Kolkata"
+    assert booking.start in {start for start, _ in available}
+    assert booking.start not in {start for start, _ in free_trial_slots(offer.pk)}
+
+
 @pytest.mark.skipif(os.getenv("TCAREER_GOOGLE_BROWSER") != "1", reason="Requires a built loopback preview with GIS")
 @pytest.mark.django_db(transaction=True)
 def test_google_callback_journey(google_token, live_server, settings):
@@ -150,12 +197,7 @@ def test_google_callback_journey(google_token, live_server, settings):
         "super_admin": str(founder.pk), "platform_admin": str(UserFactory(role="platform_admin").pk),
         "instructor": str(UserFactory(role="instructor").pk),
     })
-    subprocess.run(
-        ["node", "tests/google-onboarding.mjs"],
-        cwd=Path(__file__).resolve().parents[4] / "frontend", check=True, timeout=140,
-        env={**os.environ, "TCAREER_TEST_API": live_server.url},
-        input=json.dumps(credentials), text=True,
-    )
+    run_google_browser(live_server, credentials)
     for role in roles:
         user = User.objects.get(email=f"{role}@example.com")
         assert user.role == role and user.oauth_accounts.count() == 1
@@ -173,3 +215,5 @@ def test_google_callback_journey(google_token, live_server, settings):
             notices = [message for message in mail.outbox if founder.email in message.to]
             assert len(notices) == 1 and "instructor" in notices[0].subject
             assert user.email not in notices[0].body and str(user.pk) not in notices[0].body
+            check_trial_booking(live_server, credentials["student"], offer, case)
+    assert EmailDelivery.objects.filter(operator_event__startswith="registration:").count() == 1
