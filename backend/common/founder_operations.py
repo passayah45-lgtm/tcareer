@@ -140,6 +140,7 @@ def signals(now):
 def overview(user, now):
     if not authorized(user):
         return None
+    from apps.notifications.founder import registration_status
     from django.db.models import Count
     numbers = User.objects.aggregate(**{
         key: Count("pk", filter=condition) for key, condition in people(now).items()
@@ -161,6 +162,7 @@ def overview(user, now):
         upcoming=Count("pk", filter=Q(status="confirmed", begins__gt=now)),
     )
     return dict(**numbers, **bookings, customers=customer_counts(now),
+                registration_alerts=registration_status(user, now),
                 verified_instructors=verified.count(), published_offers=offers,
                 completed=lessons(now, True).count(),
                 alert_failures=EmailDelivery.objects.filter(operator_event__isnull=False, recipient=user,

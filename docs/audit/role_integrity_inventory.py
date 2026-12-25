@@ -126,6 +126,7 @@ if "--check-api" in sys.argv:
     expected[question + "approve/", "POST"] = "IsAuthenticated"
     expected[question + "structured-review/", "GET"] = "IsAuthenticated"
     expected["api/v1/courses/reviewer/lessons/<uuid:lesson_id>/preview/", "GET"] = "IsAuthenticated"
+    expected["api/v1/platform/management/registration-alerts/", "PUT"] = "IsAuthenticated"
     base = "api/v1/learning/"
     scoped = base + "<slug:code>/"
     for route in (base + "languages/", scoped + "options/", scoped + "teachers/", scoped + "teachers/<uuid:pk>/",
@@ -163,7 +164,7 @@ if "--check-api" in sys.argv:
     changes = [(*key, expected.get(key), current.get(key))
                for key in sorted(expected.keys() | current.keys()) if expected.get(key) != current.get(key)]
     gated = sum(row[0] == "DRF gated" for row in rows.values())
-    if changes or gated != 470 + 23 + 8 + 6 + 1 + 2 or duplicates != 2:
+    if changes or gated != 470 + 23 + 8 + 6 + 1 + 2 + 1 or duplicates != 2:
         raise SystemExit(f"Review API drift: gated={gated}, duplicates={duplicates}, changes={changes}")
     print(f"Matched {len(current)} API method/guard pairs; {gated} gated methods.")
     sys.exit(0)
