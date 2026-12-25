@@ -1,0 +1,119 @@
+.tc-self-practice *{box-sizing:border-box}
+.tc-self-practice{--navy:#093875;--surface:#fff;--text:#0b2143;--subtle:#536680;--line:#d6e1ef;--pale:#eff5ff;--gold:#e4a327}
+.tc-self-practice{color:var(--text);font-size:16px;line-height:1.5;outline:none}
+.tc-self-practice .line,.tc-self-practice .private,.tc-self-practice .legend,.tc-self-practice .legend span,.tc-self-practice button,.tc-self-practice .good,.tc-self-practice .bad{display:flex;align-items:center;gap:10px}
+.tc-self-practice .line{justify-content:space-between;flex-wrap:wrap}
+.tc-self-practice .private,.tc-self-practice .muted,.tc-self-practice .tag,.tc-self-practice .legend,.tc-self-practice .notice{font-size:14px}
+.tc-self-practice .private,.tc-self-practice .legend,.tc-self-practice .muted,.tc-self-practice .notice,.tc-self-practice .lead,.tc-self-practice p{color:var(--subtle)}
+.tc-self-practice .private{font-weight:600;gap:6px}
+.tc-self-practice svg{width:19px;height:19px;flex:none}
+.tc-self-practice h2,.tc-self-practice h2,.tc-self-practice h3,.tc-self-practice p,.tc-self-practice blockquote{margin:0}
+
+.tc-self-practice h2{font-size:21px}
+.tc-self-practice h3{font-size:18px}
+.tc-self-practice .tag{display:flex;gap:9px;align-items:center;color:var(--navy);font-weight:650}
+.tc-self-practice .tag:before{content:"";height:16px;width:4px;background:var(--gold)}
+.tc-self-practice .lead{font-size:17px}
+.tc-self-practice .panel,.tc-self-practice details,.tc-self-practice .record{border-radius:8px;background:var(--surface);border:1px solid var(--line);padding:28px;box-shadow:0 3px 10px #172f5505}
+.tc-self-practice .intro,.tc-self-practice .scores{margin-top:26px}
+.tc-self-practice .skills,.tc-self-practice .layout,.tc-self-practice .scores,.tc-self-practice .groups,.tc-self-practice .numbers,.tc-self-practice fieldset{display:grid}
+.tc-self-practice .skills{grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line);margin:24px 0;padding:24px 0}
+.tc-self-practice .skills>div{padding:0 24px}
+.tc-self-practice .skills>div:first-child{padding-left:0}
+.tc-self-practice .skills>div+div{border-left:1px solid var(--line)}
+.tc-self-practice .skills svg{width:32px;height:32px;color:var(--navy);margin-bottom:8px}
+.tc-self-practice .skills p{margin:4px 0 14px;font-size:15px}
+.tc-self-practice .skills b{font-size:14px;color:var(--navy)}
+.tc-self-practice button,.tc-self-practice select{font:inherit;cursor:pointer}
+.tc-self-practice button{min-height:44px;border-radius:7px;border:1px solid var(--navy);background:var(--navy);color:#fff;justify-content:center;font-weight:600;padding:8px 18px}
+.tc-self-practice button:hover{background:#004b9b}
+.tc-self-practice button:disabled{opacity:.55;cursor:default}
+.tc-self-practice .secondary,.tc-self-practice select,.tc-self-practice .record,.tc-self-practice .numbers button{color:var(--navy);background:var(--surface);border:1px solid var(--line)}
+.tc-self-practice .secondary:hover,.tc-self-practice .numbers button:hover,.tc-self-practice .record:hover,.tc-self-practice label:hover{background:var(--pale)}
+.tc-self-practice .link{padding:0;background:none;border:none;color:var(--navy)}
+.tc-self-practice .link:hover{background:none;text-decoration:underline}
+.tc-self-practice :focus-visible,.tc-self-practice label:focus-within{outline:3px solid #996500;outline-offset:3px}
+.tc-self-practice progress{display:block;border:0;appearance:none;width:100%;height:7px;border-radius:8px;overflow:hidden;background:#dfe8f5;accent-color:var(--navy)}
+.tc-self-practice progress::-webkit-progress-bar{background:#dfe8f5}
+.tc-self-practice progress::-webkit-progress-value{background:var(--navy)}
+.tc-self-practice .total{margin:10px 0 24px}
+.tc-self-practice .layout{grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+.tc-self-practice .question h2{font-size:23px;margin:18px 0 20px}
+.tc-self-practice blockquote{margin-top:14px;padding:13px 16px;border-left:3px solid #a4badb;background:#f5f8fc}
+.tc-self-practice fieldset{gap:12px;border:none;margin:0;padding:0;min-width:0}
+.tc-self-practice label{display:flex;align-items:center;gap:12px;border:1px solid var(--line);cursor:pointer;border-radius:7px;padding:12px 16px;min-height:50px}
+.tc-self-practice .chosen{background:var(--pale);border-color:#1259ae}
+.tc-self-practice input{accent-color:var(--navy);margin:0;width:18px;height:18px;flex:none}
+.tc-self-practice .bottom{margin-top:24px}
+.tc-self-practice .navigator{padding:22px}
+.tc-self-practice .navigator h2{font-size:18px}
+.tc-self-practice .navigator h3{font-size:14px;margin:13px 0 7px}
+.tc-self-practice .numbers{grid-template-columns:repeat(5,1fr);gap:7px}
+.tc-self-practice .numbers button{font-size:14px;padding:0;min-height:36px}
+.tc-self-practice .numbers .answered,.tc-self-practice .legend span:first-child svg{background:#dfebfc;color:#033674}
+.tc-self-practice .numbers [aria-current=step]{color:#fff;background:var(--navy);box-shadow:0 3px var(--gold)}
+.tc-self-practice .legend{gap:12px;font-size:13px;margin-top:16px}
+.tc-self-practice .legend span{gap:5px}
+.tc-self-practice .legend svg{width:15px;height:15px}
+.tc-self-practice .notice{border-top:1px solid var(--line);padding-top:18px;margin-top:30px}
+.tc-self-practice .scores{grid-template-columns:160px repeat(3,1fr);gap:24px}
+.tc-self-practice .summary{color:var(--navy)}
+.tc-self-practice .summary strong{display:block;font-size:30px}
+.tc-self-practice .scores progress{margin:12px 0}
+.tc-self-practice .scores p,.tc-self-practice details p{font-size:15px}
+.tc-self-practice .review{margin:30px 0 16px}
+.tc-self-practice select{border-radius:6px;padding:8px;min-height:44px}
+.tc-self-practice details,.tc-self-practice .record{margin-bottom:10px;padding:14px 18px}
+.tc-self-practice summary{cursor:pointer}
+.tc-self-practice summary b{display:block;margin-top:8px}
+.tc-self-practice details p{margin-top:8px}
+.tc-self-practice .good,.tc-self-practice .bad{display:inline-flex;font-weight:600;gap:6px}
+.tc-self-practice .good{color:#006749}
+.tc-self-practice .bad,.tc-self-practice [role=alert]{color:#9f2921}
+.tc-self-practice .record{width:100%;justify-content:space-between;flex-wrap:wrap}
+@media(max-width:900px){
+.tc-self-practice .layout{grid-template-columns:1fr}
+.tc-self-practice .groups{grid-template-columns:repeat(3,1fr);gap:14px}
+.tc-self-practice .scores{grid-template-columns:1fr 1fr}
+.tc-self-practice .skills>div{padding:0 14px}
+}
+@media(max-width:650px){
+.tc-self-practice{font-size:15px}
+.tc-self-practice .private{font-size:13px}
+.tc-self-practice .private svg{width:15px}
+.tc-self-practice h2{font-size:20px}
+.tc-self-practice .lead{font-size:16px}
+.tc-self-practice .panel{padding:18px}
+.tc-self-practice .skills,.tc-self-practice .scores,.tc-self-practice .groups{grid-template-columns:1fr}
+.tc-self-practice .skills{padding:0;margin:16px 0}
+.tc-self-practice .skills>div{padding:14px 0;display:grid;grid-template-columns:32px 1fr auto;gap:4px 10px;align-items:center}
+.tc-self-practice .skills>div+div{border:none;border-top:1px solid var(--line)}
+.tc-self-practice .skills p{grid-column:2/4;margin:0;font-size:14px}
+.tc-self-practice .skills b{grid-column:3;grid-row:1;font-size:12px}
+.tc-self-practice .skills h3{font-size:16px}
+.tc-self-practice .skills svg{margin:0;width:24px}
+.tc-self-practice .intro button{width:100%}
+.tc-self-practice .question h2{font-size:20px}
+.tc-self-practice label{padding:10px}
+.tc-self-practice button{padding:7px 11px;gap:6px}
+.tc-self-practice .groups{gap:2px}
+.tc-self-practice .numbers button{min-height:42px}
+.tc-self-practice .layout{gap:16px}
+.tc-self-practice .summary strong{font-size:26px}
+}
+
+.tc-self-practice .required {font-size:14px;color:var(--subtle);margin-bottom:10px}
+.tc-self-practice .required span,.tc-self-practice span.required {color:#b42318}
+.tc-self-practice .panel {color:var(--text)}
+.tc-self-practice .notice {padding-bottom:20px}
+.tc-self-practice label {color:var(--text)}
+.tc-self-practice .tag {display:flex}
+.tc-self-practice button {letter-spacing:0}
+.tc-self-practice .link {color:var(--navy)}
+.tc-self-practice .intro svg {flex-shrink:0}
+.dark .tc-self-practice {--surface:#152440;--text:#f2f6ff;--line:#445774;--pale:#23395a;--subtle:#bfccdf;--navy:#aacbff}
+.dark .tc-self-practice button:not(.link,.secondary,.record):not(.numbers button),
+.dark .tc-self-practice .numbers [aria-current=step] {color:#0b2143;background:#aacbff}
+.dark .tc-self-practice blockquote {background:#23395a}
+.dark .tc-self-practice .good {color:#88edbd}
+.dark .tc-self-practice :is(.bad,[role=alert],.required span,span.required) {color:#ffada2}

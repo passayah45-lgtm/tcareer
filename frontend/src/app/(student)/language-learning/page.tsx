@@ -80,7 +80,7 @@ function LearningForm() {
                   onChange={e => setForm({...form,[field]: e.target.value || null})}>
                   <option value="">{field === "current_level" ? "I don't know my level" : "Select an option"}</option>
                   {options.map(v => <option key={v} value={v}>{label(v)}</option>)}</select>
-                {field==="current_level" && <small id="level-source">Self-reported, not a placement result.</small>}
+                {field==="current_level" && <small id="level-source">Self-reported, not an assessment result.</small>}
               </div>)}
           </div>
         </fieldset>

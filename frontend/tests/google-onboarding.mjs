@@ -51,20 +51,62 @@ try {
       await page.getByText("Test Google callback").waitFor();
       const fitsHeight = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
       assert.ok(await fitsHeight(), "Full login including registration link must fit a short laptop viewport");
-      if (register) {
+      if (register && role !== "instructor") {
         await page.setViewportSize({width:1280, height:720});
         await page.getByRole("link", {name:"Create an account"}).click();
-        await page.getByRole("radio", {name: label}).check();
+        // A role on the email form must not preselect a Google account type.
+        await page.getByRole("radio", {name: "Instructor"}).check();
         await page.getByText("Test Google callback").waitFor();
         assert.ok(await fitsHeight(), "Registration should fit at 1280x720");
         // The login button's late response must not register the current form.
         await page.evaluate(() => window.google.accounts.id.firstClick());
       }
-      const submitted = page.waitForResponse(r => r.url() === origin + "/api/v1/auth/google/");
-      await page.getByText("Test Google callback").click();
-      const response = await submitted;
-      assert.equal(response.status(), register ? 201 : 200);
-      assert.equal(response.request().postDataJSON().role, register ? role : undefined);
+      const googleResponse = () => page.waitForResponse(r => r.url() === origin + "/api/v1/auth/google/");
+      const begin = async () => {
+        const submitted = googleResponse();
+        await page.getByText("Test Google callback").click();
+        const response = await submitted;
+        assert.equal(response.status(), 200);
+        assert.equal(response.request().postDataJSON().role, undefined);
+        return (await response.json()).data;
+      };
+      const dialog = page.getByRole("dialog", {name:"I am joining as:"});
+      const data = await begin();
+      if (register) {
+        assert.deepEqual(data, {role_required:true});
+        await dialog.waitFor();
+        const proceed = dialog.getByRole("button", {name:"Continue", exact:true});
+        assert.equal(await dialog.getByRole("radio").count(), 3);
+        assert.equal(await dialog.getByRole("radio", {checked:true}).count(), 0);
+        assert.ok(await proceed.isDisabled());
+        assert.ok(!(await page.context().cookies()).some(c => c.name === "tcareer_refresh"));
+        assert.equal(await page.evaluate(() => localStorage.getItem("tcareer.session-change")), null);
+        if (role === "instructor") {
+          await page.setViewportSize({ width: 360, height: 640 });
+          await dialog.getByRole("radio", {name:"Student"}).check();
+          await dialog.getByRole("button", {name:"Cancel"}).click();
+          await dialog.waitFor({state:"detached"});
+          assert.deepEqual(await begin(), {role_required:true});
+          await dialog.waitFor();
+          assert.ok(await proceed.isDisabled());
+          assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+          await dialog.getByRole("radio", {name:"Student"}).press("ArrowRight");
+        } else {
+          await dialog.getByRole("radio", {name:label}).check();
+        }
+        assert.ok(await dialog.getByRole("radio", {name:label}).isChecked());
+        assert.ok(await proceed.isEnabled());
+        const completed = googleResponse();
+        await proceed.click();
+        const result = await completed;
+        assert.equal(result.status(), 201);
+        assert.equal(result.request().postDataJSON().role, role);
+        assert.equal((await result.json()).data.user.role, role);
+      } else {
+        assert.equal(data.created, false);
+        assert.equal(data.user.role, role);
+        assert.equal(await dialog.count(), 0);
+      }
       const target = register ? destination :
         role === "student" ? "/dashboard" : role === "instructor" ? destination : "/settings/notifications";
       await page.waitForURL(origin + target);

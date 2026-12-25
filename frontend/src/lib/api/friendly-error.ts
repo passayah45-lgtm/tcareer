@@ -17,7 +17,7 @@ const conflicts: Record<string,string> = {
   lesson_cutoff:"The time limit for this change has passed.",
   lesson_expired:"The proposal expired. The original lesson time has not changed.",
   lesson_time_unavailable:"That time is no longer available. Choose another time.",
-  "placement_unavailable": "English placement is not available yet. Questions and scoring must first pass academic review.",
+  "placement_unavailable": "The English assessment is not available yet. Questions and scoring must first pass academic review.",
   "already_submitted": "This attempt was already submitted. Open your history to see the result.",
   "form_retired": "This assessment version has closed. Start a new attempt.",
   "offer_currency_unavailable": "The teacher must set a new GNF or USD price and submit the offer for review.",

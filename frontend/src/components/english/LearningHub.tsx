@@ -2,6 +2,7 @@
 import {FieldMark} from "@/components/shared/FieldMark";
 
 import {LastCheckpoint} from "./StudyPlan";
+import CommissionPreview from "./CommissionPreview";
 
 import {BookOpen,CalendarDays,ClipboardList,History as HistoryIcon,Bell,CalendarClock,ChartNoAxesColumn,ChevronRight,ContactRound,GraduationCap,LayoutDashboard,ListChecks,MessageSquare,NotebookPen,Star,Target,Users,Waypoints,type LucideIcon} from "lucide-react";
 import Link from "next/link";
@@ -86,7 +87,7 @@ function DashboardView({teacher:t}:{teacher:boolean}){
     [href(t,"overview",demo),"Learning progress",LayoutDashboard],[href(t,"skills",demo),"Skill assessments",ChartNoAxesColumn],
     [href(t,"words",demo),t?"Review vocabulary":"Vocabulary revision",BookOpen],[href(t,"corrections",demo),"Grammar corrections",NotebookPen],
     ...(!t?[[href(false,"people",demo),"My teachers",Users],[r+"/practice/history","Practice history",HistoryIcon],
-      [r+"/placement/history","Placement results",ListChecks]] as WorkAction[]:[])
+      [r+"/placement/history","Assessment results",ListChecks]] as WorkAction[]:[])
   ];
   return <div className={s.shell}>
     {demo&&<p className={s.demo}>Local QA workspace · simulated lesson records</p>}
@@ -106,6 +107,7 @@ function DashboardView({teacher:t}:{teacher:boolean}){
     </section>
     {!t&&<section className={s.band}><div className={s.bandHead}><h2>Continue learning</h2><Link className={s.jump} href={r+"/continue"}>All unfinished learning <ChevronRight aria-hidden size={16}/></Link></div><LastCheckpoint/></section>}
     <section className={s.band}><div className={s.bandHead}><h2>{t?"Teaching workspace":"Learning tools"}</h2></div><WorkLinks label={t?"Manage teaching":"Learning shortcuts"} items={tools}/></section>
+    {t&&process.env.NEXT_PUBLIC_LESSON_TERMS_PREVIEW==="1"&&<CommissionPreview/>}
     <RecentLessons teacher={t} demo={demo}/>
     <section className={s.band}><div className={s.bandHead}><h2>Learning records</h2></div><WorkLinks label="Learning records" items={records}/></section>
     <div className={s.settings}><WorkLinks label="Account and communication" items={[...(d.messaging?[["/language-learning/messages","Marketplace messages",MessageSquare] as WorkAction]:[]),["/settings/notifications","Notification settings and email history",Bell]]}/>{display.control}</div>{demo&&!t&&<DemoCheckout/>}

@@ -53,7 +53,7 @@ async function checkArea(p,area){
     assert.match(body,/Next in your English programme|Resume English practice/);
     assert.match(body,/My schedule/);
   }else if(area==="learning"){
-    assert.match(body,/Provisional placement: A2/);
+    assert.match(body,/Provisional level: A2/);
     assert.match(body,/Not assessed: listening, speaking, writing, pronunciation/);
     assert.match(body,/8 of 8 available/);
     assert.match(body,/4 of 4 available/);
@@ -92,7 +92,7 @@ async function checkArea(p,area){
 
 async function checkPractice(p){
   await p.goto(host+"/dashboard?view=learning");
-  await p.getByRole("link",{name:/Provisional placement: A2/}).click();
+  await p.getByRole("link",{name:/Provisional level: A2/}).click();
   await p.getByRole("heading",{name:"Practice at A2"}).waitFor();
   await p.locator('a[href*="category=listening"]').click();
   await p.getByText("QA: A change of meeting time",{exact:true}).first().waitFor();

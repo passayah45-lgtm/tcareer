@@ -311,6 +311,14 @@ CELERY_BEAT_SCHEDULE = {
     "recover-trial-lesson-emails": {"task": "tasks.email.recover_lesson_emails", "schedule": 60.0},
 }
 CELERY_TASK_ALWAYS_EAGER = False
+FOUNDER_ALERT_USER_ID = env("FOUNDER_ALERT_USER_ID", default="")
+FOUNDER_CONTROLLED_ACCOUNTS = env("FOUNDER_CONTROLLED_ACCOUNTS", default="")
+FOUNDER_ALERT_EMAIL = env("FOUNDER_ALERT_EMAIL", default="")
+PHOTO_BACKUP_HEARTBEAT = env("PHOTO_BACKUP_HEARTBEAT", default="")
+if FOUNDER_ALERT_USER_ID and FOUNDER_ALERT_EMAIL:
+    CELERY_BEAT_SCHEDULE["founder-operational-alerts"] = {
+        "task": "tasks.email.check_founder_alerts", "schedule": 300.0,
+    }
 if env.bool("ENGLISH_STUDY_REMINDERS_ENABLED", default=False):
     CELERY_BEAT_SCHEDULE["english-study-reminders"] = {
         "task": "apps.profiles.english_study_reminders", "schedule": 3600.0,
