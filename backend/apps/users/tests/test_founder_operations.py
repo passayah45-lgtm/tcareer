@@ -210,6 +210,48 @@ def test_worker_interruption_requires_manual_review(founder, roster, settings, m
     assert not mail.outbox
 
 
+@pytest.mark.parametrize("stage", ["connect", "connect_error", "sent"])
+def test_expired_claim_never_reopens_or_overrides_manual_review(founder, roster, stage):
+    from tasks.email import check_founder_alerts
+
+    registration(UserFactory(role="instructor"), "Google")
+    item = alerts().get()
+
+    def retire():
+        alerts().filter(pk=item.pk).update(updated_at=timezone.now() - timedelta(minutes=16))
+        check_founder_alerts.run()
+        if stage == "connect_error":
+            raise ConnectionError
+        return 1
+
+    with patch("apps.notifications.founder.monitor"), patch("django.core.mail.get_connection") as connect, \
+            patch("django.core.mail.EmailMessage.send") as send, patch("tasks.email.deliver_founder_alert.delay") as retry:
+        if stage == "sent":
+            send.side_effect = retire
+        else:
+            connect.return_value.__enter__.side_effect = retire
+        deliver(item.pk)
+        deliver(item.pk)
+        check_founder_alerts.run()
+        retry.assert_not_called()
+        assert send.call_count == (1 if stage == "sent" else 0)
+    item.refresh_from_db()
+    assert item.status == "failed" and item.failed_at and not item.sent_at
+    assert item.last_error == "Check uncertain handoff before manual action."
+    assert preferences(founder)["history"]["failed"] == 1
+
+
+def test_connection_failures_stop_at_three_without_handoff(founder, roster):
+    registration(UserFactory(role="student"), "email")
+    item = alerts().get()
+    with patch("django.core.mail.get_connection", side_effect=ConnectionError) as connect:
+        for _ in range(4):
+            deliver(item.pk)
+    item.refresh_from_db()
+    assert connect.call_count == item.retry_count == 3
+    assert item.status == "failed" and item.failed_at and not mail.outbox
+
+
 def test_no_retry_after_uncertain_handoff(founder, roster):
     registration(UserFactory(role="student"), "email")
     item = alerts().get()
