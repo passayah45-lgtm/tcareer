@@ -68,6 +68,11 @@ def check(sha, env, get=api):
     require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["GITHUB_REF_PROTECTED"] == "true")
     require(env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] == REPO.split("/")[0])
     require(env["GITHUB_RUN_ATTEMPT"] == "1")
+    return check_push(sha, get)
+
+
+def check_push(sha, get):
+    require(re.fullmatch("[0-9a-f]{40}", sha))
     require(get("commits/main")["sha"] == sha)
     runs = get(f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=1")
     require(runs["workflow_runs"])

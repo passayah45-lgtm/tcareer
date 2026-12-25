@@ -55,3 +55,53 @@ Acceptance requires evidence of refusal of a stale receipt, changed pin, unappro
 run, wrong digest and invalid recovery proof, plus a successful isolated rollback and
 an approved live switch without a laptop. Until then do not substitute this workflow
 for the current release safeguards.
+
+## Outbound alternative: observation only
+
+`observe.py --head` reads the public protected main revision via outbound HTTPS.
+`observe.py RUN_ID` additionally checks a completed dispatch against current main,
+the exact CI jobs, environment restrictions and the run-specific owner decision.
+This is an audit of a past event, **not** a release queue or an execution permit.
+It uses no credentials, accepts no incoming connections, follows no redirects and
+does not pull images, write files, launch a shell or call the SSH client. Run with
+Python bytecode output disabled. It is not installed or scheduled on any host.
+
+For a future pull-based release, use a separately reviewed non-root observer and
+an independently maintained local verifier. Require a purpose-specific, attested
+release request binding the workflow identity, environment, target, image digests,
+commit, expiry and unique request ID. Require durable replay prevention and the
+same local recovery, hold, rollback and live health checks as above. Do not turn
+an observed workflow success into a command, run repository code on the VPS or
+install an Actions runner on the shared host. Reject missing or rate-limited
+evidence. No production access is granted by this observer.
+
+Optional read-only evidence check: `observe.py --recovery RUN_ID` checks the
+same completed run, then independently verifies a private, host-local OpenSSH
+signature and SHA-256 bindings. It is not a pre-switch authorization.
+The non-root observer must not control any file in /etc/tcareer-release.
+An operator pins one dedicated recovery public key in recovery-signers
+(principal recovery, namespace tcareer-restore-v1), never the release key.
+Keep its private counterpart outside GitHub, S3 and the application host.
+Only an independently verified recovery process may sign recovery.json
+(sorted compact JSON, no newline; schema in test_restore_evidence). Place
+recovery.json.sig alongside approved-plan.json, database.receipt and
+photos.receipt. The plan must include the image digests and rollback scope;
+receipts must identify exact object versions and ciphertext hashes. Keep all
+files root-owned and private to the verifier. Never publish these files.
+The check accepts database captures under one hour old and photo captures
+under four hours old. It cannot prove the signer performed a restore. Retain
+the actual isolated tests, live capture comparison and replay ledger.
+
+For the combined booking and Google role release, compare the signed plan
+with an independently collected, root-owned `observed-pins.json` in the same
+directory. Both use compact sorted JSON without a newline. See
+`test_signed_plan_must_match_observed_images_and_guarded_fallback` for the
+exact shape. The collector must bind the previous checkout, backend and
+frontend IDs, settings fingerprint, migration ledger and restore image to
+the candidate commit and run. Resolve each attested registry manifest to
+its Docker image ID independently; do not derive these observations from the
+plan. Only the candidate backend ID can replace the photo capture pin.
+The fallback keeps both new images with rehearsed prior settings or fences
+the failing service. No migrations, extra services or hold changes are
+supported. This compares evidence only; it does not collect pins, attest
+images, restore data, authorize a switch or change a running service.
