@@ -445,8 +445,9 @@ def forgot_password(request):
         try:
             user = User.objects.get(email=email, is_active=True)
             token = PasswordResetToken.create_for_user(user)
-            from tasks.email import send_password_reset_email
-            transaction.on_commit(lambda: send_password_reset_email.delay(str(user.id), token))
+            if token is not None:
+                from tasks.email import send_password_reset_email
+                transaction.on_commit(lambda: send_password_reset_email.delay(str(user.id), token))
         except User.DoesNotExist:
             pass  # Return 200 regardless to prevent email enumeration
     return Response(

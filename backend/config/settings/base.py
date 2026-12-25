@@ -421,6 +421,8 @@ LOGGING = {
         "level": "INFO",
     },
     "loggers": {
+        # Do not emit credential identifiers or browser challenge material.
+        "fido2": {"handlers": [], "level": "WARNING", "propagate": False},
         "django": {
             "handlers": ["console"],
             "level": "INFO",

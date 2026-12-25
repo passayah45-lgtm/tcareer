@@ -48,6 +48,10 @@ def limited_session(request, session):
     match = request.resolver_match
     if match and match.view_name in PERSONAL:
         return session
+    if match and match.view_name == "users:held-enrollment" and request.method == "POST":
+        from apps.users.held_api import EnrollmentView, eligible
+        if type(request.parser_context["view"]) is EnrollmentView and eligible(user):
+            return session
     from apps.profiles import english_urls as lesson
     from apps.profiles.learning_languages import Languages, LanguagePlan
     view = request.parser_context["view"]
