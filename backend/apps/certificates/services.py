@@ -5,7 +5,7 @@ from io import BytesIO
 
 import qrcode
 from django.conf import settings
-from django.template.loader import render_to_string
+from qrcode.image.pure import PyPNGImage
 
 from apps.courses.models import Enrollment, EnrollmentStatus
 from common.audit import AuditService
@@ -34,9 +34,9 @@ def _generate_qr_base64(url: str) -> str:
     )
     qr.add_data(url)
     qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white")
+    img = qr.make_image(image_factory=PyPNGImage)
     buffer = BytesIO()
-    img.save(buffer, format="PNG")
+    img.save(buffer)
     buffer.seek(0)
     return base64.b64encode(buffer.getvalue()).decode()
 
@@ -134,20 +134,10 @@ class CertificateService:
             enrollment.completed_at.strftime("%B %d, %Y") if enrollment.completed_at else "N/A"
         )
 
-        html_content = render_to_string(
-            "certificates/certificate.html",
-            {
-                "student_name": enrollment.user.get_full_name(),
-                "course_title": enrollment.course.title,
-                "issued_date": issued_date,
-                "cert_number": cert_number,
-                "verify_url": verify_url,
-                "qr_base64": qr_base64,
-            },
-        )
-
         # Preserve eligible awards and their verification records without a file.
-        pdf_url = "" if object_storage_paused() else CertificateService._render_and_upload(html_content, cert_number)
+        pdf_url = "" if object_storage_paused() else CertificateService._render_and_upload(
+            enrollment, issued_date, cert_number, qr_base64,
+        )
 
         certificate = Certificate.objects.create(
             user=enrollment.user,
@@ -181,14 +171,14 @@ class CertificateService:
         return certificate
 
     @staticmethod
-    def _render_and_upload(html_content: str, cert_number: str) -> str:
-        """Render HTML to PDF and upload to S3. Returns the PDF URL."""
+    def _render_and_upload(enrollment, issued_date, cert_number, qr_base64) -> str:
+        """Render fixed certificate content and upload to the existing S3 destination."""
         try:
-            from weasyprint import HTML
-
-            pdf_buffer = BytesIO()
-            HTML(string=html_content).write_pdf(pdf_buffer)
-            pdf_buffer.seek(0)
+            from common.print_documents import certificate_pdf
+            pdf_buffer = BytesIO(certificate_pdf(
+                enrollment.user.get_full_name(), enrollment.course.title, issued_date,
+                cert_number, base64.b64decode(qr_base64, validate=True),
+            ))
 
             s3_key = f"certificates/{cert_number}.pdf"
             pdf_url = upload_to_s3(
@@ -198,17 +188,8 @@ class CertificateService:
             )
             return pdf_url
 
-        except ImportError:
-            # WeasyPrint not available in this environment.
-            # Return a placeholder URL for development.
-            logger.warning(
-                "WeasyPrint not available. Certificate PDF not generated for %s.",
-                cert_number,
-            )
-            return f"{settings.FRONTEND_URL}/verify/{cert_number}"
-
-        except Exception as exc:
-            logger.error("PDF generation failed for %s: %s", cert_number, exc)
+        except Exception:
+            logger.error("Certificate PDF generation failed")
             # Do not fail the certificate creation if PDF generation fails.
             # The certificate record still exists and can be re-rendered later.
             return ""

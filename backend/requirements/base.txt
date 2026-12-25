@@ -10,7 +10,7 @@ django-ses==4.1.0
 celery==5.4.0
 psycopg2-binary==2.9.9
 redis==6.4.0
-Pillow==13.0.0
+pillow-rs==12.2.3
 -r classroom.txt
 boto3==1.35.0
 python-social-auth==0.3.6
@@ -18,9 +18,10 @@ social-auth-app-django==8.3.0
 social-auth-core==7.4.0
 cryptography==51.0.1
 fido2==2.3.0
-WeasyPrint==70.0
 pydyf==0.13.0
-qrcode[pil]==7.4.2
+fonttools==4.69.1
+pypng==0.20220715.0
+qrcode==7.4.2
 openai==1.40.0
 drf-spectacular==0.30.0
 python-slugify==8.0.4

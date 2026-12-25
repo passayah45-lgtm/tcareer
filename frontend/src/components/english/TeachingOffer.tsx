@@ -12,6 +12,7 @@ import * as api from "@/lib/api/english.api";
 import {friendlyError} from "@/lib/api/friendly-error";
 import {Shell,Failure,input,button,queryPolicy,textLink} from "./Shell";
 import s from "./TeachingOffer.module.css";
+import {TrialEstimate} from "./CommissionPreview";
 
 export default function TeachingOffer(){const {name,english}=useProgramme();return <Shell role="instructor" title={"My "+name+" teaching offer"} header={<header className={s.header}><span><GraduationCap aria-hidden="true"/></span><div><p>Teacher workspace</p><h1>My {name} teaching offer</h1></div></header>}>{english&&<><InboxLink/> <Link href="/instructor/language-teaching/preparation" className={textLink+" mr-5"}>Lesson preparation</Link><Link href="/instructor/language-teaching/lessons" className={textLink+" mr-5"}>My Lessons</Link><Link href="/instructor/language-teaching/availability" className={textLink}>Manage teaching availability</Link></>}<Load/></Shell>;}
 function Load(){
@@ -114,6 +115,11 @@ function Editor({current,opts}:{current:api.OwnerOffer|null;opts:api.Options}){
     </fieldset><fieldset disabled={busy} className={s.group}><legend><Clock3/>Duration and timezone</legend>
       <label><span>Trial duration (minutes)<FieldMark required={true}/></span><input type="number" required min={5} max={120} className={input} {...fieldProps("trial_minutes")} value={draft.trial_minutes} onChange={e=>change("trial_minutes",Number(e.target.value))}/></label>
       <label><span>Teacher timezone<FieldMark required={true}/></span><input required className={input} {...fieldProps("timezone")} value={draft.timezone} onChange={e=>change("timezone",e.target.value)}/></label></fieldset></div>
+    {process.env.NEXT_PUBLIC_LESSON_TERMS_PREVIEW==="1"&&validCurrency&&<section aria-label="Estimated trial earnings">
+      <h2>Trial terms &middot; estimate only</h2>
+      <TrialEstimate price={draft.price} currency={draft.currency}/>
+      {dirty&&record&&<p>Unsaved estimate. Existing bookings keep their original terms.</p>}
+    </section>}
     <fieldset className={s.group} disabled={busy}><legend><Eye/>Public discovery preferences</legend>
     <label className={s.optin}><input type="checkbox" checked={draft.opted_in} onChange={e=>change("opted_in",e.target.checked)}/>Opt in to public {name} teacher discovery</label></fieldset>
     {corrections?.document_only&&<label><input type="checkbox" aria-required="true" checked={documentsUpdated}
