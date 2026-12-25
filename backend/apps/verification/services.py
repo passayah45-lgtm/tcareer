@@ -280,6 +280,29 @@ def _update_subject_status(subject, new_status: str, extra_fields: dict = None) 
 
 
 @transaction.atomic
+def request_instructor_review(user, offer_id, request):
+    """Only a first request. Never overwrite an existing case or change a prior decision."""
+    from apps.profiles.models import InstructorProfile, LanguageTeachingOffer
+    from apps.users.models import User
+
+    owner = User.objects.select_for_update().filter(pk=user.pk, role="instructor", is_active=True).first()
+    if not owner:
+        raise PermissionError
+    profile = InstructorProfile.objects.select_for_update().filter(user=owner).first()
+    if not profile or profile.verification_status != VerificationStatus.PENDING:
+        raise PermissionError
+    offer = LanguageTeachingOffer.objects.select_for_update().filter(
+        pk=offer_id, instructor=profile, language_id="en", state="draft", opted_in=True,
+    ).first()
+    if not offer or VerificationRequest.objects.filter(
+        subject_type=SubjectType.INSTRUCTOR, subject_id=profile.pk,
+    ).exists():
+        raise PermissionError
+    return submit_for_review(subject_type=SubjectType.INSTRUCTOR, subject_id=profile.pk,
+                             submitted_by=owner, request=request)
+
+
+@transaction.atomic
 def submit_for_review(
     *,
     subject_type: str,

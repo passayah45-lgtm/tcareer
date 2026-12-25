@@ -40,6 +40,7 @@ from .services import (
     reject_verification,
     reinstate_subject,
     request_more_information,
+    request_instructor_review,
     submit_for_review,
     suspend_subject,
     upload_verification_document,
@@ -145,6 +146,16 @@ def submit_verification(request):
         )
 
     data = serializer.validated_data
+    if "english_offer_id" in data:
+        try:
+            case = request_instructor_review(request.user, data["english_offer_id"], request)
+        except PermissionError:
+            return Response(
+                {"success": False, "errors": {"detail": "Check your current instructor verification status."}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response({"success": True, "data": ApplicantVerificationReceiptSerializer(case).data},
+                        status=status.HTTP_201_CREATED)
     is_staff = PermissionService.can_manage_verification(request.user)
 
     if not is_staff:

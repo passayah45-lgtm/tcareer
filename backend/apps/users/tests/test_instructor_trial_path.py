@@ -12,8 +12,8 @@ from apps.profiles.test_teaching_calendar import write
 from apps.profiles.test_trial_booking import client, inputs, send
 from apps.users.models import User
 from apps.users.tests.factories import UserFactory
-from apps.verification.models import SubjectType
-from apps.verification.services import approve_verification, submit_for_review
+from apps.verification.models import SubjectType, VerificationRequest
+from apps.verification.services import approve_verification
 
 
 @pytest.mark.django_db
@@ -48,11 +48,31 @@ def test_new_google_instructor_to_first_free_trial(google_token):
     assert teacher.post(review, decision, format="json").status_code == 403
     assert reviewer.post(review, decision, format="json").status_code == 409
 
-    case = submit_for_review(subject_type=SubjectType.INSTRUCTOR, subject_id=offer.instructor_id,
-                             submitted_by=instructor)
+    submit = "/api/v1/verification/submit/"
+    progress = "/api/v1/verification/my-status/"
+    payload = {"subject_type": "instructor", "english_offer_id": str(offer.pk)}
+    cases = VerificationRequest.objects.filter(subject_type=SubjectType.INSTRUCTOR, subject_id=offer.instructor_id)
+    outsider = client(UserFactory(role="instructor"))
+    assert outsider.post(submit, payload, format="json").status_code == 403
+    assert reviewer.post(submit, payload, format="json").status_code == 403
+    assert teacher.post(submit, {**payload, "subject_id": str(offer.instructor_id)}, format="json").status_code == 400
+    assert teacher.post(submit, {**payload, "subject_type": "recruiter"}, format="json").status_code == 400
+    LanguageTeachingOffer.objects.filter(pk=offer.pk).update(opted_in=False)
+    assert teacher.post(submit, payload, format="json").status_code == 403
+    LanguageTeachingOffer.objects.filter(pk=offer.pk).update(opted_in=True)
+    assert not cases.exists()
+    assert teacher.get(progress).json()["data"]["data"]["instructor"]["status"] == "pending"
+    receipt = teacher.post(submit, payload, format="json")
+    assert receipt.status_code == 201 and receipt.json()["data"]["data"]["status"] == "submitted"
+    assert teacher.get(progress).json()["data"]["data"]["instructor"] == {"status": "submitted"}
+    assert teacher.post(submit, payload, format="json").status_code == 403
+    case = cases.get()
+    assert case.submitted_by_id == instructor.pk and not free_trial_slots(offer.pk)
     verifier = UserFactory(is_staff=True)
     verifier.groups.add(Group.objects.get_or_create(name="verification_staff")[0])
     approve_verification(request_id=case.pk, staff_user=verifier, reason="Synthetic case reviewed")
+    assert teacher.post(submit, payload, format="json").status_code == 403
+    assert cases.count() == 1
     assert reviewer.post(review, decision, format="json").status_code == 200
     assert not free_trial_slots(offer.pk)
     token = teacher.get(mine).data["edit_token"]
