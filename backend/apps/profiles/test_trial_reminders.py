@@ -43,6 +43,20 @@ def test_trial_reminders_are_opt_in_to_run_and_private(setup, settings, monkeypa
     assert EmailDelivery.objects.count() == before
 
 
+@pytest.mark.parametrize("excluded", ["student", "instructor"])
+def test_recheck_both_pilot_participants_at_dispatch(setup, settings, monkeypatch, excluded):
+    _, learner, teacher, _ = setup
+    due(monkeypatch)
+    settings.ENGLISH_TRIAL_REMINDERS_ENABLED = True
+    settings.FREE_PILOT = True
+    settings.PILOT_ACCOUNTS = frozenset(str(u.pk) for u in (learner, teacher) if u.role != excluded)
+    assert english_trial_reminders.run() == 0
+    assert not notices().exists()
+    settings.PILOT_ACCOUNTS = frozenset({str(learner.pk), str(teacher.pk)})
+    assert english_trial_reminders.run() == 2
+    assert english_trial_reminders.run() == 0
+
+
 def test_uses_only_agreed_time_and_honours_mute(setup, monkeypatch):
     booking, learner, teacher, _ = setup
     pid = proposal(booking, teacher)

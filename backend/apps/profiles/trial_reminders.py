@@ -1,6 +1,7 @@
 """Private in-app notices only. Never create a delivery or a classroom link."""
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
@@ -12,6 +13,7 @@ from apps.notifications.models import (
     Notification, NotificationCategory, NotificationService, NotificationType,
 )
 
+from common import free_pilot
 from .booking_models import scheduled
 from .english_offers import published
 
@@ -29,6 +31,9 @@ def _remind(pk):
         return 0
     learner, teacher = booking.learner, booking.instructor.user
     if not learner.is_active or learner.role != "student" or learner.pk == teacher.pk:
+        return 0
+    # The scheduled worker has no request middleware. Match classroom cohort checks.
+    if free_pilot.enabled() and not {str(learner.pk), str(teacher.pk)} <= settings.PILOT_ACCOUNTS:
         return 0
     try:
         # Use the agreed (possibly rescheduled) half-open interval, as at admission.
