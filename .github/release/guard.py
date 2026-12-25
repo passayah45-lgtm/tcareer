@@ -6,6 +6,8 @@ import subprocess
 import sys
 
 REPO = "passayah45-lgtm/tcareer"
+REPO_ID = 1298468496
+OWNER_ID = 230819386
 JOBS = {
     "Run backend tests",
     "Backend lint",
@@ -42,7 +44,7 @@ def check_production(env, *, approved, get=api):
     reviewers = reviews[0]["reviewers"]
     require(len(reviewers) == 1 and reviewers[0]["type"] == "User")
     reviewer = reviewers[0]["reviewer"]
-    require(reviewer["login"] == owner and type(reviewer["id"]) is int and reviewer["id"] > 0)
+    require(reviewer["login"] == owner and type(reviewer["id"]) is int and reviewer["id"] == OWNER_ID)
     if not approved:
         return
     run = env["GITHUB_RUN_ID"]
@@ -51,7 +53,8 @@ def check_production(env, *, approved, get=api):
     require(len(records) == 1)
     record = records[0]
     require(record["state"] == "approved")
-    require(record["user"]["login"] == owner and record["user"]["id"] == reviewer["id"])
+    require(record["user"]["login"] == owner and type(record["user"]["id"]) is int
+            and record["user"]["id"] == OWNER_ID)
     require(len(record["environments"]) == 1)
     decision = record["environments"][0]
     require(decision["id"] == target["id"] and decision["name"] == target["name"])
@@ -60,6 +63,8 @@ def check_production(env, *, approved, get=api):
 def check(sha, env, get=api):
     require(re.fullmatch("[0-9a-f]{40}", sha) and sha == env["GITHUB_SHA"])
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main")
+    require(env.get("GITHUB_REPOSITORY_ID") == str(REPO_ID))
+    require(env.get("GITHUB_REPOSITORY_OWNER_ID") == env.get("GITHUB_ACTOR_ID") == str(OWNER_ID))
     require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["GITHUB_REF_PROTECTED"] == "true")
     require(env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] == REPO.split("/")[0])
     require(env["GITHUB_RUN_ATTEMPT"] == "1")
@@ -74,6 +79,7 @@ def check_push(sha, get):
     run = runs["workflow_runs"][0]
     require(run["head_sha"] == sha and run["head_branch"] == "main" and run["event"] == "push")
     require(run["head_repository"]["full_name"] == REPO and run["conclusion"] == "success")
+    require(type(run["head_repository"].get("id")) is int and run["head_repository"]["id"] == REPO_ID)
     require(run["path"] == ".github/workflows/ci.yml" and run["status"] == "completed")
     jobs = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")
     require(len(jobs["jobs"]) == jobs["total_count"])

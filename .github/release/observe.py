@@ -5,11 +5,9 @@ import re
 import sys
 from datetime import datetime, timezone
 
-from guard import REPO, check_production, check_push, require
+from guard import OWNER_ID, REPO, REPO_ID, check_production, check_push, require
 from recovery import check_recovery
 
-REPO_ID = 1298468496
-OWNER_ID = 230819386
 MAX_REPLY = 1_048_576
 
 
@@ -49,9 +47,9 @@ def observe(run_id, get=github, now=None):
     require(run["head_branch"] == "main" and run["head_sha"] == sha)
     require(run["status"] == "completed" and run["conclusion"] == "success")
     for key in ("repository", "head_repository"):
-        require(run[key]["id"] == REPO_ID and run[key]["full_name"] == REPO)
+        require(type(run[key]["id"]) is int and run[key]["id"] == REPO_ID and run[key]["full_name"] == REPO)
     for key in ("actor", "triggering_actor"):
-        require(run[key]["id"] == OWNER_ID and run[key]["login"] == REPO.split("/")[0])
+        require(type(run[key]["id"]) is int and run[key]["id"] == OWNER_ID and run[key]["login"] == REPO.split("/")[0])
     started = datetime.strptime(run["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     require(0 <= ((now or datetime.now(timezone.utc)) - started).total_seconds() < 1800)
     check_push(sha, get)
