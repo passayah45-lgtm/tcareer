@@ -42,6 +42,36 @@ def change(root,row,kind,**fields):
     return row.requests.filter(kind=kind,state="pending").first()
 
 
+def test_founder_cannot_use_personal_admin_as_an_independent_signer(setup, settings):
+    import json
+    root, member = setup
+    root.role = "super_admin"
+    root.save(update_fields=["role"])
+    second = AdminFactory(role="platform_admin")
+    teacher = UserFactory(role="instructor")
+    accounts = dict(super_admin=str(root.pk), platform_admin=str(second.pk), instructor=str(teacher.pk))
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(accounts)
+    with pytest.raises(PermissionDenied):
+        g.attest(root, second.pk, "verified", "approved_procedure", "")
+    attest(root, member)
+    proposal = propose(root, member)
+    case = Request.objects.get(pk=proposal["approval"])
+    assert not life.for_decision(Request.objects.filter(pk=case.pk), second).exists()
+    assert not life.describe(case, second)["can_decide"]
+    decide(second, case.pk, expected=403)
+    independent = AdminFactory()
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = "{"
+    decide(independent, case.pk, expected=403)
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(accounts)
+    decide(independent, case.pk)
+    activate(member, proposal)
+    row = Post.objects.get(pk=proposal["id"])
+    settings.FOUNDER_CONTROLLED_ACCOUNTS = "{"
+    g.withdraw(root, row.pk, row.version, "revoked", REASON)
+    row.refresh_from_db()
+    assert row.state == "revoked"
+
+
 def test_awaits_independent_approval_and_recipient(setup):
     root, t = setup
     attest(root,t)

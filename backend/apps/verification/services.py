@@ -355,9 +355,10 @@ def _independent_instructor_review(user, subject_type, subject_id, submitted_by=
     if subject_type != SubjectType.INSTRUCTOR:
         return
     from apps.profiles.models import InstructorProfile
+    from common.controller_conflicts import review_conflict
 
     owner = InstructorProfile.objects.select_for_update().values_list("user_id", flat=True).get(pk=subject_id)
-    if user.pk in (owner, submitted_by):
+    if review_conflict(user.pk, owner, submitted_by):
         raise PermissionError("An independent instructor reviewer is required.")
 
 

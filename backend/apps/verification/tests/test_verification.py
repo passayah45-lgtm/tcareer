@@ -304,6 +304,30 @@ class StaffApprovalTests(TestCase):
         self.profile.refresh_from_db()
         self.assertNotEqual(self.profile.verification_status, VerificationStatus.VERIFIED)
 
+    def test_other_login_of_instructor_cannot_review_but_unrelated_case_can_proceed(self):
+        import json
+        from apps.verification.services import assign_reviewer
+
+        self.staff.role = "platform_admin"
+        self.staff.save(update_fields=["role"])
+        root = make_user("controller@example.test", role="super_admin")
+        mapping = dict(super_admin=str(root.pk), platform_admin=str(self.staff.pk),
+                       instructor=str(self.instructor_user.pk))
+        with self.settings(FOUNDER_CONTROLLED_ACCOUNTS=json.dumps(mapping)):
+            for operation in (assign_reviewer, approve_verification):
+                with self.assertRaises(PermissionError):
+                    operation(request_id=self.req.pk, staff_user=self.staff)
+            self.req.refresh_from_db()
+            self.assertEqual(self.req.status, VerificationRequestStatus.SUBMITTED)
+            self.assertIsNone(self.req.assigned_to_id)
+            other = make_user("unrelated@example.test", role="instructor")
+            profile = make_instructor_profile(other)
+            case = submit_for_review(subject_type=SubjectType.INSTRUCTOR, subject_id=profile.pk,
+                                     submitted_by=other)
+            approve_verification(request_id=case.pk, staff_user=self.staff, reason="Documents reviewed")
+            profile.refresh_from_db()
+            self.assertEqual(profile.verification_status, VerificationStatus.VERIFIED)
+
     def test_owner_and_separate_submitter_cannot_approve(self):
         self.instructor_user.groups.add(Group.objects.get(name="verification_staff"))
         self.req.submitted_by = self.staff

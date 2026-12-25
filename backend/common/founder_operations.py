@@ -3,7 +3,6 @@ import json
 import shutil
 from datetime import timedelta, timezone
 from pathlib import Path
-from uuid import UUID
 
 from django.conf import settings
 from django.db.models import OuterRef, Q, Subquery
@@ -23,31 +22,13 @@ from apps.profiles.models import InstructorProfile, LearnerLanguageProfile
 from apps.users.models import User
 from apps.users.staff_access import highest
 from apps.verification.models import VerificationRequest
+from common.controller_conflicts import controlled_accounts
 from common.permission_service import PermissionService
 
 
 def authorized(user):
     return (highest(user) and user.role != "internal" and user.is_email_verified
             and PermissionService.is_platform_admin(user))
-
-
-def controlled_accounts():
-    """Exclusions only, never a source of grants. Test identities may live on another installation."""
-    raw = settings.FOUNDER_CONTROLLED_ACCOUNTS
-    if not isinstance(raw, str) or not raw.lstrip().startswith("{") or len(raw) > 512:
-        return None
-    try:
-        pairs = json.loads(raw, object_pairs_hook=list)
-        roles = dict(pairs)
-        required = {"super_admin", "platform_admin", "instructor"}
-        if set(roles) not in (required, required | {"student", "recruiter"}) or len(pairs) != len(roles):
-            return None
-        ids = {UUID(value): role for role, value in roles.items() if isinstance(value, str)}
-    except (TypeError, ValueError):
-        return None
-    if len(ids) != len(roles) or dict(User.objects.filter(pk__in=ids).values_list("pk", "role")) != ids:
-        return None
-    return frozenset(ids)
 
 
 def customer_counts(now):
@@ -140,6 +121,7 @@ def signals(now):
 def overview(user, now):
     if not authorized(user):
         return None
+    from apps.notifications.founder import registration_status
     from django.db.models import Count
     numbers = User.objects.aggregate(**{
         key: Count("pk", filter=condition) for key, condition in people(now).items()
@@ -161,6 +143,7 @@ def overview(user, now):
         upcoming=Count("pk", filter=Q(status="confirmed", begins__gt=now)),
     )
     return dict(**numbers, **bookings, customers=customer_counts(now),
+                registration_alerts=registration_status(user, now),
                 verified_instructors=verified.count(), published_offers=offers,
                 completed=lessons(now, True).count(),
                 alert_failures=EmailDelivery.objects.filter(operator_event__isnull=False, recipient=user,

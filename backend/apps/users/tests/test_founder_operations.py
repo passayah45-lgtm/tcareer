@@ -12,8 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditLog
-from apps.notifications.founder import deliver, monitor, registration
-from apps.notifications.models import EmailDelivery, EmailDeliveryService
+from apps.notifications.founder import change_registration, deliver, monitor, registration, registration_status
+from apps.notifications.models import EmailDelivery, EmailDeliveryService, FounderRegistrationChoice
 from apps.organizations.models import Organization
 from apps.profiles.test_teaching_calendar import calendar_offer_fixture  # noqa: F401
 from apps.users.tests.factories import UserFactory
@@ -33,7 +33,7 @@ def founder(settings):
 
 
 @pytest.fixture
-def roster(founder, settings):
+def controlled_roster(founder, settings):
     founder.role = "super_admin"
     founder.save(update_fields=["role"])
     accounts = {"super_admin": str(founder.pk)}
@@ -41,6 +41,14 @@ def roster(founder, settings):
         accounts[role] = str(UserFactory(role=role).pk)
     settings.FOUNDER_CONTROLLED_ACCOUNTS = json.dumps(accounts)
     return accounts
+
+
+@pytest.fixture
+def roster(founder, controlled_roster):
+    # Existing delivery tests exercise all three opt-ins, through the same audited service.
+    for choice in registration_status(founder, timezone.now())["choices"]:
+        change_registration(founder, {**choice, "enabled": True})
+    return controlled_roster
 
 
 def alerts():
@@ -217,6 +225,113 @@ def panel(user, **params):
     client = APIClient()
     client.force_authenticate(user=user)
     return client.get(reverse("platform-management-dashboard"), params, secure=True)
+
+
+def edit(user, choice, **changes):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client.put(reverse("founder-registration-alerts"), {**choice, **changes}, format="json", secure=True)
+
+
+def preferences(user):
+    return panel(user, view="overview").data["founder"]["registration_alerts"]
+
+
+def test_sole_owner_can_select_registrations_without_another_account_deciding(founder, controlled_roster):
+    initial = preferences(founder)
+    assert not any(row["enabled"] for row in initial["choices"])
+    registration(UserFactory(role="student"), "email")
+    assert not alerts().exists()
+    student = initial["choices"][0]
+    assert edit(founder, student, enabled=True).status_code == 200
+    assert edit(founder, student, enabled=True).status_code == 400
+    assert AuditLog.objects.filter(actor=founder, action="founder.registration.student").count() == 1
+    for role in ("student", "instructor", "recruiter"):
+        registration(UserFactory(role=role), "Google")
+    item = alerts().get()
+    assert preferences(founder)["history"]["pending"] == 1
+    deliver(item.pk)
+    status = preferences(founder)
+    assert status["history"]["accepted"] == 1 and status["history"]["last_sent"]
+    assert [row["enabled"] for row in status["choices"]] == [True, False, False]
+    assert founder.email not in str(status) and len(mail.outbox) == 1
+
+
+def test_pause_and_resume_does_not_replay_old_events(founder, roster):
+    registration(UserFactory(role="student"), "email")
+    registration(UserFactory(role="instructor"), "Google")
+    assert edit(founder, preferences(founder)["choices"][0], enabled=False).status_code == 200
+    assert edit(founder, preferences(founder)["choices"][0], enabled=True).status_code == 200
+    for item in alerts():
+        deliver(item.pk)
+    assert alerts().get(status="cancelled").metadata["role"] == "student"
+    assert alerts().get(status="sent").metadata["role"] == "instructor"
+    assert len(mail.outbox) == 1
+
+
+def test_registration_authority_is_not_delegated_or_redirectable(founder, controlled_roster, settings):
+    choice = preferences(founder)["choices"][0]
+    assert edit(None, choice, enabled=True).status_code in (401, 403)
+    for user in [User.objects.get(pk=pk) for pk in controlled_roster.values() if pk != str(founder.pk)] + [
+        UserFactory(role="super_admin", is_staff=True, is_superuser=True, is_verified=True, is_email_verified=True)
+    ]:
+        assert edit(user, choice, enabled=True).status_code == 403
+    for payload in (dict(email="other@example.test"), dict(role="security"), dict(role="instructor"),
+                    dict(enabled="false"), dict(role=[]), dict(owner=str(founder.pk))):
+        assert edit(founder, choice, **payload).status_code == 400
+    settings.CORE_PRIVILEGE_HOLD = True
+    assert edit(founder, choice, enabled=True).status_code == 403
+    settings.CORE_PRIVILEGE_HOLD = False
+    User.objects.filter(pk=founder.pk).update(is_superuser=False)
+    assert edit(founder, choice, enabled=True).status_code == 403
+    assert not FounderRegistrationChoice.objects.exists()
+
+
+def test_no_preference_change_without_audit(founder, controlled_roster):
+    choice = preferences(founder)["choices"][0]
+    with patch("common.audit.AuditService.record", return_value=None):
+        assert edit(founder, choice, enabled=True).status_code == 503
+    assert not FounderRegistrationChoice.objects.exists()
+
+
+@pytest.mark.parametrize("mismatch", ["instructor", "platform_admin", "missing_id", "missing_address",
+                                      "address_drift", "email_unverified"])
+def test_misbound_founder_stops_decisions_and_registration_handoff(founder, roster, settings, mismatch):
+    from common.controller_conflicts import excluded_reviewers
+
+    applicant = UserFactory(role="student")
+    assert excluded_reviewers(applicant.pk) == {applicant.pk}
+    choice = preferences(founder)["choices"][0]
+    registration(applicant, "Google")
+    pending = alerts().get()
+    if mismatch in ("instructor", "platform_admin"):
+        settings.FOUNDER_ALERT_USER_ID = roster[mismatch]
+        settings.FOUNDER_ALERT_EMAIL = User.objects.get(pk=roster[mismatch]).email
+    elif mismatch == "missing_id":
+        settings.FOUNDER_ALERT_USER_ID = ""
+    elif mismatch == "missing_address":
+        settings.FOUNDER_ALERT_EMAIL = ""
+    elif mismatch == "address_drift":
+        settings.FOUNDER_ALERT_EMAIL = applicant.email
+    else:
+        User.objects.filter(pk=founder.pk).update(is_email_verified=False)
+    assert excluded_reviewers(applicant.pk) is None
+    assert edit(founder, choice, enabled=False).status_code == 403
+    registration(UserFactory(role="instructor"), "email")
+    with patch("django.core.mail.get_connection") as connection:
+        deliver(pending.pk)
+        connection.assert_not_called()
+    assert alerts().get().status == "cancelled"
+
+
+def test_change_during_connection_cancels_handoff(founder, roster):
+    registration(UserFactory(role="student"), "email")
+    choice = preferences(founder)["choices"][0]
+    with patch("django.core.mail.get_connection") as connect, patch("django.core.mail.EmailMessage.send") as send:
+        connect.return_value.__enter__.side_effect = lambda: change_registration(founder, {**choice, "enabled": False})
+        deliver(alerts().get().pk)
+        send.assert_not_called()
+    assert alerts().get().status == "cancelled"
 
 
 def test_metrics_match_records_including_utc_boundaries(founder):

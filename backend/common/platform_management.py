@@ -11,6 +11,19 @@ from rest_framework.response import Response
 from common.permission_service import PermissionService
 
 
+@never_cache
+@api_view(["PUT"])
+@permission_classes([IsAuthenticated])
+def founder_registration_alerts(request):
+    from apps.notifications.founder import change_registration
+    from common.audit import AuditUnavailable
+    try:
+        change_registration(request.user, request.data)
+    except AuditUnavailable:
+        return Response({"detail": "Audit unavailable. No changes saved."}, status=503)
+    return Response({"saved": True})
+
+
 def _count(model, **filters):
     return model.objects.filter(**filters).count() if filters else model.objects.count()
 
