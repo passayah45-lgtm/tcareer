@@ -319,6 +319,11 @@ if FOUNDER_ALERT_USER_ID and FOUNDER_ALERT_EMAIL:
     CELERY_BEAT_SCHEDULE["founder-operational-alerts"] = {
         "task": "tasks.email.check_founder_alerts", "schedule": 300.0,
     }
+ENGLISH_TRIAL_REMINDERS_ENABLED = env.bool("ENGLISH_TRIAL_REMINDERS_ENABLED", default=False)
+if ENGLISH_TRIAL_REMINDERS_ENABLED:
+    CELERY_BEAT_SCHEDULE["english-trial-reminders"] = {
+        "task": "apps.profiles.english_trial_reminders", "schedule": 300.0,
+    }
 if env.bool("ENGLISH_STUDY_REMINDERS_ENABLED", default=False):
     CELERY_BEAT_SCHEDULE["english-study-reminders"] = {
         "task": "apps.profiles.english_study_reminders", "schedule": 3600.0,
