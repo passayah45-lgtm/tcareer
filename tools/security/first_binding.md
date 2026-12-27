@@ -38,7 +38,7 @@ No application server should import the verifier or have its signing key.
   a provider's assertions. Unsupported facts must be withheld, not inferred.
   Keep proofs transient. No collector, notification transport, production
   pins or verifier/witness hosting is included here.
-- The `observed-pins-v1` scope requires a signed `observed` object from each
+- The `observed-pins-v2` scope requires a signed `observed` object from each
   non-mail observer with exactly the fields listed in `OBSERVED_FIELDS`.
   Derive these references from the observer's own authenticated source
   using the independently provisioned reference scheme. Never copy values
@@ -49,6 +49,16 @@ No application server should import the verifier or have its signing key.
   checks and deadlines are still mandatory. Validate at dispatch as well as
   start, commit and reconciliation. Do not repin or convert an older ledger,
   or use these comparisons as proof of provider support or owner identity.
+- Pin the original `login_mailbox` as an exclusion, not a delivery target.
+  The account observer must independently match it. For each channel require
+  signed `dependencies_complete: true` and `recovery_dependencies`: 1-32
+  distinct opaque references including the recovery root and all direct and
+  indirect forwarding, sign-in and recovery dependencies. Use the same keyed
+  reference for the same underlying account across observers, including aliases.
+  If completeness cannot be verified, withhold the report. No shared route,
+  dependency on the other inbox or path through the login mailbox is allowed.
+  Only commitments to those sets persist in ceremony state. No contact proof
+  authorizes registration email, login changes or privilege release.
 - The witness receives the signed request over an authenticated restricted
   channel and atomically checks the previous state digest and sequence.
   Missing response or a local write error after reservation requires custody

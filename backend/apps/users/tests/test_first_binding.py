@@ -95,7 +95,7 @@ class Lab:
         self.now = int(time.time())
         self.pins = module.Pins(
             subject=ref(), installation=ref(), repository=ref(), controller=ref(),
-            historical_record=ref(), primary=ref(), alternate=ref(), credential_version=3,
+            historical_record=ref(), login_mailbox=ref(), primary=ref(), alternate=ref(), credential_version=3,
             original_cutoff=self.now-100, release=ref(), fallback=ref(),
             policy=module.POLICY, origin="https://tcareerjobs.com",
         )
@@ -110,7 +110,7 @@ class Lab:
             "vps": dict(installation=pins.installation, controller=pins.controller,
                         release=pins.release, fallback=pins.fallback),
             "account": dict(subject=pins.subject, installation=pins.installation,
-                            credential_version=pins.credential_version),
+                            credential_version=pins.credential_version, login_mailbox=pins.login_mailbox),
             "dns": dict(origin=pins.origin),
             "passkey": dict(origin=pins.origin),
         }
@@ -188,6 +188,7 @@ class Lab:
                              None) if self.batches else None
             reports[name] = dict(destination=destination, contact_verified=True, delivery_ref=reference,
                                  independent_recovery=True, recovery_root=self.roots[name],
+                                 dependencies_complete=True, recovery_dependencies=[self.roots[name]],
                                  pre_established=True, delivered=True, notice=self.receipts.get("notice"),
                                  delivered_at=self.now)
         self.last = {name: self.signed(name, ctx, v) for name, v in reports.items() if name not in self.missing}
@@ -376,6 +377,7 @@ def test_delayed_commit_rechecks(lab, fault):
     ("github", "repository"), ("github", "controller"),
     ("vps", "installation"), ("vps", "controller"), ("vps", "release"), ("vps", "fallback"),
     ("account", "subject"), ("account", "installation"), ("account", "credential_version"),
+    ("account", "login_mailbox"),
     ("passkey", "origin"), ("dns", "origin"),
 ])
 def test_signed_positive_flags_cannot_replace_matching_observations(lab, name, field):
@@ -419,6 +421,45 @@ def test_drift_after_decision_stops_relay(lab):
 def test_shared_mail_recovery_is_not_independence(lab):
     lab.roots["alternate"] = lab.roots["primary"]
     assert lab.run("start") == "frozen"
+
+
+@pytest.mark.parametrize("name", ["primary", "alternate"])
+def test_no_notice_to_login_mailbox(lab, name):
+    with pytest.raises(lab.g.Frozen):
+        replace(lab.pins, **{name: lab.pins.login_mailbox}).validate()
+
+
+@pytest.mark.parametrize("fault", ["old_login", "other_inbox", "shared", "duplicate", "unknown",
+                                   "omitted_root", "oversize", "unconfirmed", "malformed"])
+def test_indirect_mail_dependencies_block_before_notice(lab, fault):
+    root, shared = lab.roots["primary"], ref()
+    lab.override["alternate"] = {"recovery_dependencies": [lab.roots["alternate"], shared]}
+    deps = {
+        "old_login": [root, lab.pins.login_mailbox], "other_inbox": [root, lab.pins.alternate],
+        "shared": [root, shared], "duplicate": [root, root], "unknown": None,
+        "omitted_root": [ref()], "oversize": [root] + [ref() for _ in range(32)],
+        "unconfirmed": [root], "malformed": [root, "not-a-reference"],
+    }
+    lab.override["primary"] = dict(recovery_dependencies=deps[fault],
+                                   dependencies_complete=fault != "unconfirmed")
+    assert lab.run("start") == "frozen"
+    assert not lab.batches and not lab.query("SELECT * FROM outbox")
+
+
+def test_route_change_during_wait_cannot_hide_behind_missing_proof(lab):
+    lab.wait()
+    lab.missing.add("alternate")
+    lab.override["primary"] = {"recovery_dependencies": [lab.roots["primary"], ref()]}
+    assert lab.run("commit") == "frozen"
+    assert len(lab.batches) == 1 and not lab.query("SELECT * FROM first_contact")
+
+
+def test_dependency_order_does_not_affect_receipts(lab):
+    deps = [lab.roots["primary"], ref()]
+    lab.override["primary"] = {"recovery_dependencies": deps}
+    assert lab.run("start") == "notifying"
+    deps.reverse()
+    assert lab.run("delivered") == "waiting"
 
 
 def test_missing_proofs_lock_only_ceremony(lab):

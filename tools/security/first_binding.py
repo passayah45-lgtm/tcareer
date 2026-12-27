@@ -76,7 +76,7 @@ OBSERVED_FIELDS = {
     "history": ("subject", "installation", "repository", "controller", "historical_record"),
     "github": ("repository", "controller"),
     "vps": ("installation", "controller", "release", "fallback"),
-    "account": ("subject", "installation", "credential_version"),
+    "account": ("subject", "installation", "credential_version", "login_mailbox"),
     "dns": ("origin",),
     "passkey": ("origin",),
 }
@@ -108,6 +108,7 @@ class Pins:
     repository: str
     controller: str
     historical_record: str
+    login_mailbox: str
     primary: str
     alternate: str
     credential_version: int
@@ -119,7 +120,7 @@ class Pins:
 
     def validate(self):
         refs = (self.subject, self.installation, self.repository, self.controller,
-                self.historical_record, self.primary, self.alternate, self.release, self.fallback)
+                self.historical_record, self.login_mailbox, self.primary, self.alternate, self.release, self.fallback)
         require(all(map(opaque, refs)) and len(set(refs)) == len(refs))
         require(self.policy == POLICY and self.origin == "https://tcareerjobs.com")
         require(type(self.credential_version) is int and self.credential_version >= 0)
@@ -143,6 +144,31 @@ def signed_claim(token, key, name, audience, context, now):
 
 def flags(claim, *names):
     require(all(claim.get(name) is True for name in names))
+
+
+def channel_commitments(pins, reports):
+    # Mailbox, forwarding and recovery references share one keyed namespace.
+    # Never route a notice through the original login mailbox or the other channel.
+    seen = {pins.login_mailbox}
+    paths = {}
+    for name in CHANNELS:
+        if name not in reports:
+            continue
+        row = reports[name]
+        flags(row, "contact_verified", "independent_recovery", "dependencies_complete")
+        if name == "alternate":
+            flags(row, "pre_established")
+        destination, root = getattr(pins, name), row.get("recovery_root")
+        require(row.get("destination") == destination and opaque(root))
+        deps = row.get("recovery_dependencies")
+        require(type(deps) is list and 0 < len(deps) <= 32 and all(map(opaque, deps)))
+        require(len(set(deps)) == len(deps) and root in deps)
+        path = {destination, *deps}
+        other = pins.alternate if name == "primary" else pins.primary
+        require(other not in path and seen.isdisjoint(path))
+        seen.update(path)
+        paths[name] = digest([destination, root, sorted(deps)])
+    return paths
 
 
 # This schema belongs to a separate witness host and is never restored from
@@ -245,7 +271,7 @@ class FirstBinding:
         require(len(set(public.values())) == len(public))
         require(opaque(seals.identity))
         self.seals = seals
-        self.scope = digest(["observed-pins-v1", asdict(pins), public, seals.identity])
+        self.scope = digest(["observed-pins-v2", asdict(pins), public, seals.identity])
         self.pins, self.keys, self.signer = pins, dict(keys), signer
         self.collect, self.reserve = collect, reserve
         self.db = ledger.as_uri() + "?mode=rw"
@@ -266,6 +292,9 @@ class FirstBinding:
                 # Compare the exact signed subset, including JSON types. A
                 # contradiction must not be hidden by another unavailable source.
                 require(canonical(row.get("observed")) == canonical(expected))
+        roots = channel_commitments(self.pins, reports)
+        if "roots" in state:
+            require(all(state["roots"][name] == value for name, value in roots.items()))
         if set(reports) != OBSERVERS:
             raise Incomplete()
         for name in ("history", "github", "vps"):
@@ -291,15 +320,6 @@ class FirstBinding:
                 require(device["credential"] == state["device"])
                 require(ctx["session"] != state["session"])
                 require(min(account["auth_time"], device["auth_time"]) >= state["confirmed"] + WAIT)
-        for name in CHANNELS:
-            row = reports[name]
-            flags(row, "contact_verified", "independent_recovery")
-            require(row.get("destination") == getattr(self.pins, name))
-            require(opaque(row.get("recovery_root")))
-        flags(reports["alternate"], "pre_established")
-        require(reports["primary"]["recovery_root"] != reports["alternate"]["recovery_root"])
-        if "roots" in state:
-            require(state["roots"] == digest([reports[k]["recovery_root"] for k in ("primary", "alternate")]))
         return reports, now
 
     def _advance(self, state, ctx, reports, now):
@@ -310,7 +330,7 @@ class FirstBinding:
             result.update(phase="cancelled")
         elif action == "start":
             result.update(phase="notifying", case=ctx["case"], device=reports["passkey"]["credential"],
-                          roots=digest([reports[k]["recovery_root"] for k in ("primary", "alternate")]),
+                          roots=channel_commitments(self.pins, reports),
                           session=ctx["session"], requested=now)
         elif action == "commit":
             require(state["confirmed"] + WAIT <= now < state["confirmed"] + EXPIRY)
