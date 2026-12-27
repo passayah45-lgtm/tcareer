@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pillow_rs import operations as images
 
+import seal_queue
 import ship
 import vault
 from photo_recovery import verify_photos
@@ -30,6 +32,14 @@ STAMP = "20260101T010203Z"
 NOW = datetime(2026, 1, 1, 2, tzinfo=timezone.utc)
 PACKET = vault.PHOTO + os.urandom(500)
 DIGEST = hashlib.sha256(PACKET).hexdigest()
+
+
+def checkpoint(dump):
+    parts = {"database.dump": dump, "image.txt": b"sha256:" + b"a" * 64 + b"\n",
+             "records.json": b'{"proof":[1,"synthetic"]}'}
+    parts["SHA256SUMS"] = b"".join((hashlib.sha256(body).hexdigest() + "  " + name + "\n").encode()
+                                  for name, body in sorted(parts.items()))
+    return parts
 
 
 class VaultTest(unittest.TestCase):
@@ -323,6 +333,42 @@ class VaultTest(unittest.TestCase):
             self.assertEqual(send.call_args.args[0][-1], "owner@example.invalid")
             self.assertNotIn(b"encrypted/", send.call_args.kwargs["input"])
 
+    def test_checkpoint_scope_and_integrity(self):
+        parts = checkpoint(b"PGDMPexample")
+        for invalid in (dict(parts, unexpected=b"other"), checkpoint(b"plain SQL"),
+                        {**parts, "records.json": b"changed"}, {**parts, "SHA256SUMS": b""}):
+            with self.assertRaises(vault.Hold):
+                seal_queue.pack(invalid)
+
+    def test_database_folder_must_be_private_and_root_owned(self):
+        for uid, gid, mode in [(1, 42, 0o40750), (0, 1, 0o40750), (0, 42, 0o40770),
+                               (0, 42, 0o40755), (0, 42, 0o100750)]:
+            with self.assertRaises(vault.Hold):
+                seal_queue._check_directory(Mock(st_uid=uid, st_gid=gid, st_mode=mode), 42)
+        seal_queue._check_directory(Mock(st_uid=0, st_gid=42, st_mode=0o40750), 42)
+
+    def test_queue_publication_refusals(self):
+        parts = checkpoint(b"PGDMPexample")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            directory = os.open(folder, os.O_DIRECTORY | os.O_RDONLY)
+            self.addCleanup(os.close, directory)
+            args = (folder, directory, os.getgid(), parts, STAMP, folder, "A" * 40)
+            with patch.object(vault, "seal_database", side_effect=ValueError), self.assertRaises(ValueError):
+                seal_queue._seal(*args)
+            self.assertEqual(list(folder.iterdir()), [])
+            with patch.object(vault, "seal_database", return_value=b"\xc1" * 256), \
+                    patch.object(seal_queue.os, "fsync", side_effect=[None, OSError]), \
+                    self.assertRaises(OSError):
+                seal_queue._seal(*args)
+            self.assertEqual(list(folder.iterdir()), [folder / (STAMP + ".sha256")])
+            with self.assertRaises(vault.Hold):
+                ship.due(folder, "database", NOW)
+            with self.assertRaises(vault.Hold):
+                seal_queue._seal(*args)
+            with self.assertRaises(FileExistsError):
+                seal_queue._publish(folder / (STAMP + ".sha256"), b"other", os.getgid())
+
     @unittest.skipUnless(os.getenv("TC_SYNTHETIC_PG") == "yes", "requires disposable pg_virtualenv")
     def test_disposable_database(self):
         def run(*cmd, data=None):
@@ -340,12 +386,29 @@ class VaultTest(unittest.TestCase):
             fpr = next(line.split(":")[9] for line in run(
                 *gpg, "--with-colons", "--list-keys").decode().splitlines() if line.startswith("fpr:"))
             run("gpg", "--homedir", public, "--batch", "--import", data=run(*gpg, "--export", fpr))
-            sealed = vault.seal_database(dump, public, fpr)
-            receipt = vault.store_sealed_database(self.s3, OWNER, STAMP, sealed,
-                                                  hashlib.sha256(sealed).hexdigest(), NOW)
-            self.assertNotEqual(dump, self.data)
+            parts = checkpoint(dump)
+            with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state:
+                folder = Path(tmp)
+                directory = os.open(folder, os.O_DIRECTORY | os.O_RDONLY)
+                try:
+                    args = (folder, directory, os.getgid(), parts, STAMP, public, fpr)
+                    seal_queue._seal(*args)
+                    with self.assertRaises(vault.Hold):
+                        seal_queue._seal(*args)
+                finally:
+                    os.close(directory)
+                self.assertEqual({f.suffix for f in folder.iterdir()}, {".gpg", ".sha256"})
+                for f in folder.iterdir():
+                    self.assertEqual(f.stat().st_mode & 0o777, 0o640)
+                    self.assertNotIn(b"PGDMP", f.read_bytes())
+                # The CI process owns its temporary files, not the production root user.
+                with patch.object(ship, "read_capture", side_effect=lambda path, limit: path.read_bytes()):
+                    receipt = ship.transfer(self.s3, OWNER, folder, Path(state), "database", NOW)
             restored = run(*gpg, "--decrypt", data=self.read(receipt, "database"))
-            self.assertEqual(restored, dump)
+            with tarfile.open(fileobj=io.BytesIO(restored), mode="r:") as archive:
+                recovered = {m.name: archive.extractfile(m).read() for m in archive}
+            self.assertEqual(recovered, parts)
+            restored = recovered["database.dump"]
             run("pg_restore", "--exit-on-error", "--no-owner", "-d", "pilot_isolated", data=restored)
             self.assertEqual(run("psql", "-XAt", "pilot_isolated", "-c",
                                  "SELECT v FROM proof").strip(), b"314159")

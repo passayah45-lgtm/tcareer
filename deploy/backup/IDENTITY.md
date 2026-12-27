@@ -41,6 +41,22 @@ database or photo decryption key. Existing independent copies remain required.
    issued certificate matches the local key. Keep a private issuance log of
    role, serial, fingerprint and expiry. Do not sign an unverified request.
 
+## Database queue (not installed)
+
+The separate snapshot producer must obtain a successful read-only checkpoint
+and validate its schema, table proofs, database image and target before passing
+the in-memory parts to `seal_queue.enqueue(parts, stamp, public_home, fingerprint)`.
+Use the UTC snapshot time, a dedicated protected public-only GnuPG home and
+the independently verified encryption fingerprint. This is not the workload CA.
+Do not give the uploader database access or the recovery key.
+
+Provision the queue only after approval: `/var/lib/tcareer-sealed/database`,
+root:tcareer-vault, 0750, root-controlled ancestors with traversal for the
+reader. Publication is create-only, checksum before ciphertext. Stop on a
+partial pair or orphan file; reconcile it privately, never overwrite or retry
+blindly. The module does not create a directory, query a database or schedule
+itself. A tested producer, retention, capacity and recovery drill remain required.
+
 ## Approval and cutover
 
 - In the intended account, Mumbai only, use CloudFormation to inspect a
