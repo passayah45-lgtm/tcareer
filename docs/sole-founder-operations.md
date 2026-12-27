@@ -71,3 +71,35 @@ key, challenge sender, recipient or grant is provided by this change.
   Before rollback, suspend dispatch, reconcile pending and uncertain sends,
   verify a compatible fallback with the same restrictions, and preserve the
   preferences and outbox. Never replay uncertain deliveries automatically.
+
+### Mailbox proof rehearsal only
+
+`tools/security/registration_proof.py` exercises the issuer contract with
+synthetic observers and transport. There is no endpoint, CLI, deployed
+authority, key, relay or receipt installation. Do not import it in the app.
+It cannot recover a founder account. Complete protected recovery and
+enrollment first. A registration address that can recover the Outlook
+account is not an independent second security channel.
+
+Before any live integration, require all of the following:
+
+* Protect the pinned owner, exact canonical address, new grant, authority
+  public key and dedicated receipt signing key outside the app. Do not
+  reuse any recovery, deployment, mailbox or backup keys. Provision one
+  protected, durable, rollback-resistant ledger (SQLite 3.35+ for this
+  rehearsal). Never recreate a lost ledger or start a second writer with
+  a separate copy. Fail closed and reconcile ambiguous grants.
+* A separate authenticated authority must resolve the account and current
+  approval itself. Use a random 32-byte server-side session handle in hex.
+  Sign the exact stage, session and fresh nonce only after checking the
+  enrolled founder, fresh MFA, cleared hold, revocation, original mailbox
+  exclusion and shared rate limits. Require explicit confirmation of the
+  destination and registration-only purpose again at the second step.
+  Never trust client-supplied claims or allow the issuer to approve itself.
+* A bounded private relay must recheck authorization and accept once
+  before dispatch_by (UTC seconds). Send only the challenge and expiry,
+  never registration data. The code expires ten minutes from reservation.
+  Use a protected same-session form, not URLs, chat or logs. One wrong
+  attempt spends the grant; no automatic resend. Keep the returned receipt
+  inside protected custody. A successful rehearsal is not proof of real
+  mailbox control, delivery, or approval to enable registration alerts.
