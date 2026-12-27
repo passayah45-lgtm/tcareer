@@ -9,8 +9,9 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
 
-from apps.notifications.founder import recipient, registration_status
+from apps.notifications.founder import registration_route, registration_status
 from apps.notifications.models import EmailDelivery
+from apps.notifications.registration_destination import separate_destination
 from common.controller_conflicts import controlled_accounts
 from common.core_security import held
 
@@ -34,9 +35,13 @@ def scheduler_recent(now):
 def inspect_alerts():
     now = timezone.now()
     on_hold = held()
-    configured = bool(settings.FOUNDER_ALERT_USER_ID and settings.FOUNDER_ALERT_EMAIL.strip())
+    separate = separate_destination()
+    if separate:
+        configured = bool(settings.FOUNDER_REGISTRATION_GRANT_ID and settings.FOUNDER_REGISTRATION_VERIFY_KEY)
+    else:
+        configured = bool(settings.FOUNDER_ALERT_USER_ID and settings.FOUNDER_ALERT_EMAIL.strip())
     roster = controlled_accounts()
-    actor = recipient() if configured and roster and not on_hold else None
+    actor, _, _ = registration_route(roster)
     status = registration_status(actor, now) if actor else None
     schedule = settings.CELERY_BEAT_SCHEDULE.get(JOB, {})
     smtp = bool(
@@ -68,6 +73,7 @@ def inspect_alerts():
         "queue_clear_of_failures": not (queue["failed"] or queue["stalled"]),
     }
     return {"checks": checks, "opt_ins": choices, "registration_queue": queue,
+            "destination_mode": "separate" if separate else "account",
             "delivery_verified": False, "scope": "inspection_only"}
 
 

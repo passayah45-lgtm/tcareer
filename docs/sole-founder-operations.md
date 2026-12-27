@@ -31,3 +31,43 @@ neither a dashboard setting nor a successful CI run authorizes first access.
 No self-issued activation, service-wide hold removal or email-only recovery.
 Do not enable registration delivery until approved recipient binding,
 controlled receipt, monitoring and a preference-aware rollback are verified.
+
+## Separate registration inbox (inactive)
+
+This route is only for registration notices. It does not bind a recovery
+contact, establish identity, verify a login address or grant privileges.
+Do not use a recovery receipt, cloud notification subscription or an existing
+email-verified flag as proof of this inbox. Do not configure the inaccessible
+login as a fallback. Incident notices continue to use their existing separate
+account checks. Keep that route unset for an inaccessible account.
+
+Before enabling, require the authorized founder to approve the exact mailbox
+and purpose after a separate, controlled inbox challenge. Require a protected
+issuer outside the application to attest both facts. No live issuer, signing
+key, challenge sender, recipient or grant is provided by this change.
+
+* Provision the reviewed Ed25519 public key as 64 lowercase hex characters in
+  FOUNDER_REGISTRATION_VERIFY_KEY and a fresh canonical UUID in
+  FOUNDER_REGISTRATION_GRANT_ID. Both default to empty (existing behavior).
+  A partial configuration blocks registration mail. Never accept keys, proofs
+  or addresses from a profile edit, preference request or task payload.
+* Mount the grant as /run/secrets/tcareer-registration.jwt in a protected
+  read-only directory on all services. Root-owned regular file, mode 0440,
+  dedicated service group. No symlinks or hardlinks. Never log the file or
+  store it in Git, CI, an image, the application database or a backup.
+* Require an EdDSA JWT from tcareer:registration-receipts:v1 for the sole
+  audience https://tcareerjobs.com/platform/dashboard/registration-emails.
+  The subject is the exact Super Admin UUID, jti the pinned grant UUID, iat
+  and exp integer UTC seconds at most 30 days apart. Require mailbox_verified
+  and registration_approved as true booleans and email as the exact canonical
+  lower-case Gmail address without dots or tags. Never reuse a grant UUID.
+* Check the roster, active account, permissions, hold, time, signature and
+  scope again on handoff. A new grant requires fresh audited role opt-ins.
+  check_founder_alerts reports configuration and queue health, not receipt.
+  Verify actual receipt separately. Never enable delivery just to run a test.
+* Revoke by withdrawing the signed file across all workers and web processes
+  while retaining the pins. Drain in-flight work; sent mail cannot be recalled.
+  Do not clear both pins to revoke: that restores legacy account-mode behavior.
+  Before rollback, suspend dispatch, reconcile pending and uncertain sends,
+  verify a compatible fallback with the same restrictions, and preserve the
+  preferences and outbox. Never replay uncertain deliveries automatically.
