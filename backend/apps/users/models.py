@@ -1,6 +1,9 @@
 import uuid
+from asgiref.sync import sync_to_async
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
-from django.db import models
+from django.db import models, transaction
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.debug import sensitive_variables
 from common.models import BaseModel
 from .email_verification import EmailVerificationToken as EmailVerificationToken
 from .password_reset import PasswordResetToken as PasswordResetToken
@@ -149,6 +152,31 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
     def __str__(self) -> str:
         return f"{self.full_name} <{self.email}>"
 
+    @sensitive_variables()
+    def check_password(self, raw_password):
+        if self._state.adding or self.role != UserRole.SUPER_ADMIN:
+            return super().check_password(raw_password)
+
+        # Django may save an upgraded hash during a successful login. Keep
+        # the upgrade and the matching enrollment seal in one transaction.
+        from .held_enrollment import rewrap_after_password_change
+
+        with transaction.atomic():
+            current = User.objects.select_for_update().filter(pk=self.pk, role=self.role).first()
+            if not current or not constant_time_compare(current.password, self.password):
+                return False
+            if not super(User, current).check_password(raw_password):
+                return False
+            if not constant_time_compare(current.password, self.password):
+                rewrap_after_password_change(current, self.password)
+        self.password = current.password
+        return True
+
+    async def acheck_password(self, raw_password):
+        if self.__dict__.get("role") not in (None, UserRole.SUPER_ADMIN):
+            return await super().acheck_password(raw_password)
+        return await sync_to_async(self.check_password)(raw_password)
+
     @property
     def is_student(self) -> bool:
         return self.role == UserRole.STUDENT
@@ -200,6 +228,18 @@ class OAuthAccount(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.provider}:{self.provider_uid} -> {self.user.email}"
+
+
+class HeldEnrollment(models.Model):
+    """Encrypted staging only. Neither a role nor a login credential store."""
+
+    owner = models.OneToOneField(User, primary_key=True, on_delete=models.PROTECT, related_name="+")
+    sealed = models.BinaryField(editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "held_admin_enrollment"
+        default_permissions = ()
 
 
 class UserPrivacySettings(BaseModel):
