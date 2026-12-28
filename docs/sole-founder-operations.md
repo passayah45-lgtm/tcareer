@@ -96,8 +96,12 @@ Before any live integration, require all of the following:
   exclusion and shared rate limits. Require explicit confirmation of the
   destination and registration-only purpose again at the second step.
   Never trust client-supplied claims or allow the issuer to approve itself.
-* A bounded private relay must recheck authorization and accept once
-  before dispatch_by (UTC seconds). Send only the challenge and expiry,
+* Require separate nonce-bound approvals for begin, dispatch (after durable
+  reservation) and confirm. A bounded private relay must recheck authorization,
+  deduplicate by grant_id and acknowledge before dispatch_by (UTC seconds).
+  The earlier of the begin and dispatch deadlines wins. Late or uncertain
+  acceptance leaves the grant reserved and unusable, even if mail arrived.
+  Never put the grant ID in mail. Send only the challenge and expiry,
   never registration data. The code expires ten minutes from reservation.
   Use a protected same-session form, not URLs, chat or logs. One wrong
   attempt spends the grant; no automatic resend. Keep the returned receipt
