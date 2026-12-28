@@ -83,11 +83,17 @@ class RegistrationProof:
                 with db:
                     db.execute("INSERT INTO mailbox_proof VALUES (?,?,?,'reserved')",
                                (self.grant, self._commitment(session, code), created))
-                require(int(time.time()) < expiry)
-                require(self.send(self.email, code, dispatch_by=expiry, expires_at=created + 600) is True)
+                # Approval can change while waiting for the reservation lock.
+                # Never extend the original deadline or retry an uncertain handoff.
+                require(created <= int(time.time()) < expiry)
+                deadline = min(expiry, self._authorize("dispatch", session))
+                require(created <= int(time.time()) < deadline)
+                require(self.send(self.email, code, grant_id=self.grant, dispatch_by=deadline,
+                                  expires_at=created + 600) is True)
                 with db:
                     require(db.execute("UPDATE mailbox_proof SET state='sent' "
                                        "WHERE grant_id=? AND state='reserved'", (self.grant,)).rowcount == 1)
+                    require(created <= int(time.time()) < deadline)
         except Exception:
             raise Denied() from None
 
