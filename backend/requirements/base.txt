@@ -17,6 +17,7 @@ python-social-auth==0.3.6
 social-auth-app-django==8.3.0
 social-auth-core==7.4.0
 cryptography==51.0.1
+fido2==2.3.0
 pydyf==0.13.0
 fonttools==4.69.1
 pypng==0.20220715.0
