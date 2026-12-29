@@ -1,88 +1,154 @@
-name: Deploy to VPS
+name: Protected T-Career release
 
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Branch, tag, or SHA to deploy"
-        required: false
-        default: "main"
+      commit:
+        description: Exact 40-character protected main commit
+        type: string
+        required: true
+      operation:
+        description: Verify only, or explicitly request a protected production switch
+        type: choice
+        options: [verify, release]
+        default: verify
+        required: true
 
+permissions: {}
 concurrency:
   group: deploy-vps-production
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy T-Career to VPS
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - name: Require protected main, founder dispatch and successful push CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.commit }}
+          MODE: ${{ inputs.operation }}
+        run: python3 .github/release/guard.py "$SHA" "$MODE"
+
+  images:
+    if: inputs.operation == 'release' && vars.TCAREER_REGISTRY_ENABLED == 'true'
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: production
-
-    env:
-      VPS_HOST: ${{ secrets.VPS_HOST }}
-      VPS_PORT: ${{ secrets.VPS_PORT }}
-      VPS_USER: ${{ secrets.VPS_USER }}
-      VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      backend: ${{ steps.backend.outputs.digest }}
+      frontend: ${{ steps.frontend.outputs.digest }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Require public OAuth client configuration
+        env:
+          CLIENT: ${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+        run: '[[ "$CLIENT" =~ ^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$ ]]'
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and publish backend
+        id: backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: ./backend
+          target: production
+          pull: true
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/passayah45-lgtm/tcareer
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ghcr.io/passayah45-lgtm/tcareer-backend:${{ github.sha }}-${{ github.run_id }}
+      - name: Attest backend digest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ghcr.io/passayah45-lgtm/tcareer-backend
+          subject-digest: ${{ steps.backend.outputs.digest }}
+          push-to-registry: true
+      - name: Build and publish frontend
+        id: frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: ./frontend
+          target: production
+          pull: true
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/passayah45-lgtm/tcareer
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ghcr.io/passayah45-lgtm/tcareer-frontend:${{ github.sha }}-${{ github.run_id }}
+          build-args: NEXT_PUBLIC_GOOGLE_CLIENT_ID=${{ vars.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+      - name: Attest frontend digest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ghcr.io/passayah45-lgtm/tcareer-frontend
+          subject-digest: ${{ steps.frontend.outputs.digest }}
+          push-to-registry: true
 
-      - name: Validate deployment secrets
-        run: |
-          test -n "$VPS_HOST"
-          test -n "$VPS_USER"
-          test -n "$VPS_DEPLOY_PATH"
-          test -n "${{ secrets.VPS_SSH_KEY }}"
+  production:
+    needs: images
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - name: Recheck after approval and any queued releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.commit }}
+        run: python3 .github/release/guard.py "$SHA" approved
+      - name: Send a bounded release request to the restricted receiver
+        env:
+          BACKEND: ${{ needs.images.outputs.backend }}
+          FRONTEND: ${{ needs.images.outputs.frontend }}
+          RELEASE_HOST: ${{ vars.TCAREER_RELEASE_HOST }}
+          RELEASE_PIN: ${{ vars.TCAREER_RELEASE_ED25519 }}
+          RELEASE_KEY: ${{ secrets.TCAREER_RESTRICTED_DEPLOY_KEY }}
+          ENABLED: ${{ vars.TCAREER_RECEIVER_VERIFIED }}
+        run: python3 .github/release/request_release.py
 
-      - name: Install SSH and rsync tooling
+  outcome:
+    if: always()
+    needs: [gate, images, production]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record status and fail visibly for skipped release gates
+        env:
+          GATE: ${{ needs.gate.result }}
+          IMAGES: ${{ needs.images.result }}
+          PROD: ${{ needs.production.result }}
+          MODE: ${{ inputs.operation }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rsync openssh-client
-
-      - name: Configure SSH key
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/tcareer_vps_key
-          chmod 600 ~/.ssh/tcareer_vps_key
-          ssh-keyscan -p "${VPS_PORT:-22}" "$VPS_HOST" >> ~/.ssh/known_hosts
-
-      - name: Sync source to VPS
-        run: |
-          ssh -i ~/.ssh/tcareer_vps_key -p "${VPS_PORT:-22}" "$VPS_USER@$VPS_HOST" \
-            "mkdir -p '$VPS_DEPLOY_PATH'"
-          rsync -az --delete \
-            -e "ssh -i ~/.ssh/tcareer_vps_key -p ${VPS_PORT:-22}" \
-            --exclude ".git/" \
-            --exclude ".env" \
-            --exclude ".env.production" \
-            --exclude ".env.local" \
-            --exclude ".env.staging" \
-            --exclude "backend/db.sqlite3" \
-            --exclude "backend/media/" \
-            --exclude "backend/staticfiles/" \
-            --exclude "frontend/.env.local" \
-            --exclude "frontend/.next/" \
-            --exclude "frontend/node_modules/" \
-            --exclude "frontend/.npm-cache/" \
-            ./ "$VPS_USER@$VPS_HOST:$VPS_DEPLOY_PATH/"
-
-      - name: Build and start services
-        run: |
-          ssh -i ~/.ssh/tcareer_vps_key -p "${VPS_PORT:-22}" "$VPS_USER@$VPS_HOST" \
-            "VPS_DEPLOY_PATH='$VPS_DEPLOY_PATH' bash -s" << 'EOF'
-          set -euo pipefail
-          cd "$VPS_DEPLOY_PATH"
-          test -f .env.production
-          docker compose --env-file .env.production -f docker-compose.prod.yml build
-          docker compose --env-file .env.production -f docker-compose.prod.yml up -d db redis
-          docker compose --env-file .env.production -f docker-compose.prod.yml run --rm web python manage.py migrate --noinput
-          docker compose --env-file .env.production -f docker-compose.prod.yml run --rm web python manage.py collectstatic --noinput
-          docker compose --env-file .env.production -f docker-compose.prod.yml up -d
-          docker compose --env-file .env.production -f docker-compose.prod.yml exec -T web python manage.py production_smoke_check
-          docker compose --env-file .env.production -f docker-compose.prod.yml ps
-          EOF
+          echo "$GITHUB_SHA: CI gate=$GATE, images=$IMAGES, production=$PROD" >> "$GITHUB_STEP_SUMMARY"
+          test "$GATE" = success
+          if [[ "$MODE" = release ]]; then
+            [[ "$IMAGES" = success && "$PROD" = success ]]
+          fi

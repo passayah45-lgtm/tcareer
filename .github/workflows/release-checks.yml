@@ -1,0 +1,103 @@
+name: Release safety
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy.yml'
+      - '.github/workflows/release-checks.yml'
+      - '.github/release/**'
+      - 'backend/Dockerfile'
+      - 'frontend/Dockerfile'
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 -B .github/release/test_release.py
+  build:
+    name: Build ${{ matrix.app }} without publishing
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backend, frontend]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build production target without deployment credentials
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$APP" = frontend ]]; then
+            flags+=(--build-arg NEXT_PUBLIC_GOOGLE_CLIENT_ID=123456789-preview.apps.googleusercontent.com)
+          fi
+          docker build --pull --target production "${flags[@]}" -t "candidate:$APP" "$APP"
+          user=$(docker image inspect --format '{{.Config.User}}' "candidate:$APP")
+          [[ "$user" = django || "$user" = nextjs ]]
+          if [[ "$APP" = frontend ]]; then
+            docker run --rm --network none candidate:frontend node --check server.js
+          else
+            docker run --rm --network none candidate:backend python -B -c 'import django, pillow_rs, jwt'
+          fi
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: matrix.app == 'frontend'
+        with:
+          python-version: '3.12'
+      - name: Exercise new and returning Google identities against the production frontend image
+        if: matrix.app == 'frontend'
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          SECRET_KEY: synthetic-only-no-production
+          DEBUG: 'False'
+          ALLOWED_HOSTS: localhost,testserver,127.0.0.1
+          FRONTEND_URL: http://127.0.0.1:3518
+          GOOGLE_OAUTH_CLIENT_ID: synthetic-only
+          GOOGLE_OAUTH_CLIENT_SECRET: synthetic-only
+          DATABASE_URL: postgresql://tcareer_test_user:tcareer_test_pass@127.0.0.1:5432/tcareer_test
+          TEST_LOCAL_ORIGIN: http://127.0.0.1:3518
+          TCAREER_GOOGLE_BROWSER: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install -q -r backend/requirements/development.txt
+          npm ci --prefix frontend --ignore-scripts --no-fund
+          # Only this disposable runner can reach either port. No real GIS or mail.
+          db=$(docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_DB=tcareer_test \
+            -e POSTGRES_USER=tcareer_test_user -e POSTGRES_PASSWORD=tcareer_test_pass postgres:16-alpine)
+          trap 'docker stop "$db"' EXIT
+          web=$(docker run --rm -d -p 127.0.0.1:3518:3000 -e HOSTNAME=0.0.0.0 candidate:frontend)
+          trap 'docker stop "$web" "$db"' EXIT
+          # Docker can accept the host connection before Node starts listening.
+          docker exec "$web" node -e '
+            const {setTimeout: delay} = require("node:timers/promises");
+            (async () => {
+              for (let i = 0; i < 20; i++) {
+                const response = await fetch("http://127.0.0.1:3000/login", {
+                  redirect: "manual", signal: AbortSignal.timeout(2000)
+                }).catch(() => null);
+                if (response) {
+                  if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("text/html"))
+                    throw Error("Unexpected login response: " + response.status);
+                  return;
+                }
+                await delay(1000);
+              }
+              throw Error("Login server did not become ready");
+            })();'
+          curl --max-time 8 -fsS "$TEST_LOCAL_ORIGIN/login" -o /dev/null
+          for attempt in {1..30}; do
+            docker exec "$db" pg_isready -h 127.0.0.1 -U tcareer_test_user -d tcareer_test && break
+            sleep 1
+          done
+          cd backend
+          python -m pytest -q apps/users/tests/test_google_onboarding.py::test_google_callback_journey --junitxml="$RUNNER_TEMP/registration.xml"
+          python -c 'import sys, xml.etree.ElementTree as ET; cases=ET.parse(sys.argv[1]).findall(".//testcase"); sys.exit(len(cases) != 1 or cases[0].find("skipped") is not None)' "$RUNNER_TEMP/registration.xml"
