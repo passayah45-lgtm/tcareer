@@ -2,15 +2,20 @@ import logging
 from typing import Any
 
 import jwt
+from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.debug import sensitive_variables
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 
 from common.exceptions import ServiceError, ConflictError
 from .models import User, UserRole, OAuthAccount
+from .password_reset import allows_email_reset
 from .session_security import SessionRefreshToken
 
 logger = logging.getLogger(__name__)
@@ -207,10 +212,17 @@ class AuthService:
             return user, not matches
 
     @staticmethod
+    @sensitive_variables()
+    @transaction.atomic
     def change_password(user: User, current_password: str, new_password: str) -> None:
-        """Verify the current password then set the new one."""
-        if not user.check_password(current_password):
+        """Serialize with recovery, including the current credential check."""
+        locked = User.objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+        if (not locked or not constant_time_compare(locked.password, user.password)
+                or not check_password(current_password, locked.password)):
             raise ServiceError("Current password is incorrect.")
-        user.set_password(new_password)
-        user.save(update_fields=["password"])
-        logger.info("Password changed for user: %s", user.email)
+        locked.set_password(new_password)
+        locked.save(update_fields=["password"])
+        if not allows_email_reset(locked):
+            # A pre-promotion link must stay spent even after privileges end.
+            locked.password_reset_tokens.filter(used_at=None).update(used_at=timezone.now())
+        logger.info("Password change recorded")
