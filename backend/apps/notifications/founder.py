@@ -15,8 +15,10 @@ from apps.audit.models import AuditLog
 from apps.users.models import User
 from common.audit import AuditService
 from common.controller_conflicts import controlled_accounts
+from common.core_security import held
 from common.founder_operations import authorized, readiness
 from .models import EmailDelivery, FounderRegistrationChoice
+from .registration_destination import separate_destination, verified_destination
 
 logger = logging.getLogger(__name__)
 ROLES = {"student": "student", "instructor": "instructor", "recruiter": "organisation"}
@@ -51,7 +53,12 @@ def dispatch(pk):
 
 
 def enqueue(actor, key, subject, message, route, *, choice=None):
-    metadata = {"route": route, "bound_email": binding(actor)}
+    metadata = {"route": route}
+    if choice and separate_destination():
+        # Legacy workers require bound_email and must not send these to the login address.
+        metadata["bound_registration"] = choice.scope
+    else:
+        metadata["bound_email"] = binding(actor)
     if choice:
         metadata.update(role=choice.role, revision=str(choice.revision))
     entry, created = EmailDelivery.objects.get_or_create(operator_event=key, defaults={
@@ -67,12 +74,35 @@ def binding(actor):
     return salted_hmac("founder-alert", actor.email.casefold(), algorithm="sha256").hexdigest()
 
 
-def registration_scope(actor, internal):
-    # The roster excludes controlled accounts. It cannot authorize an operator.
-    if not actor or actor.role != "super_admin" or not internal or actor.pk not in internal:
-        return None
+def registration_route(internal):
+    """Resolve authorization and destination together; never accept a client-supplied address."""
+    if not internal or held():
+        return None, None, None
+    separate = separate_destination()
+    if separate:
+        proof = verified_destination()
+        if not proof:
+            return None, None, None
+        owner, address, grant = proof
+        if owner not in internal:
+            return None, None, None
+        actor = User.objects.filter(pk=owner, role="super_admin").first()
+        if not actor or not authorized(actor):
+            return None, None, None
+        local, _, domain = actor.email.casefold().partition("@")
+        if (domain in ("gmail.com", "googlemail.com")
+                and local.partition("+")[0].replace(".", "") == address.partition("@")[0]):
+            return None, None, None
+    else:
+        actor = recipient()
+        address = settings.FOUNDER_ALERT_EMAIL.strip()
+    if not actor or actor.role != "super_admin" or actor.pk not in internal:
+        return None, None, None
     data = [str(actor.pk), binding(actor), *sorted(map(str, internal))]
-    return salted_hmac("founder-registration-v1", ":".join(data), algorithm="sha256").hexdigest()
+    if separate:
+        data.extend(["separate-v1", settings.FOUNDER_REGISTRATION_VERIFY_KEY, grant, address])
+    scope = salted_hmac("founder-registration-v1", ":".join(data), algorithm="sha256").hexdigest()
+    return actor, scope, address
 
 
 def version(scope, role, choice):
@@ -81,8 +111,7 @@ def version(scope, role, choice):
 
 
 def registration_status(user, now):
-    actor = recipient()
-    scope = registration_scope(actor, controlled_accounts())
+    actor, scope, _ = registration_route(controlled_accounts())
     if not scope or actor.pk != user.pk:
         return None
     rows = {row.role: row for row in FounderRegistrationChoice.objects.filter(owner=actor)}
@@ -108,8 +137,7 @@ def registration_status(user, now):
 def change_registration(user, data):
     # Serialize first use as well as later edits. The UI cannot choose a recipient.
     locked = User.objects.select_for_update().filter(pk=user.pk).first()
-    actor = recipient()
-    scope = registration_scope(actor, controlled_accounts())
+    actor, scope, _ = registration_route(controlled_accounts())
     if not locked or not scope or actor.pk != locked.pk:
         raise PermissionDenied()
     if (type(data) is not dict or set(data) != {"role", "enabled", "version"}
@@ -134,9 +162,8 @@ def change_registration(user, data):
 def registration(account, method):
     if account.role not in ROLES or method not in ("email", "Google"):
         return
-    actor = recipient()
-    internal = controlled_accounts() if actor else None
-    scope = registration_scope(actor, internal)
+    internal = controlled_accounts()
+    actor, scope, _ = registration_route(internal)
     if not scope or account.pk in internal:
         return
     choice = FounderRegistrationChoice.objects.filter(
@@ -171,25 +198,35 @@ def monitor():
                 ALERTS[kind], "/platform/dashboard" + ("?view=security" if kind == "security" else ""))
 
 
-def allowed(entry):
-    actor = recipient()
-    if not actor or actor.pk != entry.recipient_id or binding(actor) != entry.metadata.get("bound_email"):
-        return False
-    if entry.operator_event.startswith("registration:"):
+def delivery_address(entry):
+    registration_event = entry.operator_event.startswith("registration:")
+    if registration_event:
         internal = controlled_accounts()
-        scope = registration_scope(actor, internal)
+        actor, scope, address = registration_route(internal)
+    else:
+        actor = recipient()
+        address = settings.FOUNDER_ALERT_EMAIL.strip()
+    if not actor or actor.pk != entry.recipient_id:
+        return None
+    if registration_event and separate_destination():
+        if "bound_email" in entry.metadata or entry.metadata.get("bound_registration") != scope:
+            return None
+    elif "bound_registration" in entry.metadata or binding(actor) != entry.metadata.get("bound_email"):
+        return None
+    if registration_event:
         role = entry.metadata.get("role")
         if not scope or not isinstance(role, str) or role not in ROLES:
-            return False
+            return None
         try:
             subject = UUID(entry.operator_event.partition(":")[2])
             revision = UUID(str(entry.metadata.get("revision")))
         except ValueError:
-            return False
-        return (subject not in internal and User.objects.filter(pk=subject, role=role).exists()
-                and FounderRegistrationChoice.objects.filter(
-                    owner=actor, scope=scope, role=role, revision=revision, enabled=True).exists())
-    return True
+            return None
+        if (subject in internal or not User.objects.filter(pk=subject, role=role).exists()
+                or not FounderRegistrationChoice.objects.filter(
+                    owner=actor, scope=scope, role=role, revision=revision, enabled=True).exists()):
+            return None
+    return address
 
 
 def deliver(pk):
@@ -199,7 +236,7 @@ def deliver(pk):
             pk=pk, operator_event__isnull=False, template_key="founder_alert", status="pending").first()
         if not entry:
             return
-        if not allowed(entry):
+        if not delivery_address(entry):
             entry.status = "cancelled"
             entry.save(update_fields=["status", "updated_at"])
             return
@@ -221,13 +258,14 @@ def deliver(pk):
     attempted = False
     try:
         with mail.get_connection(timeout=15) as connection:
-            if not allowed(entry):
+            address = delivery_address(entry)
+            if not address:
                 claim.update(status="cancelled", updated_at=timezone.now())
                 return
             route = "" if entry.operator_event.startswith("registration:") else entry.metadata["route"]
             body = entry.body + ("\n\n" + origin + route if route else "")
             message = mail.EmailMessage(entry.subject, body,
-                                        settings.DEFAULT_FROM_EMAIL, [settings.FOUNDER_ALERT_EMAIL.strip()],
+                                        settings.DEFAULT_FROM_EMAIL, [address],
                                         connection=connection)
             if not claim.exists():
                 return
