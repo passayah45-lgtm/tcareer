@@ -1,0 +1,13 @@
+[Unit]
+Description=T-Career reporting listener (isolated review only)
+PartOf=tcareer-owner-runtime.service
+StopWhenUnneeded=yes
+
+[Socket]
+ListenStream=/run/tcareer-owner-reporting.sock
+SocketUser=root
+SocketGroup=tc_owner_gateway
+SocketMode=0660
+Accept=no
+RemoveOnStop=yes
+Service=tcareer-owner-runtime.service

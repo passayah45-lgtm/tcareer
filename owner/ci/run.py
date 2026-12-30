@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+subprocess.run([sys.executable, "-I", "-B", str(here / "check_gateway.py")], check=True)
 repo = here.parents[1]
 ignore = shutil.ignore_patterns(".env*", "__pycache__", ".venv", "node_modules", "media", "staticfiles",
                                 "*.sqlite3", ".pytest_cache", ".coverage*", "*.pem", "logs")
