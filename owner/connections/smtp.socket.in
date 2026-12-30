@@ -1,0 +1,15 @@
+[Unit]
+Description=T-Career @ROLE@ private SMTP connection
+RefuseManualStart=yes
+PartOf=tcareer-owner-@ROLE@.service
+StopWhenUnneeded=yes
+
+[Socket]
+ListenStream=/run/tcareer-owner-@ROLE@-smtp.sock
+SocketUser=root
+SocketGroup=tc_owner_@ROLE@
+SocketMode=0660
+Backlog=4
+Accept=no
+RemoveOnStop=yes
+Service=tcareer-owner-@ROLE@-smtp.service

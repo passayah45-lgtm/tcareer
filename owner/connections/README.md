@@ -1,0 +1,54 @@
+# Private Founder Control Center connections
+
+Review candidate only. Nothing here installs, enables or starts services. No secrets,
+production data, certificates, grants or approval files belong in this directory.
+
+## Connection boundaries
+
+- `candidate.render()` builds the connection delta from the existing gateway and
+  service templates. Review the output together with the source release; it is
+  not a standalone deployment. Do not enable the original review listener.
+- The private gateway serves the dashboard at `/owner/center` over TLS on
+  `/run/tcareer-private-center/https.sock`. Only the dedicated connector group
+  gets access to that socket. The gateway gets separate group access to the
+  reporting socket. No public nginx includes, TCP listener or main-app fallback.
+- The gateway receives its own certificate and encrypted key through service
+  credentials. The readiness probe checks the directory and socket ownership
+  and permissions. The browser connection still needs a reviewed private route
+  that preserves the exact HTTPS origin, SNI, host and OAuth callback. Use an
+  isolated browser profile; loss of the connector must not fall back to public
+  DNS or leak owner cookies or callback parameters to the public application.
+- Inbox verification and background notices use different users, encrypted
+  credentials and sockets. Each credential holder is restricted to Unix sockets.
+  The transport verifies listener type, owner, group, mode and peer before SMTP.
+  Each separate [systemd-socket-proxyd](https://www.freedesktop.org/software/systemd/man/latest/systemd-socket-proxyd.html)
+  instance has one configured destination, `smtp.gmail.com:587`, and receives
+  no sender credential. The relay itself performs STARTTLS and verifies the
+  provider hostname before authentication. No direct SMTP fallback or retry.
+  A fixed proxy command is not a host-level network access policy.
+- The notice worker depends on the notice relay, not an open browser. Verification
+  alone does not grant owner access or authorize registration alerts.
+
+## Release boundaries
+
+Every rendered service and socket asserts a purpose-specific prerequisite under
+`/run/tcareer-owner-approved/`. These are startup checks only, not grants or a
+revocation mechanism. No approval publisher is included. The root-controlled
+lifecycle must coordinate stop, expiry and revocation with the signed authorities.
+Never create placeholder approvals. The runtime and relay checks still apply.
+
+Before activation, verify the exact units under the target service manager,
+including identity/group mapping, encrypted credentials, inherited sockets,
+startup order, stop propagation, expiry and restart behavior. Verify the private
+connector and certificate, protected owner enrollment, GitHub and VPS proofs,
+database permissions, provider egress restrictions and separate sender custody.
+Test a consented mailbox challenge and delivery only after authorization. Keep
+background notices disabled until the recipient and chosen categories are confirmed.
+
+## Tests
+
+`owner/ci/run.py` includes `check_connections.py` to test the rendered limits,
+socket isolation and rejection paths without connecting to a provider. Separate
+offline image rehearsals use synthetic approvals and local TLS receivers, with
+the system manager's socket ownership emulated. They do not prove live delivery,
+provider acceptance, the laptop tunnel or the host service lifecycle.
