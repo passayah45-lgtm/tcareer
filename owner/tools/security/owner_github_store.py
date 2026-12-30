@@ -12,7 +12,9 @@ NAME = "tcareer-owner.github"
 RUNTIME = "tcareer-owner.runtime"
 ISSUER = "tcareer-owner.inbox"
 NOTICES = "tcareer-owner.notices"
-NAMES = (NAME, RUNTIME, ISSUER, NOTICES)
+VERIFY_SMTP = "tcareer-owner.verification-smtp"
+NOTICE_SMTP = "tcareer-owner.notice-smtp"
+NAMES = (NAME, RUNTIME, ISSUER, NOTICES, VERIFY_SMTP, NOTICE_SMTP)
 DIRECTORY = "/etc/tcareer-owner"
 FILE = NAME + ".encrypted"
 HOST_KEY = "/var/lib/systemd/credential.secret"
@@ -64,7 +66,13 @@ def seal(directory, client, first, repeat):
 
 def seal_payload(directory, name, payload, sensitive):
     check(name in NAMES and 32 <= len(payload) <= 16384)
-    check(len(sensitive) >= 32 and sensitive in payload)
+    if name in (VERIFY_SMTP, NOTICE_SMTP):
+        purpose = b"verification" if name == VERIFY_SMTP else b"notice"
+        check(payload.count(b"\n") == 3 and payload.startswith(purpose + b"\n")
+              and re.fullmatch(rb"[!-~]{16,128}", sensitive)
+              and hmac.compare_digest(payload.rsplit(b"\n", 1)[1], sensitive))
+    else:
+        check(len(sensitive) >= 32 and sensitive in payload)
     filename = name + ".encrypted"
     encrypted = transform("encrypt", payload, name=name)
     check(sensitive not in encrypted and
