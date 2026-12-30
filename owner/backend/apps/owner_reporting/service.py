@@ -45,7 +45,11 @@ class Ceremony:
 
 
 def _seat(policy):
-    seat = Seat.objects.select_for_update().filter(pk=1).first()
+    seats = Seat.objects.select_for_update()
+    if type(policy) is DeliveryApproval:
+        # A notice worker can lock the seat, but must not read browser admission state.
+        seats = seats.only("id", "policy", "activated", "suspended", "mailbox_until", "choices")
+    seat = seats.filter(pk=1).first()
     require(seat and not seat.suspended and seat.policy == policy.pin)
     return seat
 

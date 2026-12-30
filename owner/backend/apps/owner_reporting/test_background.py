@@ -7,6 +7,7 @@ import time
 from unittest.mock import Mock, patch
 
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.utils import timezone
 import pytest
 import owner_reporting_store as storage
@@ -41,6 +42,13 @@ def worker(opted, settings, monkeypatch):
         setattr(settings, name, options[name])
     opted.sender, opted.approval, opted.state = sender, approval, state
     return opted
+
+
+def test_worker_lock_excludes_browser_state(worker, django_assert_num_queries):
+    with transaction.atomic(), django_assert_num_queries(1):
+        seat = service._seat(worker.approval)
+        assert seat.get_deferred_fields() == {"revision", "pending", "session", "expires"}
+        assert seat.activated and service._consent(seat, "student")
 
 
 def test_background_only_after_logout(worker):
