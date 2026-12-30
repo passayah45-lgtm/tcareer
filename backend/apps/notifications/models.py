@@ -35,6 +35,21 @@ from .lesson_templates import LESSON_KEYS, templates as lesson_templates
 logger = logging.getLogger("tcareer.email")
 
 
+class OwnerRegistrationEvent(models.Model):
+    """Committed, pseudonymous input for the isolated notice worker only."""
+    event = models.CharField(primary_key=True, max_length=64)
+    policy = models.CharField(max_length=64)
+    role = models.CharField(max_length=12)
+    occurred = models.DateTimeField()
+    consumed = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(role__in=("student", "instructor", "recruiter")), name="owner_event_role")]
+        indexes = [models.Index(fields=["policy", "occurred"], condition=models.Q(consumed=False),
+                                name="owner_pending_source")]
+
+
 class NotificationType(models.TextChoices):
     STAFF_APPOINTMENT_INVITATION = "staff_appointment_invitation", "Staff appointment invitation"
     LESSON_LEARNING_UPDATE = "lesson_learning_update", "Lesson learning update"

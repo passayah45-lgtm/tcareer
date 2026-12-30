@@ -1,0 +1,37 @@
+[Unit]
+Description=T-Career registration notices only
+After=postgresql.service
+
+[Service]
+Type=exec
+User=tc_owner_notice_worker
+Group=tc_owner_notice_readers
+UMask=0077
+ExecStart=/opt/tcareer-owner/venv/bin/python -I -B /opt/tcareer-owner/owner_notice_worker.py
+LoadCredentialEncrypted=tcareer-owner.notices:/etc/tcareer-owner/tcareer-owner.notices.encrypted
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=null
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/run/tcareer-owner-authority -/run/tcareer-owner-inbox -/run/tcareer-owner-runtime
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=256M
+TasksMax=8

@@ -1,5 +1,6 @@
 """Transactional operator mail. Never persist the configured destination in the outbox."""
 import logging
+import re
 from datetime import timedelta, timezone as utc
 from uuid import UUID, uuid4
 
@@ -17,7 +18,7 @@ from common.audit import AuditService
 from common.controller_conflicts import controlled_accounts
 from common.core_security import held
 from common.founder_operations import authorized, readiness
-from .models import EmailDelivery, FounderRegistrationChoice
+from .models import EmailDelivery, FounderRegistrationChoice, OwnerRegistrationEvent
 from .registration_destination import separate_destination, verified_destination
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,19 @@ def registration(account, method):
     if account.role not in ROLES or method not in ("email", "Google"):
         return
     internal = controlled_accounts()
+    pin = getattr(settings, "OWNER_REGISTRATION_SOURCE_PIN", "")
+    if pin != "":
+        # Exclusive opt-in. Never fall back to a staff address on invalid configuration.
+        if (not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin)
+                or held() or not internal or account.pk in internal
+                or account.is_staff or account.is_superuser or not account.is_active
+                or separate_destination() or not transaction.get_connection().in_atomic_block):
+            return
+        event = salted_hmac("owner-registration-event-v1", str(account.pk), algorithm="sha256").hexdigest()
+        OwnerRegistrationEvent.objects.get_or_create(event=event, defaults={
+            "policy": pin, "role": account.role, "occurred": account.created_at,
+        })
+        return
     actor, scope, _ = registration_route(internal)
     if not scope or account.pk in internal:
         return
