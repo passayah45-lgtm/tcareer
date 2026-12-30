@@ -74,6 +74,12 @@ def test_hold_uses_current_grants_and_keeps_learning():
     assert client.get(path).status_code == 200
     user.is_staff = user.is_superuser = True
     user.save(update_fields=["is_staff", "is_superuser"])
+    # A pre-promotion token must not inherit elevated access, even outside the hold.
+    assert client.get("/api/v1/staff/management/accounts/").status_code == 401
+    assert client.get(path).status_code == 401
+    with override_settings(CORE_PRIVILEGE_HOLD=False):
+        assert client.get(reverse("account-workspaces")).status_code == 401
+    client = session(user)
     assert client.get("/api/v1/staff/management/accounts/").status_code == 403
     assert client.get("/api/v1/platform/operations/", HTTP_X_PILOT_ASSURANCE="true").status_code == 403
     assert client.post("/api/v1/staff/management/appointments/", {}, format="json").status_code == 403
