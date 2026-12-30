@@ -1,0 +1,40 @@
+[Unit]
+Description=T-Career private owner reporting runtime
+After=network.target
+
+[Service]
+Type=exec
+User=tc_owner_runtime
+Group=tc_owner_runtime
+RuntimeDirectory=tcareer-owner-runtime
+RuntimeDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/tcareer-owner/backend
+LoadCredentialEncrypted=tcareer-owner.github:/etc/tcareer-owner/tcareer-owner.github.encrypted
+LoadCredentialEncrypted=tcareer-owner.runtime:/etc/tcareer-owner/tcareer-owner.runtime.encrypted
+LoadCredential=tcareer-owner.client-id:/etc/tcareer-owner/github-client-id
+ExecStart=/opt/tcareer-owner/venv/bin/python -I -B -m gunicorn --config /opt/tcareer-owner/backend/apps/owner_reporting/gunicorn_private.py --workers 1 --worker-class sync --threads 1 --timeout 35 --umask 0o077 --bind unix:/run/tcareer-owner-runtime/reporting.sock --access-logfile /dev/null --error-logfile /dev/null "apps.owner_reporting.runtime:create()"
+StandardInput=null
+StandardOutput=null
+StandardError=null
+Restart=no
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=384M
+TasksMax=16

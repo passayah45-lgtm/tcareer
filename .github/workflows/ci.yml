@@ -133,6 +133,11 @@ jobs:
         working-directory: backend
         run: python manage.py run_retention_policies --dry-run --json
 
+      - name: Test isolated owner reporting and registration delivery
+        run: |
+          python -m pip install --no-deps --require-hashes -r owner/ci/requirements.txt
+          python -B owner/ci/run.py
+
       - name: Upload coverage report
         uses: codecov/codecov-action@v4
         if: always()
@@ -181,6 +186,9 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Package isolated owner dashboard
+        run: node owner/dashboard/build.cjs
 
       - name: Check field associations and required markers
         run: |
