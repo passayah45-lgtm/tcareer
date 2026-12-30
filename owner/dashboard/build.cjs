@@ -1,4 +1,4 @@
-// Build only the protected entry point on a separate origin or dedicated static root.
+// The same-origin gateway serves the entry at /owner/center, not the site root.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -24,6 +24,18 @@ const files = {
   'icons.js': 'window.react=window.React;\n' + read(modules, 'lucide-react/dist/umd/lucide-react.min.js'),
   'center.js': js.outputText
 };
+// Keep all local assets scoped to the owner namespace, including the preload targets.
+const prefix = '/owner/assets/';
+const html = files['index.html'].toString();
+for (const name of Object.keys(files)) {
+  if (name === 'index.html') continue;
+  const attr = name.endsWith('.js') ? 'src' : 'href';
+  if (!html.includes(`${attr}="${prefix}${name}"`)) throw Error('Missing scoped asset: ' + name);
+}
+if (!files['styles.css'].includes(`url("${prefix}geist.woff2")`) ||
+    !read(__dirname, 'center.jsx').includes(`src="${prefix}brand.png"`)) {
+  throw Error('Owner assets must not use the main site root');
+}
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-static-'));
 const manifest = [];
 for (const [name, data] of Object.entries(files)) {

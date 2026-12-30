@@ -1,4 +1,4 @@
-@font-face{font-family:Geist;src:url("/geist.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Geist;src:url("/owner/assets/geist.woff2") format("woff2");font-weight:100 900;font-display:swap}
 :root{font-family:Geist,Arial,sans-serif;color:#172340;--ink:#14213d;--sub:#61718b;--edge:#e0e6ef;--blue:#205be8;background:#f6f8fc;font-size:14px;font-synthesis:none}
 *{box-sizing:border-box;letter-spacing:0}
 body,h1,h2,p{margin:0}
