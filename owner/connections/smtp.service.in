@@ -1,0 +1,37 @@
+[Unit]
+Description=T-Career @ROLE@ fixed SMTP connection only
+RefuseManualStart=yes
+Requisite=tcareer-owner-@ROLE@.service
+After=tcareer-owner-@ROLE@.service tcareer-owner-@ROLE@-smtp.socket
+PartOf=tcareer-owner-@ROLE@.service tcareer-owner-@ROLE@-smtp.socket
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=2 --exit-idle-time=30s smtp.gmail.com:587
+StandardInput=null
+StandardOutput=null
+StandardError=null
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/etc/tcareer-owner -/opt/tcareer-owner -/run/credentials -/run/postgresql -/run/tcareer-owner-authority -/run/tcareer-owner-notice-authority
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=8
+MemoryMax=64M

@@ -74,7 +74,7 @@ def receiver(monkeypatch, tmp_path):
             right.settimeout(timeout)
             jobs.append(pool.submit(serve, right, server, messages))
             return left
-        monkeypatch.setattr(gmail.smtplib.SMTP, "_get_socket", connect)
+        monkeypatch.setattr(gmail.PrivateSMTP, "_get_socket", connect)
         yield messages
         for job in jobs:
             job.result(timeout=4)
@@ -107,7 +107,7 @@ def test_no_plaintext_or_redirect(monkeypatch):
     peer.ehlo.return_value = (250, b"")
     peer.has_extn.return_value = False
     peer.__enter__.return_value = peer
-    monkeypatch.setattr(gmail.smtplib, "SMTP", lambda *a, **kw: peer)
+    monkeypatch.setattr(gmail, "PrivateSMTP", lambda *a, **kw: peer)
     pin = "a"*64
     recipient = "syntheticfixture@gmail.com"
     transport = gmail.GmailTransport(destination=recipient, binding=pin, purpose="notice",

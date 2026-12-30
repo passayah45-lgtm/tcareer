@@ -33,7 +33,7 @@ def test_sender_binding_and_reader(sender, notice):
     name = storage.NOTICE_SMTP if notice else storage.VERIFY_SMTP
     purpose = "notice" if notice else "verification"
     unit = "notices" if notice else "inbox"
-    with patch.object(prepare, "seal_payload") as seal, patch("owner_gmail.smtplib.SMTP") as smtp:
+    with patch.object(prepare, "seal_payload") as seal, patch("owner_gmail.PrivateSMTP") as smtp:
         prepare.prepare_sender(**sender)
         smtp.assert_not_called()
         seal.assert_called_once()
@@ -80,7 +80,7 @@ def test_failed_preparation_never_writes(sender, case):
                    "policy": dict(pin="b"*64), "lifetime": dict(policy_until=grant.policy_until+1)}
         bad = replace(grant, **changes[case])
         sender.update(approval=bad, expected_binding=bad.binding)
-    with patch.object(prepare, "seal_payload") as seal, patch("owner_gmail.smtplib.SMTP") as smtp:
+    with patch.object(prepare, "seal_payload") as seal, patch("owner_gmail.PrivateSMTP") as smtp:
         with pytest.raises(ValueError):
             prepare.prepare_sender(**sender)
         seal.assert_not_called()
