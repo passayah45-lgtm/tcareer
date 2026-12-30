@@ -51,9 +51,16 @@ def test_storage(base):
         payload = store.transform("decrypt", encrypted)
         store.check(payload == client.encode() + b"\n" + dummy.encode())
         for name, other in ((store.RUNTIME, store.ISSUER), (store.ISSUER, store.RUNTIME),
-                            (store.NOTICES, store.ISSUER)):
+                            (store.NOTICES, store.ISSUER), (store.NOTICE_SMTP, store.VERIFY_SMTP),
+                            (store.VERIFY_SMTP, store.NOTICE_SMTP)):
             secret = secrets.token_hex(32).encode()
             package = name.encode() + b"\n" + secret
+            if name in (store.NOTICE_SMTP, store.VERIFY_SMTP):
+                purpose = b"notice" if name == store.NOTICE_SMTP else b"verification"
+                secret = secrets.token_hex(8).encode()
+                package = b"\n".join([purpose, secrets.token_hex(32).encode(), b"syntheticsender@gmail.com", secret])
+                refused(lambda: store.seal_payload(directory, other, package, secret))
+                refused(lambda: store.seal_payload(directory, name, package, secret[:-1]))
             store.seal_payload(directory, name, package, secret)
             sealed = (base / (name + ".encrypted")).read_bytes()
             store.check(secret not in sealed and store.transform("decrypt", sealed, name=name) == package)

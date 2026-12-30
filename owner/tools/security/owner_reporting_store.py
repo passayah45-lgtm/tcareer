@@ -7,7 +7,7 @@ import secrets
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from owner_github_store import check, seal_payload, RUNTIME, ISSUER, NOTICES
+from owner_github_store import check, seal_payload, RUNTIME, ISSUER, NOTICES, VERIFY_SMTP, NOTICE_SMTP
 
 
 def prepare_runtime(directory, *, policy, expected_pin, release):
@@ -38,3 +38,30 @@ def prepare_notices(directory, *, approval, expected_binding):
     approval.validate()
     raw = json.dumps(dict(approval=asdict(approval), enabled=False), separators=(",", ":")).encode("ascii")
     seal_payload(directory, NOTICES, raw, approval.decision.encode("ascii"))
+
+
+def prepare_sender(directory, *, policy, expected_binding, sender, first, repeat, approval=None):
+    """Prepare one service credential, never an approval, socket or mail handoff."""
+    from apps.owner_reporting.delivery import DeliveryApproval
+    from apps.owner_reporting.proofs import Policy
+    from owner_gmail import GmailTransport
+
+    check(type(policy) is Policy)
+    policy.validate()
+    if approval is None:
+        name, purpose, binding = VERIFY_SMTP, "verification", policy.pin
+    else:
+        check(type(approval) is DeliveryApproval)
+        approval.validate()
+        check(approval.pin == policy.pin and approval.gmail == policy.gmail
+              and approval.policy_until == policy.valid_until)
+        name, purpose, binding = NOTICE_SMTP, "notice", approval.binding
+    check(binding == expected_binding)
+    check(type(first) is bytes and type(repeat) is bytes and secrets.compare_digest(first, repeat)
+          and re.fullmatch(rb"[!-~]{16,128}", first))
+    check(type(sender) is str and sender.isascii())
+    payload = b"\n".join((purpose.encode(), binding.encode(), sender.encode(), first))
+    # Use the receiver's parsing and sender/recipient separation checks before sealing.
+    GmailTransport(destination=policy.gmail, binding=binding, purpose=purpose,
+                   credential=payload, current=lambda: None)
+    seal_payload(directory, name, payload, first)

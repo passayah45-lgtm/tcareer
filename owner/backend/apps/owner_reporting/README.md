@@ -163,6 +163,31 @@ this package. Never mount it in the reporting runtime or delivery worker.
 There is no SMTP password, active configuration or enrollment in either
 package. Storage drills use only temporary synthetic credentials.
 
+### Sender preparation (local library only)
+
+The separate `prepare_sender` helper prepares one credential from two
+matching private entries. It has no command line, sign-in authority, listener
+or send action. The same validation used by the SMTP adapter rejects a
+sender equal to the destination, including a dotted spelling.
+
+- `tcareer-owner.verification-smtp` is for the inbox verifier only. It is
+  bound to the reviewed policy pin and cannot be used as a notice credential.
+- `tcareer-owner.notice-smtp` is for the notice relay only. It requires a
+  delivery decision with the same policy, destination and policy expiry.
+  Its binding includes the release, activation window and decision ID.
+
+Use the matching credential name at directory preflight. No plaintext
+secret is accepted from settings, a browser or a queue. The credential
+format permits 16-byte provider secrets only for these SMTP payloads.
+Both seals use the pre-existing no-overwrite and readback checks. The
+fixed filenames mean a new decision needs an explicit rotation workflow;
+do not automatically replace a credential on expiry. The reporting and
+worker processes must not have access to either of these files.
+Preparing a sender is not an enablement decision, proof of provider
+acceptance or proof of delivery. Both relay service launchers, private
+mounts, approved rotation and operator-controlled provisioning still need
+review and installation before live use.
+
 ### Credential preflight
 
 The [one-shot unit](../../../tools/security/systemd/tcareer-owner-reporting.service)
