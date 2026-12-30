@@ -11,10 +11,11 @@ import warnings
 NAME = "tcareer-owner.github"
 RUNTIME = "tcareer-owner.runtime"
 ISSUER = "tcareer-owner.inbox"
+INBOX_POLICY = "tcareer-owner.inbox-policy"
 NOTICES = "tcareer-owner.notices"
 VERIFY_SMTP = "tcareer-owner.verification-smtp"
 NOTICE_SMTP = "tcareer-owner.notice-smtp"
-NAMES = (NAME, RUNTIME, ISSUER, NOTICES, VERIFY_SMTP, NOTICE_SMTP)
+NAMES = (NAME, RUNTIME, ISSUER, INBOX_POLICY, NOTICES, VERIFY_SMTP, NOTICE_SMTP)
 DIRECTORY = "/etc/tcareer-owner"
 FILE = NAME + ".encrypted"
 HOST_KEY = "/var/lib/systemd/credential.secret"

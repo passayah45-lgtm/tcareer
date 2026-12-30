@@ -7,7 +7,7 @@ import secrets
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from owner_github_store import check, seal_payload, RUNTIME, ISSUER, NOTICES, VERIFY_SMTP, NOTICE_SMTP
+from owner_github_store import check, seal_payload, RUNTIME, ISSUER, INBOX_POLICY, NOTICES, VERIFY_SMTP, NOTICE_SMTP
 
 
 def prepare_runtime(directory, *, policy, expected_pin, release):
@@ -30,6 +30,18 @@ def prepare_issuer(directory, *, policy, expected_pin, key):
     secret = key.private_bytes_raw()
     address = sha256(policy.gmail.encode("ascii")).digest()
     seal_payload(directory, ISSUER, bytes.fromhex(expected_pin) + address + secret, secret)
+
+
+def prepare_inbox_policy(directory, *, policy, expected_pin, release):
+    """Separate from web credentials. This preparation alone cannot enable mail."""
+    from apps.owner_reporting.proofs import Policy
+    check(type(policy) is Policy)
+    policy.validate()
+    check(policy.pin == expected_pin and re.fullmatch("[0-9a-f]{40}", release))
+    raw = json.dumps(dict(enabled=False, hold=True, release=release, pin=policy.pin,
+                          gmail=policy.gmail, public_key=policy.receipt_key.hex(),
+                          until=policy.valid_until), separators=(",", ":")).encode("ascii")
+    seal_payload(directory, INBOX_POLICY, raw, policy.pin.encode("ascii"))
 
 
 def prepare_notices(directory, *, approval, expected_binding):

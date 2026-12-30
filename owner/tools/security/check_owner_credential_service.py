@@ -97,6 +97,40 @@ def check_notice_unit():
     print("NOTICE_UNIT_SYNTAX_OK NO_INSTALL")
 
 
+def check_relay_units():
+    executable = "/opt/tcareer-owner/venv/bin/python"
+    for role, group, names in (
+        ("inbox", "tc_owner_runtime", ["inbox-policy", "inbox", "verification-smtp"]),
+        ("notices", "tc_owner_notice_readers", ["notices", "notice-smtp"]),
+    ):
+        unit = UNIT.with_name(f"tcareer-owner-{role}.service")
+        text = unit.read_text(encoding="ascii")
+        # LoadCredentialEncrypted is a repeated directive. Check the entire ordered set.
+        grants = [line for line in text.splitlines() if line.strip().startswith("LoadCredentialEncrypted")]
+        require(grants == [f"LoadCredentialEncrypted=tcareer-owner.{n}:/etc/tcareer-owner/tcareer-owner.{n}.encrypted"
+                           for n in names], "credential scope differs")
+        spec = configparser.ConfigParser(interpolation=None)
+        spec.optionxform = str
+        spec.read_string("\n".join(line for line in text.splitlines() if line not in grants))
+        require(spec.sections() == ["Unit", "Service"], "unexpected relay activation")
+        service = spec["Service"]
+        expected = dict(User="tc_owner_" + role, Group=group, Restart="no", LimitCORE="0",
+                        RuntimeDirectory="tcareer-owner-" + role, RuntimeDirectoryMode="0750",
+                        StandardOutput="null", StandardError="null", StandardInput="null",
+                        PrivateNetwork="yes", RestrictAddressFamilies="AF_UNIX", ProtectSystem="strict",
+                        NoNewPrivileges="yes", CapabilityBoundingSet="", UMask="0077",
+                        ExecStart=executable + " -I -B /opt/tcareer-owner/owner_mail_launcher.py")
+        require(all(service.get(k) == v for k, v in expected.items()), "relay protections differ")
+        require(not any(k.startswith(("Environment", "LoadCredential", "SetCredential", "PassEnvironment"))
+                        or (k.startswith("Exec") and k != "ExecStart") for k in service), "extra relay input")
+        with tempfile.TemporaryDirectory(dir="/run") as scratch:
+            staged = Path(scratch) / unit.name
+            staged.write_text(text.replace(executable, "/usr/bin/python3"), encoding="ascii")
+            staged.chmod(0o644)
+            subprocess.run(["/usr/bin/systemd-analyze", "verify", "--man=no", str(staged)], check=True, timeout=20)
+        print("RELAY_UNIT_SYNTAX_OK", role, "NO_INSTALL")
+
+
 def exercise(base, properties, case):
     # Never reference /etc/tcareer-owner or ask the WSL manager to create/use a host key.
     tag = secrets.token_hex(6)
@@ -145,6 +179,7 @@ def main():
     os.umask(0o077)
     check_runtime_unit()
     check_notice_unit()
+    check_relay_units()
     if sys.argv[1:]:
         return
     properties = check_unit()

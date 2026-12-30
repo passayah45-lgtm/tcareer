@@ -1,0 +1,41 @@
+[Unit]
+Description=T-Career inbox verification relay (offline review)
+
+[Service]
+Type=exec
+User=tc_owner_inbox
+Group=tc_owner_runtime
+RuntimeDirectory=tcareer-owner-inbox
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/tcareer-owner/venv/bin/python -I -B /opt/tcareer-owner/owner_mail_launcher.py
+LoadCredentialEncrypted=tcareer-owner.inbox-policy:/etc/tcareer-owner/tcareer-owner.inbox-policy.encrypted
+LoadCredentialEncrypted=tcareer-owner.inbox:/etc/tcareer-owner/tcareer-owner.inbox.encrypted
+LoadCredentialEncrypted=tcareer-owner.verification-smtp:/etc/tcareer-owner/tcareer-owner.verification-smtp.encrypted
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=null
+# Keep external delivery blocked until separate egress and production review.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/run/postgresql -/run/tcareer-owner-runtime -/run/tcareer-owner-notices -/run/tcareer-owner-notice-authority
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=192M
+TasksMax=8

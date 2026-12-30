@@ -1,0 +1,40 @@
+[Unit]
+Description=T-Career registration notice relay (offline review)
+
+[Service]
+Type=exec
+User=tc_owner_notices
+Group=tc_owner_notice_readers
+RuntimeDirectory=tcareer-owner-notices
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/tcareer-owner/venv/bin/python -I -B /opt/tcareer-owner/owner_mail_launcher.py
+LoadCredentialEncrypted=tcareer-owner.notices:/etc/tcareer-owner/tcareer-owner.notices.encrypted
+LoadCredentialEncrypted=tcareer-owner.notice-smtp:/etc/tcareer-owner/tcareer-owner.notice-smtp.encrypted
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=null
+# Keep external delivery blocked until separate egress and production review.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/run/postgresql -/run/tcareer-owner-runtime -/run/tcareer-owner-inbox -/run/tcareer-owner-authority
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=192M
+TasksMax=8
