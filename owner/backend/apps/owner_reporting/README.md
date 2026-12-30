@@ -188,6 +188,40 @@ acceptance or proof of delivery. Both relay service launchers, private
 mounts, approved rotation and operator-controlled provisioning still need
 review and installation before live use.
 
+### Relay startup (offline review)
+
+The [launcher](../../../tools/security/owner_mail_launcher.py) accepts no flags.
+Its non-root Linux account determines the allowed caller, credential directory
+and socket. The reviewed service templates have no install target, automatic
+restart, IP sockets or external network. They are intentionally incapable of
+delivery to Gmail. Do not treat them as a deployment recipe.
+
+| Relay account | Socket group | Authorized peer | Encrypted input suffixes |
+| --- | --- | --- | --- |
+| tc_owner_inbox | tc_owner_runtime | tc_owner_runtime | inbox-policy, inbox, verification-smtp |
+| tc_owner_notices | tc_owner_notice_readers | tc_owner_notice_worker | notices, notice-smtp |
+
+Require distinct non-root UIDs, dedicated groups including private groups
+named for the relay accounts, and no extra memberships. Only the authorized
+peer and corresponding service may access each socket directory. Confirm
+these assignments separately from the main application. Validate read-only
+code ownership and credential mounts before startup. Do not give either
+relay Django settings, GitHub credentials, database access or the other's key.
+
+The inbox policy preparer always creates a disabled, held package. An approved
+issuer additionally needs a current reporting window at startup; changing the
+window invalidates the running process. The background relay instead uses
+the approved notice decision and must not depend on a browser session.
+When idle, each launcher rechecks authority every second. A lost or changed
+grant stops the process; it cannot resume from a stale socket. The SMTP
+adapter also checks authority at handoff. It cannot retract an in-flight
+message. Exit 77 is a stop for inspection, not a reason to resend.
+
+The offline check substitutes the local executable for systemd syntax
+verification. A container rehearsal uses synthetic accounts, private
+read-only mounts and no network, not the host's systemd manager. Live
+supervision, provider access, consent and rotation require separate review.
+
 ### Credential preflight
 
 The [one-shot unit](../../../tools/security/systemd/tcareer-owner-reporting.service)
