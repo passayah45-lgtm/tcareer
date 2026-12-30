@@ -21,7 +21,7 @@ const date = (d,year=false) => new Date(d+'T00:00:00Z').toLocaleDateString('en-U
   timeZone:'UTC',month:'short',day:'numeric',...(year?{year:'numeric'}:{})});
 const roleTitle = key => roles.find(([k])=>k===key)[1];
 function Brand() {
-  return <div className="brand"><img src="/brand.png" alt=""/>T-Career</div>;
+  return <div className="brand"><img src="/owner/assets/brand.png" alt=""/>T-Career</div>;
 }
 function Dropdown({title, value, options, change, icon:Icon}) {
   return <label className="select">{Icon && <Icon size={17}/>}
