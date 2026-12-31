@@ -12,6 +12,12 @@ production data, certificates, grants or approval files belong in this directory
   `/run/tcareer-private-center/https.sock`. Only the dedicated connector group
   gets access to that socket. The gateway gets separate group access to the
   reporting socket. No public nginx includes, TCP listener or main-app fallback.
+- `owner_socket_link.py` is a Linux stream endpoint, not a listener or an
+  authorization service. It requires isolated Python, the dedicated connector
+  identity, non-terminal streams and no arguments. It verifies the socket
+  path and gateway peer before relaying opaque TLS bytes. Idle timeout is
+  45 seconds; the five-minute deadline applies even to a busy connection.
+  It does not install a transport, configure SSH or establish browser trust.
 - The gateway receives its own certificate and encrypted key through service
   credentials. The readiness probe checks the directory and socket ownership
   and permissions. The browser connection still needs a reviewed private route
@@ -47,7 +53,9 @@ background notices disabled until the recipient and chosen categories are confir
 
 ## Tests
 
-`owner/ci/run.py` includes `check_connections.py` to test the rendered limits,
+`owner/ci/run.py` includes `check_connector.py` for peer and path identity,
+deadlines, partial writes and half-close handling. It runs
+`check_connections.py` to test the rendered limits,
 socket isolation and rejection paths without connecting to a provider. Separate
 offline image rehearsals use synthetic approvals and local TLS receivers, with
 the system manager's socket ownership emulated. They do not prove live delivery,
