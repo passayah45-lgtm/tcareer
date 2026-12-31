@@ -38,6 +38,51 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn("LoadCredentialEncrypted=gateway.key:", unit)
         self.assertIn("ExecStartPost=/usr/bin/python3 -I -B /opt/tcareer-owner/gateway_ready.py", unit)
 
+    def test_enrollment_profile(self):
+        files = candidate.render_enrollment()
+        runtime = "systemd/tcareer-owner-runtime.service"
+        gateway = "gateway/nginx.conf"
+        self.assertEqual(files.keys(), self.files.keys())
+        self.assertEqual({k for k in files if files[k] != self.files[k]}, {runtime, gateway})
+        unit = files[runtime]
+        for line in ("User=tc_owner_enroll", "Group=tc_owner_enroll", "Restart=no",
+                     "AssertPathExists=/run/tcareer-owner-approved/dashboard",
+                     "AssertPathExists=/run/tcareer-owner-approved/enrollment"):
+            self.assertIn(line, unit.splitlines())
+        self.assertIn("apps.owner_reporting.enrollment_startup:create()", unit)
+        self.assertIn("tcareer-owner.runtime:/etc/tcareer-owner/enrollment.encrypted", unit)
+        self.assertNotIn("tc_owner_runtime", unit)
+        self.assertNotIn("smtp", unit)
+        self.assertIn("InaccessiblePaths=-/etc/tcareer-owner -/run/tcareer-owner-inbox ", unit)
+        conf = files[gateway]
+        self.assertIn("default deny;", conf)
+        self.assertIn("github/callback", conf)
+        self.assertIn("enrollment/(?:start|devices|finish)", conf)
+        self.assertNotIn("reporting/", conf)
+        self.assertNotIn("enrollment.encrypted", candidate.render_reporting()[runtime])
+
+    def test_enrollment_rejects_mixed_templates(self):
+        runtime = "systemd/tcareer-owner-runtime.service"
+        for extra in ("  LoadCredentialEncrypted=tcareer-owner.notice-smtp:/tmp/other",
+                      "EnvironmentFile=/tmp/other", "SupplementaryGroups=tc_owner_runtime",
+                      "User=tc_owner_runtime", "ExecStartPre=/tmp/other"):
+            altered = dict(self.files)
+            altered[runtime] += "\n" + extra + "\n"
+            with self.subTest(extra=extra), patch.object(candidate, "render", return_value=altered), \
+                    self.assertRaises(ValueError):
+                candidate.render_enrollment()
+        for path, old, new in ((runtime, "--threads 1", "--threads 2"),
+                               (runtime, "--timeout 35", "--timeout 35 --workers=2"),
+                               (runtime, "owner-approved/dashboard", "owner-approved/notices"),
+                               ("gateway/nginx.conf", "default deny;", "default api;"),
+                               ("gateway/nginx.conf", "default deny;", "default deny; ~^GET:/owner/reporting/start$ api;"),
+                               ("gateway/nginx.conf", "default deny;", "default deny;\n        ~^GET:/owner/.*$ api;"),
+                               ("gateway/nginx.conf", "admission/request|", ".*|admission/request|")):
+            altered = dict(self.files)
+            altered[path] = candidate.replace(altered[path], old, new)
+            with patch.object(candidate, "render", return_value=altered), self.assertRaises(ValueError):
+                candidate.render_enrollment()
+
     def test_reporting_profile(self):
         files = candidate.render_reporting()
         runtime = "systemd/tcareer-owner-runtime.service"

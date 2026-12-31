@@ -8,6 +8,15 @@ production data, certificates, grants or approval files belong in this directory
 - `candidate.render()` builds the connection delta from the existing gateway and
   service templates. Review the output together with the source release; it is
   not a standalone deployment. Do not enable the original review listener.
+- `candidate.render_enrollment()` is an uninstalled first-use profile. It
+  requires both dashboard and enrollment prerequisites, a current enrollment
+  grant and the dedicated `tc_owner_enroll` identity. Its single synchronous
+  worker reads the separate enrollment document, GitHub secret and public
+  client ID. The gateway excludes reporting routes. No mail service is
+  authorized by this profile. Restrict provider egress separately.
+  Before changing profiles, revoke the enrollment grant, stop the worker,
+  gateway and listener, verify the old credential mounts are gone, and
+  check approval directory ownership for the next identity.
 - `candidate.render_reporting()` is a separate, uninstalled post-enrollment
   profile. It requires the stored credential pair and a fresh reporting
   authorization. The reporting process gets only the runtime document and
