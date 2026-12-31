@@ -188,7 +188,9 @@ jobs:
         run: npm ci
 
       - name: Package isolated owner dashboard
-        run: node owner/dashboard/build.cjs
+        run: |
+          node owner/dashboard/build.cjs
+          node owner/dashboard/build.cjs frontend --first-use
 
       - name: Check field associations and required markers
         run: |
