@@ -79,3 +79,35 @@ def render():
                    "BindsTo=tcareer-owner-notices.service\nAfter=tcareer-owner-notices.service\n\n[Service]")
     files["systemd/" + worker] = gate(unit, "notices")
     return files
+
+
+def render_reporting():
+    """Post-enrollment profile only. Never reuse it for first-use enrollment."""
+    files = render()
+    path = "systemd/tcareer-owner-runtime.service"
+    unit = replace(files[path], "LoadCredentialEncrypted=tcareer-owner.github:"
+                   "/etc/tcareer-owner/tcareer-owner.github.encrypted\n", "")
+    unit = replace(unit, "apps.owner_reporting.runtime:create()",
+                   "apps.owner_reporting.reporting_startup:create()")
+    unit = replace(unit, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+                   "PrivateNetwork=yes\nRestrictAddressFamilies=AF_UNIX\n"
+                   "InaccessiblePaths=-/etc/tcareer-owner -/run/tcareer-owner-notices "
+                   "-/run/tcareer-owner-notice-authority")
+    credentials = [line for line in unit.splitlines() if line.startswith(("LoadCredential", "SetCredential",
+                                                                          "ImportCredential"))]
+    if credentials != [
+        "LoadCredentialEncrypted=tcareer-owner.runtime:/etc/tcareer-owner/tcareer-owner.runtime.encrypted",
+        "LoadCredential=tcareer-owner.client-id:/etc/tcareer-owner/github-client-id",
+    ]:
+        raise ValueError("Unexpected reporting credentials")
+    files[path] = unit
+
+    conf = files["gateway/nginx.conf"]
+    callback, = [line for line in conf.splitlines() if line.strip().endswith(" callback;")]
+    conf = replace(conf, callback + "\n", "")
+    conf = replace(conf, "        callback origin;\n", "")
+    conf = replace(conf, "enrollment/(?:start|devices|finish)|", "")
+    if any(token in conf for token in ("enrollment", "github", "callback")):
+        raise ValueError("Enrollment route in reporting profile")
+    files["gateway/nginx.conf"] = conf
+    return files
