@@ -8,7 +8,8 @@ const frontend = path.resolve(process.argv[2] || path.join(__dirname, '../../fro
 const modules = path.join(frontend, 'node_modules');
 const ts = require(path.join(modules, 'typescript'));
 const read = (...parts) => fs.readFileSync(path.join(...parts));
-const js = ts.transpileModule(['center.jsx', 'protected_owner.jsx']
+const pair = process.argv.includes('--first-use');
+const js = ts.transpileModule(['center.jsx', pair ? 'first_pair.jsx' : 'protected_owner.jsx']
   .map(file => read(__dirname, file).toString()).join('\n'), {
   fileName: 'center.jsx', reportDiagnostics: true,
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 }
@@ -36,7 +37,13 @@ if (!files['styles.css'].includes(`url("${prefix}geist.woff2")`) ||
     !read(__dirname, 'center.jsx').includes(`src="${prefix}brand.png"`)) {
   throw Error('Owner assets must not use the main site root');
 }
-const output = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-static-'));
+if (pair) {
+  const scope = text => text.toString().replaceAll(prefix, '/owner/first-pair/assets/');
+  files['styles.css'] = scope(files['styles.css']) + '\n' + read(__dirname, 'first_pair.css');
+  files['index.html'] = scope(html);
+  files['center.js'] = scope(files['center.js']);
+}
+const output = fs.mkdtempSync(path.join(os.tmpdir(), pair ? 'owner-first-use-' : 'owner-static-'));
 const manifest = [];
 for (const [name, data] of Object.entries(files)) {
   if (!data.length) throw Error('Empty asset');
