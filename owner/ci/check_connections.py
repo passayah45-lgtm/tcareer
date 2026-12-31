@@ -38,6 +38,33 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn("LoadCredentialEncrypted=gateway.key:", unit)
         self.assertIn("ExecStartPost=/usr/bin/python3 -I -B /opt/tcareer-owner/gateway_ready.py", unit)
 
+    def test_reporting_profile(self):
+        files = candidate.render_reporting()
+        runtime = "systemd/tcareer-owner-runtime.service"
+        gateway = "gateway/nginx.conf"
+        self.assertEqual(files.keys(), self.files.keys())
+        self.assertEqual({k for k in files if files[k] != self.files[k]}, {runtime, gateway})
+        unit = files[runtime]
+        self.assertIn("apps.owner_reporting.reporting_startup:create()", unit)
+        self.assertIn("AssertPathExists=/run/tcareer-owner-approved/dashboard", unit.splitlines())
+        self.assertIn("PrivateNetwork=yes", unit.splitlines())
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", unit.splitlines())
+        self.assertNotIn("AF_INET", unit)
+        self.assertNotIn("tcareer-owner.github", unit)
+        self.assertNotIn("enrollment", files[gateway])
+        self.assertNotIn("callback", files[gateway])
+        self.assertIn("default deny;", files[gateway])
+        self.assertIn("reporting/(?:start|finish|mailbox/(?:send|confirm)|logout)", files[gateway])
+        self.assertIn("github/callback", candidate.render()[gateway])
+
+    def test_reporting_rejects_mixed_templates(self):
+        for path, extra in (("systemd/tcareer-owner-runtime.service", "LoadCredential=other:/tmp/other"),
+                            ("gateway/nginx.conf", "        ~^POST:/owner/enrollment/start$ api;")):
+            altered = dict(self.files)
+            altered[path] += "\n" + extra + "\n"
+            with patch.object(candidate, "render", return_value=altered), self.assertRaises(ValueError):
+                candidate.render_reporting()
+
     def test_mail_split(self):
         for role in ("inbox", "notices"):
             path = "systemd/tcareer-owner-" + role

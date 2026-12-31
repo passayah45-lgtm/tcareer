@@ -8,6 +8,12 @@ production data, certificates, grants or approval files belong in this directory
 - `candidate.render()` builds the connection delta from the existing gateway and
   service templates. Review the output together with the source release; it is
   not a standalone deployment. Do not enable the original review listener.
+- `candidate.render_reporting()` is a separate, uninstalled post-enrollment
+  profile. It requires the stored credential pair and a fresh reporting
+  authorization. The reporting process gets only the runtime document and
+  public client ID. It uses Unix sockets, rejects enrollment and OAuth routes
+  at the gateway, and does not grant alert delivery. It is not a bootstrap
+  path. Do not combine the two profiles or reuse an enrollment document.
 - The private gateway serves the dashboard at `/owner/center` over TLS on
   `/run/tcareer-private-center/https.sock`. Only the dedicated connector group
   gets access to that socket. The gateway gets separate group access to the
