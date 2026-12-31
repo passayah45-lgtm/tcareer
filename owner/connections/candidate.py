@@ -81,6 +81,64 @@ def render():
     return files
 
 
+def render_enrollment():
+    """First use only. An alternative to reporting, not a second active listener."""
+    files = render()
+    path = "systemd/tcareer-owner-runtime.service"
+    unit = files[path]
+    for original, replacement in (
+        ("User=tc_owner_runtime", "User=tc_owner_enroll"),
+        ("Group=tc_owner_runtime", "Group=tc_owner_enroll"),
+        ("apps.owner_reporting.runtime:create()", "apps.owner_reporting.enrollment_startup:create()"),
+        ("/etc/tcareer-owner/tcareer-owner.runtime.encrypted", "/etc/tcareer-owner/enrollment.encrypted"),
+        ("[Service]\n", "AssertPathExists=/run/tcareer-owner-approved/enrollment\n[Service]\n"
+         "InaccessiblePaths=-/etc/tcareer-owner -/run/tcareer-owner-inbox -/run/tcareer-owner-notices "
+         "-/run/tcareer-owner-notice-authority\n"),
+    ):
+        unit = replace(unit, original, replacement)
+    inputs = ("User", "Group", "SupplementaryGroups", "LoadCredential", "SetCredential", "ImportCredential",
+              "Environment", "PassEnvironment", "AssertPathExists")
+    if [line.strip() for line in unit.splitlines() if line.lstrip().startswith(inputs)] != [
+        "AssertPathExists=/run/tcareer-owner-approved/dashboard",
+        "AssertPathExists=/run/tcareer-owner-approved/enrollment",
+        "User=tc_owner_enroll",
+        "Group=tc_owner_enroll",
+        "LoadCredentialEncrypted=tcareer-owner.github:/etc/tcareer-owner/tcareer-owner.github.encrypted",
+        "LoadCredentialEncrypted=tcareer-owner.runtime:/etc/tcareer-owner/enrollment.encrypted",
+        "LoadCredential=tcareer-owner.client-id:/etc/tcareer-owner/github-client-id",
+    ]:
+        raise ValueError("Unexpected enrollment service inputs")
+    # The request-scoped enrollment receiver cannot be shared by concurrent requests.
+    if [line.strip() for line in unit.splitlines() if line.lstrip().startswith("Exec")] != [
+        "ExecStart=/opt/tcareer-owner/venv/bin/python -I -B -m gunicorn "
+        "--config /opt/tcareer-owner/backend/apps/owner_reporting/gunicorn_private.py "
+        "--workers 1 --worker-class sync --threads 1 --timeout 35 --umask 0o077 "
+        "--bind unix:/run/tcareer-owner-runtime/reporting.sock --access-logfile /dev/null "
+        '--error-logfile /dev/null "apps.owner_reporting.enrollment_startup:create()"'
+    ]:
+        raise ValueError("Expected a single synchronous enrollment worker")
+    files[path] = unit
+
+    conf = files["gateway/nginx.conf"]
+    conf = replace(conf, "(?:admission/csrf|reporting/dashboard)", "admission/csrf")
+    conf = replace(conf, "|reporting/(?:start|finish|mailbox/(?:send|confirm)|logout)", "")
+    # Validate the whole map: a wildcard can expose reporting without naming it.
+    header = 'map "$request_method:$request_uri" $owner_route {'
+    routes = conf.partition(header)[2].partition("\n    }")[0]
+    if "reporting/" in conf or conf.count(header) != 1 or [line.strip() for line in routes.strip().splitlines()] != [
+        "default deny;",
+        "~^GET:/owner/center$ center;",
+        r"~^GET:/owner/assets/(?:brand\.png|geist\.woff2|styles\.css|(?:react|dom|icons|center)\.js)$ asset;",
+        "~^GET:/owner/admission/csrf$ api;",
+        r'"~^GET:/owner/github/callback\?(?:code=[a-zA-Z0-9._~-]{1,512}&state=[a-f0-9]{64}|'
+        r'state=[a-f0-9]{64}&code=[a-zA-Z0-9._~-]{1,512})$" callback;',
+        "~^POST:/owner/(?:admission/request|enrollment/(?:start|devices|finish))$ api;",
+    ]:
+        raise ValueError("Unexpected enrollment routes")
+    files["gateway/nginx.conf"] = conf
+    return files
+
+
 def render_reporting():
     """Post-enrollment profile only. Never reuse it for first-use enrollment."""
     files = render()
