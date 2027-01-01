@@ -8,6 +8,7 @@ import struct
 import time
 
 from owner_admission import require
+from first_use_integrity import SOURCES, verify_host
 from owner_vps_operator import MACHINE, document, protected_read
 from owner_vps_confirmation import AUDIENCE, digest
 
@@ -85,6 +86,7 @@ def supervise(*, lifeline, ready, **decision):
 
 PINS = "/etc/tcareer-owner/first-use.json"
 MONITOR = "/run/tcareer-owner/first-use-current.json"
+SOURCE_PINS = "/etc/tcareer-owner/first-use-sources.json"
 
 
 def host_observation(decision):
@@ -107,6 +109,29 @@ def host_observation(decision):
     return record
 
 
+def checked_observer(decision):
+    """Pin the external source manifest for this window; never refresh the evidence timestamp."""
+    import sys
+    import owner_publisher
+
+    directory = os.path.dirname(__file__)
+    require(os.path.isabs(directory) and owner_publisher.__file__ == os.path.join(directory, "owner_publisher.py"))
+    for name in SOURCES:
+        module = sys.modules.get(name.removesuffix(".py"))
+        require(getattr(module, "__file__", None) == os.path.join(directory, name))
+    original = protected_read(SOURCE_PINS)
+    pins = document(original)
+
+    def observe():
+        require(protected_read(SOURCE_PINS) == original)
+        verify_host(directory, decision["release"], pins)
+        record = host_observation(decision)
+        require(protected_read(SOURCE_PINS) == original)
+        return record
+
+    return observe
+
+
 def supervise_attended(*, lifeline, supervisor_uid, supervisor_pid, worker_gid, ready,
                        release, target, binding, until, valid_until):
     """A trusted launcher pins both identities. No ticket, policy minting or browser input."""
@@ -124,4 +149,4 @@ def supervise_attended(*, lifeline, supervisor_uid, supervisor_pid, worker_gid, 
         decision = dict(release=release, target=target, binding=binding,
                         until=until, valid_until=valid_until)
         supervise(lifeline=lifeline, group=worker_gid, ready=ready,
-                  observe=lambda: host_observation(decision), **decision)
+                  observe=checked_observer(decision), **decision)
