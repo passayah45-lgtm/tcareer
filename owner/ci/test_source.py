@@ -1,5 +1,6 @@
 """Real signup views and worker, synthetic identities and a private TLS receiver."""
 import json
+import runpy
 
 import pytest
 from django.db import transaction
@@ -13,6 +14,7 @@ from apps.owner_reporting.models import Registration, Seat
 from apps.owner_reporting.test_background import lab, enrolled, opted, worker  # noqa: F401
 from apps.owner_reporting.test_gmail import receiver, credential  # noqa: F401
 from apps.users.tests.factories import UserFactory
+from config.settings import base
 from apps.users.tests.test_founder_operations import founder, controlled_roster, alerts  # noqa: F401
 from owner_mail_service import NoticeService
 
@@ -21,7 +23,10 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "regi
 
 @pytest.mark.parametrize("channel", ["email", "Google"])
 def test_committed_signup_and_replay(worker, controlled_roster, google_token, channel, settings, monkeypatch, receiver):
-    settings.OWNER_REGISTRATION_SOURCE_PIN = worker.policy.pin
+    monkeypatch.setenv("OWNER_REGISTRATION_SOURCE_PIN", worker.policy.pin)
+    monkeypatch.setenv("FOUNDER_CONTROLLED_ACCOUNTS", json.dumps(controlled_roster))
+    settings.OWNER_REGISTRATION_SOURCE_PIN = runpy.run_path(base.__file__)["OWNER_REGISTRATION_SOURCE_PIN"]
+    assert settings.OWNER_REGISTRATION_SOURCE_PIN == worker.policy.pin
     relay = NoticeService(approval=worker.approval, smtp=credential(worker.approval.binding))
     monkeypatch.setattr(private_mail, "exchange", lambda path, uid, frame: relay.handle(frame))
     client = APIClient()

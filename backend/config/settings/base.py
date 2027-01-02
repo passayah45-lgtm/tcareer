@@ -4,10 +4,12 @@ Never import this file directly in code - import from the environment-specific m
 """
 
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -316,6 +318,14 @@ FOUNDER_CONTROLLED_ACCOUNTS = env("FOUNDER_CONTROLLED_ACCOUNTS", default="")
 FOUNDER_ALERT_EMAIL = env("FOUNDER_ALERT_EMAIL", default="")
 FOUNDER_REGISTRATION_VERIFY_KEY = env("FOUNDER_REGISTRATION_VERIFY_KEY", default="")
 FOUNDER_REGISTRATION_GRANT_ID = env("FOUNDER_REGISTRATION_GRANT_ID", default="")
+# Read the policy digest literally. Never expand a reference to another environment variable.
+OWNER_REGISTRATION_SOURCE_PIN = os.environ.get("OWNER_REGISTRATION_SOURCE_PIN", "")
+if OWNER_REGISTRATION_SOURCE_PIN:
+    if not re.fullmatch("[a-f0-9]{64}", OWNER_REGISTRATION_SOURCE_PIN):
+        raise ImproperlyConfigured("Invalid owner registration source policy.")
+    if (not FOUNDER_CONTROLLED_ACCOUNTS.strip() or FOUNDER_REGISTRATION_VERIFY_KEY
+            or FOUNDER_REGISTRATION_GRANT_ID):
+        raise ImproperlyConfigured("Owner registration needs a roster and an exclusive source.")
 PHOTO_BACKUP_HEARTBEAT = env("PHOTO_BACKUP_HEARTBEAT", default="")
 if ((FOUNDER_ALERT_USER_ID and FOUNDER_ALERT_EMAIL)
         or (FOUNDER_REGISTRATION_VERIFY_KEY and FOUNDER_REGISTRATION_GRANT_ID)):
