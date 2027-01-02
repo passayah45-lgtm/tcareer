@@ -52,6 +52,34 @@ production data, certificates, grants or approval files belong in this directory
 
 ## Release boundaries
 
+### First-pair worker (uninstalled)
+
+The first-pair socket and gateway templates are separate from the default
+renderers. Review them with `tools/security/systemd/tcareer-owner-first-pair.service`.
+The worker expects one inherited Unix stream listener, root-owned mode 0660,
+and the private gateway identity. It never opens a TCP listener. Its isolated
+runtime needs the dedicated worker package including the updated
+`first_use_worker.py`, `first_pair_service.py`, `first_use_admission.py`,
+`first_use_channel.py`, validated assets and locked dependencies. The old
+root-only inactive bundle is not this runtime. Do not loosen its permissions.
+
+The trusted parent supplies a short-lived root-owned input snapshot containing
+the exact Target fields (public keys encoded as hex) and supervisor PID. The
+input is not an authority. The distinct supervisor must create its own
+sequenced-packet listener after dropping privileges. Verify the worker's
+UID and independently pinned PID on each connection. The first connection
+is a lifeline, the second uses the existing admission protocol. On completion
+only the commitment goes to the lifeline. A review acknowledgement is not a
+grant: a third connection must carry the matching held review. Discard the
+result on failure. The supervisor remains responsible for independent
+approval, revocation and teardown of the entire window, including its socket.
+Do not restart an expired or failed window with the same inputs.
+
+Local socket and unit verification do not establish a production supervisor,
+host authorization, browser connection, reporting session or mail permission.
+
+### Shared prerequisites
+
 Every rendered service and socket asserts a purpose-specific prerequisite under
 `/run/tcareer-owner-approved/`. These are startup checks only, not grants or a
 revocation mechanism. No approval publisher is included. The root-controlled
