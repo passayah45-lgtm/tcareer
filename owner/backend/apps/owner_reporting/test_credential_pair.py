@@ -12,8 +12,7 @@ from apps.owner_reporting.models import Decision, Seat
 from apps.owner_reporting.test_service import lab  # noqa: F401
 
 
-@pytest.fixture
-def schema(db):
+def install_test_schema(cursor):
     cfg = connection.settings_dict
     assert connection.vendor == "postgresql" and cfg["NAME"] == "test_owner_candidate"
     assert os.environ.get("OWNER_ISOLATED_CI") == "1"
@@ -21,12 +20,18 @@ def schema(db):
             and str(cfg["PORT"]) == os.environ["TCAREER_DRILL_PORT"]) or (
         os.environ.get("GITHUB_ACTIONS") == "true" and cfg["USER"] == "tcareer_test_user"
         and cfg["HOST"] == "localhost" and str(cfg["PORT"]) == "5432")
+    assert connection.in_atomic_block
+    cursor.execute("CREATE ROLE tc_owner_enroll NOLOGIN")
+    cursor.execute("CREATE ROLE tc_owner_runtime NOLOGIN")
+    cursor.execute("CREATE ROLE tc_owner_notice_worker NOLOGIN")
+    cursor.execute(Path(__file__).with_name("credential_pair.sql").read_text("ascii"))
+
+
+@pytest.fixture
+def schema(db):
     # No cluster logins or permanent schema changes. Flush is not a DDL rollback.
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("CREATE ROLE tc_owner_enroll NOLOGIN")
-        cursor.execute("CREATE ROLE tc_owner_runtime NOLOGIN")
-        cursor.execute("CREATE ROLE tc_owner_notice_worker NOLOGIN")
-        cursor.execute(Path(__file__).with_name("credential_pair.sql").read_text("ascii"))
+        install_test_schema(cursor)
         yield cursor
         transaction.set_rollback(True)
 

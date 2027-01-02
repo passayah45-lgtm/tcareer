@@ -1,6 +1,7 @@
-# Installation reporting service: local development only
+# Installation reporting service: inactive candidate
 
-No live policy change. This app is absent from normal settings, routing,
+The [production policy](../../../REPORTING_POLICY.md) is approved, not
+activated. This app is absent from normal settings, routing,
 worker schedules and the demo. The opt-in event feed is off by default. The local Django URL
 configuration is tested in isolation only. Do not mount these commands
 directly, enable a feature flag, or issue a seat from this document.
@@ -20,6 +21,11 @@ destination and policy expiry. None can come from the reporting request.
 Use a protected server-side configuration; never log the Policy, Ceremony,
 provider bodies, session secrets, verification responses or handoff tuple.
 The database seat must already exist with the matching policy commitment.
+The [dormant-seat helper](../../../tools/security/owner_seat_provision.py)
+is for the separate supervisor, not the web or reporting process. It consumes
+a finished first-use page and a separate review. It requires both monitored
+snapshots, a held configuration and a dedicated provisioning login. It does
+not publish approvals, install credentials, activate access or enable mail.
 There is no signup, replacement or automatic reseed on missing state.
 Rotation is not implicit: an updated configuration does not inherit a seat.
 
