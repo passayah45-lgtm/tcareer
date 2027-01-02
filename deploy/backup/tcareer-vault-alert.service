@@ -1,0 +1,15 @@
+[Unit]
+Description=T-Career sanitized backup warning via existing local mail relay
+
+[Service]
+Type=oneshot
+User=tcareer-vault-alert
+ExecStart=/opt/tcareer-vault/bin/python -I -B -m ship alert
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TimeoutStartSec=30

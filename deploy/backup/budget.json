@@ -1,0 +1,66 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Email-only actual spend alerts for all S3 in this account, including the media bucket. No paid actions.",
+  "Parameters": {
+    "NotifyEmail": {
+      "Type": "String",
+      "NoEcho": true,
+      "Description": "Private owner email address for cost notifications only."
+    }
+  },
+  "Resources": {
+    "S3Budget": {
+      "Type": "AWS::Budgets::Budget",
+      "Properties": {
+        "Budget": {
+          "BudgetName": "tcareer-s3-pilot",
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": {
+            "Amount": 0.25,
+            "Unit": "USD"
+          },
+          "CostFilters": {
+            "Service": [
+              "Amazon Simple Storage Service"
+            ]
+          }
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 80,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "NotifyEmail"
+                }
+              }
+            ]
+          },
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 100,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "NotifyEmail"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

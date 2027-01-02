@@ -1,0 +1,10 @@
+[Unit]
+Description=T-Career off-site transfer after scheduled captures
+
+[Timer]
+OnCalendar=*-*-* 00,04,08,12,16,20:30:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

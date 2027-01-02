@@ -1,0 +1,17 @@
+[Unit]
+Description=T-Career public capture certificate expiry warning
+OnFailure=tcareer-vault-alert.service
+
+[Service]
+Type=oneshot
+User=tcareer-vault-alert
+LoadCredential=certificate:/etc/tcareer-backup/capture.pem
+ExecStart=/opt/tcareer-vault/bin/python -I -B -m ship renewal
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TimeoutStartSec=30
