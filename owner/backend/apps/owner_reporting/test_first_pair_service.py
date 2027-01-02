@@ -1,5 +1,6 @@
 """Synthetic socket and authority tests. No host accounts or real grants."""
 import os
+import runpy
 import socket
 import sys
 import time
@@ -21,6 +22,14 @@ def inputs():
                 repository_id=456, client_id="a"*20, gmail="exampletest@gmail.com",
                 deployment_key="c"*64, receipt_key="d"*64, valid_until=int(time.time())+60,
                 supervisor_pid=os.getpid()+1)
+
+
+def test_supervisor_import_without_http_worker():
+    blocked = {"apps.owner_reporting." + name: None for name in ("first_use_worker", "first_use_http")}
+    with patch.dict(sys.modules, blocked):
+        admission = runpy.run_module("first_use_admission")
+        assert callable(admission["handover"])
+        assert "Worker" not in admission
 
 
 @pytest.mark.parametrize("change", [dict(supervisor_pid=1), dict(valid_until=0),

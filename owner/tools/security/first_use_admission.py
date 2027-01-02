@@ -2,7 +2,6 @@
 import re
 
 from apps.owner_reporting import first_use, proofs, runtime
-from apps.owner_reporting.first_use_worker import Worker
 from first_use_channel import check, receive, send, verify_peer
 
 TAG = "tcareer-first-use-start-v1"
@@ -32,6 +31,9 @@ def handover(conn, peer, window, publish):
 
 def start_worker(conn, peer, target, assets, revoke):
     """Only an authenticated supervisor can start one worker for the pinned target."""
+    # The supervisor imports handover from this module without the HTTP worker.
+    from apps.owner_reporting.first_use_worker import Worker
+
     with conn:
         try:
             verify_peer(conn, *peer)
