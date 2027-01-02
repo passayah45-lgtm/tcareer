@@ -28,10 +28,11 @@ def read_review(conn, reviewer_peer, worker_peer, connector_peer, window):
         scope = _scope(window)
         request = [PURPOSE, *scope, secrets.token_hex(32)]
         start = time.monotonic()
-        send(conn, request)
-        while not select.select([conn], [], [], 0.25)[0]:
-            check(time.monotonic() - start < 30 and _scope(window) == scope)
         try:
+            # A failed assertion may close the reviewer before this first write.
+            send(conn, request)
+            while not select.select([conn], [], [], 0.25)[0]:
+                check(time.monotonic() - start < 30 and _scope(window) == scope)
             answer = receive(conn)
         except (OSError, ValueError, RecursionError):
             raise PermissionError("Private review refused") from None

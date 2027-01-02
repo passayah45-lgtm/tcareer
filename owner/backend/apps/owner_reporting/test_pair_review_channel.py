@@ -1,4 +1,5 @@
 """Synthetic supervisor review. No production grants or external services."""
+import socket
 from unittest.mock import MagicMock
 
 import pytest
@@ -62,3 +63,21 @@ def test_review_receipt(monkeypatch, fault):
         with pytest.raises(PermissionError):
             channel.read_review(*args)
     conn.__exit__.assert_called_once()
+
+
+@pytest.mark.skipif(not hasattr(socket, "SOCK_SEQPACKET"), reason="Local sequenced packets only")
+def test_reviewer_disconnected_before_challenge(monkeypatch):
+    # The reviewer can reject a bad assertion before the worker finishes.
+    # The supervisor must report refusal instead of leaking a transport error.
+    window = MagicMock(spec=channel.Window)
+    monkeypatch.setattr(channel, "Window", type(window))
+    window.snapshot.return_value = dict(purpose="first-use", hold=False, target=APPROVED.target,
+                                        binding=APPROVED.binding, until=APPROVED.until)
+    monkeypatch.setattr(channel, "verify_peer", MagicMock())
+    local, remote = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with local, remote:
+        remote.close()
+        local.settimeout(1)
+        with pytest.raises(PermissionError, match="Private review refused"):
+            channel.read_review(local, REVIEWER, WORKER, CONNECTOR, window)
+        assert local.fileno() == -1
