@@ -69,10 +69,20 @@ class Window:
 
     def finish(self, worker, review):
         """A separate operator review is required even for a disabled document."""
+        return self._finish(worker, review, provision=False)
+
+    def prepare_dormant(self, proxy, review):
+        """Supervisor only. The remote registration process never gets a database login."""
+        return self._finish(proxy, review, provision=True)
+
+    def _finish(self, worker, review, *, provision):
         with self._lock:
             require(not self._finishing and not self._closed)
             self._finishing = True
         try:
+            if provision:
+                from first_use_channel import HeldProxy
+                require(type(worker) is HeldProxy and worker.target == self._config)
             with self._lock:
                 self._live()
                 require(self._ticket is None and type(review) is Review
@@ -90,8 +100,12 @@ class Window:
             held = first_use.held_inputs(self._config, policy, review.pin)
             with self._lock:
                 self._live()
-                self._stop()
-                return held
+                if not provision:
+                    self._stop()
+                    return held
+            # Keep the window revocable during database I/O, until the final check.
+            from owner_seat_provision import _write_dormant
+            return _write_dormant(self._config, held, review, window=self)
         finally:
             self.close()
             worker.close()

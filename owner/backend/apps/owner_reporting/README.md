@@ -26,6 +26,46 @@ is for the separate supervisor, not the web or reporting process. It consumes
 a finished first-use page and a separate review. It requires both monitored
 snapshots, a held configuration and a dedicated provisioning login. It does
 not publish approvals, install credentials, activate access or enable mail.
+
+### Supervised first-use boundary
+
+The protected supervisor uses [Window.prepare_dormant](../../../tools/security/first_use_window.py)
+with a [HeldProxy](../../../tools/security/first_use_channel.py), never a web
+worker object. Ordinary Window.finish remains non-writing. Only two public
+registrations cross the private channel in the reply, alongside the
+transaction identifiers. The supervisor verifies them against its own
+target and reviewed commitment. Do not put a database credential, a
+provisioning permit or the supervisor group in the registration process.
+
+The [provision monitor](../../../tools/security/owner_provision_monitor.py)
+must be authenticated with the launcher outside the pinned first-use bundle.
+It cannot supply the original decision. An attended protected operator path
+must provide a separate root-private decision at
+`/run/tcareer-owner/prepare-seat.json` for the exact release, package, target,
+browser binding, deadline, reviewed credential pin and purpose
+`prepare-reporting-seat-v1`, with an integer UTC approval time. This is
+neither a web request nor an approval derived from CI or site health.
+Any change, withdrawal, expired monitor, disconnected supervisor or elapsed
+30-second approval window ends publication. Polling never renews consent.
+The launcher must also retire the source decision and the one-use channel.
+
+Keep all three root-owned 0750 directories distinct. Only the registration
+worker's group reads the first-use snapshot. Only the supervisor's group
+reads the separate provision-window and provision snapshots. The supervisor
+rechecks both snapshots and its revocable window before transaction exit.
+Never give the two processes a shared group to work around a failed check.
+
+Provision only in a new, isolated reporting database with visible empty
+history, constrained revision-zero inserts and no update or deletion rights.
+Retire the provisioning login and connection before enabling the separate
+enrollment and reporting roles or filtering registration rows. If existing
+row filtering or prior data prevents verification, stop; do not disable
+the filters or reseed. A partial or uncertain result requires inspection.
+The held result grants no access. Later enrollment requires separately
+approved GitHub and VPS proofs and both credentials. Delivery still requires
+a permitted source, verified receipt, category consent and a distinct
+delivery decision. No production service or approval is installed here.
+
 There is no signup, replacement or automatic reseed on missing state.
 Rotation is not implicit: an updated configuration does not inherit a seat.
 

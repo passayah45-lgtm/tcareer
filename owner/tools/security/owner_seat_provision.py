@@ -52,10 +52,10 @@ def _check_role(cursor):
     require(cursor.fetchone() == (False, False))
 
 
-def _check(target, review, previous):
+def _check(target, review, previous, source):
     require(settings.CORE_PRIVILEGE_HOLD is True and settings.OWNER_REPORTING_ENABLED is False
             and settings.OWNER_REGISTRATION_DELIVERY is False)
-    first = runtime.read_snapshot(first_use.AUTHORITY)
+    first = runtime.read_snapshot(source)
     permit = runtime.read_snapshot(AUTHORITY)
     now = int(time.time())
     for state, purpose, extra, last in (
@@ -77,10 +77,23 @@ def prepare_seat(page, review):
     """Consume the held handoff once. No caller-supplied grant or enabled settings."""
     target = page.registration.target
     held = collect_held(page, review)
+    return _write_dormant(target, held, review, window=None)
+
+
+@sensitive_variables()
+def _write_dormant(target, held, review, *, window):
+    def monitor():
+        if window is not None:
+            state = window.snapshot()
+            require(state["binding"] == review.binding and state["target"] == review.target
+                    and state["until"] == review.until and state["hold"] is False)
+
     require(type(target) is first_use.Target and type(review) is Review
             and target.reference == review.target and held["release"] == target.release
             and held["hold"] is True and held["enabled"] is False and held["pin"] == review.pin)
-    checked = _check(target, review, (0, 0))
+    monitor()
+    source = first_use.AUTHORITY if window is None else "/run/tcareer-owner-provision-window"
+    checked = _check(target, review, (0, 0), source)
     commitment = proofs.fingerprint(proofs.AUDIENCE, PURPOSE, target.release, review.target,
                                     review.binding, review.until, review.pin)
     with transaction.atomic(durable=True), connection.cursor() as cursor:
@@ -102,5 +115,6 @@ def prepare_seat(page, review):
         require(seat.policy == review.pin and seat.revision == 0 and not seat.suspended
                 and seat.activated is None and seat.pending == "" and seat.session == ""
                 and seat.expires is None and seat.mailbox_until is None and seat.choices == {})
-        _check(target, review, checked)
+        _check(target, review, checked, source)
+        monitor()
     return held
