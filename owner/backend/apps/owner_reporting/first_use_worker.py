@@ -61,6 +61,12 @@ class Worker:
             self._active()
             return self._page.registration.candidate.pin
 
+    def awaiting_review(self):
+        """Poll the live grant even when the browser is idle."""
+        with self._lock:
+            self._active()
+            return self._finished
+
     def collect(self, review):
         """Only the private supervisor path can consume this held result."""
         with self._lock:

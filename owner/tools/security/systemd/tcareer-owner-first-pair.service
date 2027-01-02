@@ -1,0 +1,46 @@
+[Unit]
+Description=T-Career private attended first-pair worker
+BindsTo=tcareer-owner-first-pair.socket
+After=tcareer-owner-first-pair.socket
+AssertPathExists=/run/tcareer-owner-approved/dashboard
+AssertPathExists=/run/tcareer-owner-approved/first-use
+AssertPathExists=/run/tcareer-owner-pair-input/active.json
+AssertPathExists=/run/tcareer-owner-pair-control/supervisor.sock
+
+[Service]
+Type=exec
+User=tc_owner_pair
+Group=tc_owner_pair
+Sockets=tcareer-owner-first-pair.socket
+WorkingDirectory=/opt/tcareer-owner/first-pair/worker
+ExecStart=/opt/tcareer-owner/first-pair/venv/bin/python -I -B /opt/tcareer-owner/first-pair/worker/first_pair_service.py
+Restart=no
+RuntimeMaxSec=600
+TimeoutStopSec=5
+KillMode=control-group
+StandardInput=null
+StandardOutput=null
+StandardError=null
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=256M
+TasksMax=8
+InaccessiblePaths=-/etc/tcareer-owner -/run/tcareer-owner -/run/tcareer-owner-provision -/run/tcareer-owner-provision-window -/run/postgresql -/run/docker.sock
