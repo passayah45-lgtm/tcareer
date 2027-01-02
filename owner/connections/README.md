@@ -87,6 +87,32 @@ Do not log it. The adapter is not a launcher or a decision source.
 Local socket and unit verification do not establish a production supervisor,
 host authorization, browser connection, reporting session or mail permission.
 
+### Attended review (not activated)
+
+Use `pair_review_channel.supervise_reviewed` on the supervisor side and
+`attended_pair_review.attend` in a dedicated, non-root foreground reviewer.
+The trusted launcher must pin each UID and PID outside the protocol. Use
+one connected Unix sequenced-packet socket per attempt. Do not expose this
+channel through the web gateway or supply a decision from the worker.
+
+The reviewer requires its own monitored first-use snapshot, pinned target
+and the ordered public registrations independently observed by the private
+client. Its `prove` callback must use that authenticated client, not the
+worker. Complete both fresh user-verified assertions before finalizing the
+worker ceremony. The client must calculate `comparison` from its own release,
+target reference, binding, deadline and ordered public registrations, plus
+the verifier nonce. Never copy a displayed reference from the reviewer.
+The operator checks the full reference and separate custody of both devices;
+two key IDs alone do not establish physical independence.
+
+The supervisor requests review only for a pending pair. It sends a one-use
+challenge, not the worker's commitment. Approval expires within 30 seconds.
+On cancellation, timeout, lost supervision or mismatch, close the channels,
+retire the attempt and discard its output. Never log tickets, responses,
+commitments or held documents. Success only returns the disabled, held
+result from the existing supervisor. The production client, launcher,
+monitor and later provisioning, login and mail decisions remain separate.
+
 ### Shared prerequisites
 
 Every rendered service and socket asserts a purpose-specific prerequisite under
