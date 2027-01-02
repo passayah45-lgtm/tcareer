@@ -113,6 +113,38 @@ commitments or held documents. Success only returns the disabled, held
 result from the existing supervisor. The production client, launcher,
 monitor and later provisioning, login and mail decisions remain separate.
 
+### Private observation and monitoring (not activated)
+
+The launcher must authenticate the private client separately from the
+worker, pin all peers before enrollment and pass each non-root process
+its own connected, non-inheritable launcher lifeline. Close unrelated
+descriptors before dropping privileges. The lifeline carries no messages:
+data, EOF or a read error stops observation. Never use the web request
+as a lifeline, monitor input or source of public credentials.
+
+On the trusted host, `private_review_watch.watch_views` consumes an already
+admitted FirstUseLease. Use distinct client, reviewer, supervisor and worker
+groups. The three empty /run/tcareer-review-{client,reviewer,supervisor}
+directories must be root owned, mode 0750, with the corresponding group.
+Refresh the views while the lease is live; no timestamp is extended. On
+withdrawal, close the lifelines, retire all views and stop the whole attempt.
+ReviewWatch readers pin the original release, target, binding and expiry.
+They require a fresh view for each check. Never restart a closed attempt.
+
+The private client uses `private_pair_observer.PairObserver` with the pinned
+`proofs.server()` and the live binding from the client watch. Check options
+with begin before each of the four WebAuthn operations and call finish
+with the direct credential response. Cancel and close on any error. Before
+the last worker finish, give this observer to `attended_private_link.client`
+and connect its three one-use sequenced-packet channels to the separate
+reviewer. The first carries only the observed public pair and scope; the
+next two carry independent assertion exchanges. Display the locally computed
+reference only on the trusted client. The reviewer uses its own watch,
+supervisor connection and foreground console. Never log these exchanges.
+
+These adapters do not launch processes, admit a lease, authenticate a remote
+browser, provision credentials, set a reporting policy or authorize delivery.
+
 ### Shared prerequisites
 
 Every rendered service and socket asserts a purpose-specific prerequisite under
