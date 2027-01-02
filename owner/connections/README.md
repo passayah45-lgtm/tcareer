@@ -75,6 +75,15 @@ result on failure. The supervisor remains responsible for independent
 approval, revocation and teardown of the entire window, including its socket.
 Do not restart an expired or failed window with the same inputs.
 
+The supervisor-side adapter in `tools/security/pair_supervisor.py` consumes
+one already authorized window, a dedicated listener and a private connector.
+The launcher must supply process identities independently of the sockets and
+obtain a separate operator decision bound to the target, binding, expiry and
+credential commitment. Never derive that decision from the worker message.
+The adapter closes its channels and window even on refusal. A successful
+return is a sensitive, disabled document, not permission to provision a seat.
+Do not log it. The adapter is not a launcher or a decision source.
+
 Local socket and unit verification do not establish a production supervisor,
 host authorization, browser connection, reporting session or mail permission.
 
